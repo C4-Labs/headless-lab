@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# touch-ctl - liga/desliga o touchscreen de forma segura (Unisoc Lab, A03 Core).
+#
+# Uso:  touch-ctl off | on | status        [--name NOME] [-h]
+#       touch-off / touch-on / touch-status   (crie com: ln -s touch-ctl touch-off ...)
+#       Também reconhece os nomes antigos: desativar-touch / ativar-touch.
+#
+# Como funciona (mais seguro que o 'mv' antigo):
+#   * Acha o touchscreen pelo nome em /sys/class/input/event*/device/name.
+#   * 'off': guarda major:minor (do sysfs) e permissões, TESTA se o mknod funciona
+#     e só então remove o nó /dev/input/eventN. O Android percebe a remoção
+#     (inotify) e desliga o touch.
+#   * 'on': recria o nó com mknod a partir do sysfs (o dispositivo continua
+#     existindo no kernel, então NUNCA dá para "perder" o touch). Se encontrar o
+#     arquivo antigo ~/event_touch (método anterior), usa como fallback e o limpa.
+#   * Se 'off' falhar depois de remover o nó, restaura sozinho.
+#   * Auto-eleva para root (su -c, depois sudo).
+#
+# Códigos de saída: 0 ok | 1 falha na operação | 2 uso inválido | 3 sem root | 4 touch não encontrado
+
+set -u
+
+# ---------------------------------------------------------------- config ----
+TOUCH_NAME="${TOUCH_NAME:-touchpanel}"
+SYS_INPUT="${TOUCH_SYS_INPUT:-/sys/class/input}"
+DEV_INPUT="${TOUCH_DEV_INPUT:-/dev/input}"
+STATE_FILE="${TOUCH_STATE:-/data/local/tmp/touch-ctl.state}"
+LEGACY="${TOUCH_LEGACY:-/data/data/com.termux/files/home/event_touch}"
+DEFAULT_MODE=660
+DEFAULT_OWNER="0:1004"   # root:input
+
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+INVOKED="$(basename "$0")"
+
+# ---------------------------------------------------------------- cores -----
+if [ -n "${TOUCHCTL_COLOR:-}" ]; then COLOR="$TOUCHCTL_COLOR"
+elif [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then COLOR=1
+else COLOR=0; fi
+if [ "$COLOR" = 1 ]; then
+  C_R=$'\e[1;31m'; C_G=$'\e[1;32m'; C_Y=$'\e[1;33m'; C_C=$'\e[1;36m'; C_D=$'\e[2m'; C_N=$'\e[0m'
+else C_R=; C_G=; C_Y=; C_C=; C_D=; C_N=; fi
+ok()   { printf '%s[+]%s %s\n' "$C_G" "$C_N" "$*"; }
+info() { printf '%s[*]%s %s\n' "$C_C" "$C_N" "$*"; }
+warn() { printf '%s[!]%s %s\n' "$C_Y" "$C_N" "$*" >&2; }
+err()  { printf '%s[-]%s %s\n' "$C_R" "$C_N" "$*" >&2; }
+die()  { err "$2"; exit "$1"; }
+
+usage() {
+  cat <<EOF
+touch-ctl - liga/desliga o touchscreen com segurança
+
+Uso: touch-ctl {off|on|status} [--name NOME]
+
+  off      desativa o touch (guarda tudo o que é preciso para restaurar)
+  on       reativa o touch (recria o nó em /dev/input via sysfs)
+  status   mostra se o touch está ativo e o que o script encontrou
+
+  --name NOME   nome do dispositivo no sysfs (padrão: touchpanel)
+  -h, --help    esta ajuda
+
+Atalhos: crie links para usar como comandos separados:
+  ln -s touch-ctl touch-off; ln -s touch-ctl touch-on; ln -s touch-ctl touch-status
+Dica: se o touch estiver desligado e você estiver sem acesso à tela, rode 'touch-on' por SSH.
+EOF
+}
+
+# ------------------------------------------------------------- argumentos ---
+ACTION=""
+case "$INVOKED" in
+  touch-off|desativar-touch) ACTION=off ;;
+  touch-on|ativar-touch)     ACTION=on ;;
+  touch-status)              ACTION=status ;;
+esac
+ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    off|on|status) ACTION="$1" ;;
+    --name) [ $# -ge 2 ] || die 2 "--name precisa de um valor"; TOUCH_NAME="$2"; ARGS+=("--name" "$2"); shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) err "argumento desconhecido: $1"; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+[ -n "$ACTION" ] || { usage >&2; exit 2; }
+
+# -------------------------------------------------------------- elevação ----
+elevate() {
+  [ "$(id -u)" = "0" ] && return 0
+  if [ -n "${TOUCHCTL_ELEVATED:-}" ]; then
+    die 3 "reiniciei como root, mas continuo sem root; abortando para evitar loop."
+  fi
+  local why=() out cmd
+  if command -v su >/dev/null 2>&1; then
+    out="$(su -c 'id -u' 2>&1 </dev/null)"
+    if [ "$out" = "0" ]; then
+      cmd="TOUCHCTL_ELEVATED=1 TOUCHCTL_COLOR=$COLOR PATH=$(printf %q "$PATH") $(printf '%q ' "$BASH" "$SELF" "$ACTION" "${ARGS[@]}")"
+      exec su -c "$cmd"
+    fi
+    why+=("su: ${out:-sem resposta}")
+  else why+=("su: não encontrado"); fi
+  if command -v sudo >/dev/null 2>&1; then
+    out="$(sudo id -u 2>&1 </dev/null)"
+    if [ "$out" = "0" ]; then
+      export TOUCHCTL_ELEVATED=1 TOUCHCTL_COLOR="$COLOR"
+      exec sudo "$BASH" "$SELF" "$ACTION" "${ARGS[@]}"
+    fi
+    why+=("sudo: ${out:-sem resposta}")
+  else why+=("sudo: não encontrado"); fi
+  err "não consegui root (${why[*]})."
+  err "Abra o Magisk > Superuser e conceda acesso ao Termux. Teste com: su -c id"
+  exit 3
+}
+
+# --------------------------------------------------------------- helpers ----
+EVENT=""; DEVNUM=""; NODE=""
+
+# Acha o touchscreen no sysfs e preenche EVENT, DEVNUM ("maj:min") e NODE.
+find_touch() {
+  local d name
+  for d in "$SYS_INPUT"/event*; do
+    [ -e "$d/device/name" ] || continue
+    name="$(cat "$d/device/name" 2>/dev/null)"
+    if [ "$name" = "$TOUCH_NAME" ]; then
+      EVENT="$(basename "$d")"
+      DEVNUM="$(cat "$d/dev" 2>/dev/null)"
+      NODE="$DEV_INPUT/$EVENT"
+      return 0
+    fi
+  done
+  err "dispositivo '$TOUCH_NAME' não encontrado em $SYS_INPUT (hardware diferente? use --name)."
+  info "Dispositivos de entrada vistos:"
+  for d in "$SYS_INPUT"/event*; do
+    [ -e "$d/device/name" ] && printf '    %s: %s\n' "$(basename "$d")" "$(cat "$d/device/name" 2>/dev/null)"
+  done
+  exit 4
+}
+
+node_present() { [ -c "$NODE" ]; }
+legacy_present() { [ -e "$LEGACY" ]; }
+
+devnum_ok() { case "$DEVNUM" in *[!0-9:]*|""|:*|*:|*:*:*) return 1 ;; *:*) return 0 ;; *) return 1 ;; esac; }
+
+# major:minor (decimal) de um nó existente; vazio se não der para ler.
+node_devnum() {
+  local t T
+  t="$(stat -c %t "$1" 2>/dev/null)"; T="$(stat -c %T "$1" 2>/dev/null)"
+  [ -n "$t" ] && [ -n "$T" ] && printf '%d:%d' "0x$t" "0x$T"
+}
+
+# Reconhecido pelo InputReader do Android? (informativo)
+android_sees_touch() { dumpsys input 2>/dev/null | grep -q "$TOUCH_NAME"; }
+
+save_state() {
+  local mode owner
+  mode="$(stat -c %a "$NODE" 2>/dev/null || echo $DEFAULT_MODE)"
+  owner="$(stat -c %u:%g "$NODE" 2>/dev/null || echo $DEFAULT_OWNER)"
+  printf 'EVENT=%s\nDEVNUM=%s\nMODE=%s\nOWNER=%s\nSAVED=%s\n' \
+    "$EVENT" "$DEVNUM" "$mode" "$owner" "$(date '+%F %T')" > "$STATE_FILE" 2>/dev/null
+}
+
+# Recria o nó. Retorna 0 se existir um nó válido no final.
+restore_node() {
+  node_present && return 0
+  local MODE="$DEFAULT_MODE" OWNER="$DEFAULT_OWNER" line k v msg
+  if [ -r "$STATE_FILE" ]; then
+    while IFS='=' read -r k v; do
+      case "$k" in MODE) MODE="$v" ;; OWNER) OWNER="$v" ;; esac
+    done < "$STATE_FILE"
+  fi
+  if devnum_ok; then
+    if msg="$(mknod "$NODE" c "${DEVNUM%:*}" "${DEVNUM#*:}" 2>&1)"; then
+      chmod "$MODE" "$NODE" 2>/dev/null; chown "$OWNER" "$NODE" 2>/dev/null
+      restorecon "$NODE" >/dev/null 2>&1
+      node_present && return 0
+    else
+      warn "mknod falhou: $msg"
+    fi
+  else
+    warn "major:minor inválido no sysfs ('$DEVNUM')."
+  fi
+  if legacy_present; then
+    warn "tentando o arquivo antigo $LEGACY (método anterior)..."
+    if msg="$(mv -f "$LEGACY" "$NODE" 2>&1)"; then
+      chmod "$MODE" "$NODE" 2>/dev/null; chown "$OWNER" "$NODE" 2>/dev/null
+      restorecon "$NODE" >/dev/null 2>&1
+      node_present && return 0
+    else
+      err "mv falhou: $msg"
+    fi
+  fi
+  return 1
+}
+
+# ------------------------------------------------------------------ ações ---
+REMOVED=0; DONE=0
+rollback_on_exit() {
+  if [ "$REMOVED" = 1 ] && [ "$DONE" = 0 ]; then
+    warn "operação interrompida depois de remover o nó: restaurando o touch..."
+    if restore_node; then ok "touch restaurado."
+    else err "FALHA ao restaurar. Rode 'touch-ctl on' ou: mknod $NODE c ${DEVNUM%:*} ${DEVNUM#*:}"; fi
+  fi
+}
+
+cmd_status() {
+  find_touch
+  if node_present; then ok "Touch ATIVO ($NODE, $DEVNUM)."
+  else warn "Touch DESATIVADO (nó $NODE ausente; dispositivo $EVENT segue no kernel, $DEVNUM)."; fi
+  if android_sees_touch; then info "O Android reconhece o '$TOUCH_NAME' agora."
+  else info "O Android NÃO lista o '$TOUCH_NAME' agora."; fi
+  legacy_present && warn "Existe o arquivo antigo $LEGACY (método anterior). 'touch-ctl on' o limpa."
+  [ -r "$STATE_FILE" ] && printf '%s    estado salvo: %s%s\n' "$C_D" "$(tr '\n' ' ' < "$STATE_FILE")" "$C_N"
+  return 0
+}
+
+cmd_off() {
+  find_touch
+  if ! node_present; then
+    if [ -e "$NODE" ]; then die 1 "$NODE existe mas não é um dispositivo de caractere; não vou mexer."; fi
+    ok "O touch já está desativado ($NODE ausente)."
+    return 0
+  fi
+  devnum_ok || die 1 "não consegui ler major:minor em $SYS_INPUT/$EVENT/dev ('$DEVNUM'); sem isso não dá para garantir a restauração. Nada foi alterado."
+
+  # O nó atual bate com o que o sysfs diz?
+  local cur; cur="$(node_devnum "$NODE")"
+  if [ -n "$cur" ] && [ "$cur" != "$DEVNUM" ]; then
+    die 1 "$NODE aponta para $cur, mas o sysfs diz $DEVNUM. Algo está inconsistente; nada foi alterado."
+  fi
+
+  # Pré-voo: prova que o mknod funciona ANTES de remover o nó real.
+  local probe; probe="$(dirname "$DEV_INPUT")/.touch-ctl-probe.$$"
+  local msg
+  if ! msg="$(mknod "$probe" c "${DEVNUM%:*}" "${DEVNUM#*:}" 2>&1)"; then
+    die 1 "pré-teste do mknod falhou ($msg). Se eu removesse o nó, não teria como recriá-lo. Nada foi alterado."
+  fi
+  rm -f "$probe"
+  save_state || die 1 "não consegui gravar $STATE_FILE. Nada foi alterado."
+
+  trap rollback_on_exit EXIT
+  REMOVED=1
+  if ! msg="$(rm -f "$NODE" 2>&1)" || node_present; then
+    die 1 "falha ao remover $NODE: ${msg:-ainda existe}"
+  fi
+  DONE=1
+  ok "Touch ($EVENT, $DEVNUM) desativado."
+  info "Para reativar: touch-on   (por SSH se a tela não responder)"
+  sleep 1
+  android_sees_touch && warn "O Android ainda lista o '$TOUCH_NAME' (pode demorar alguns segundos)."
+  return 0
+}
+
+cmd_on() {
+  find_touch
+  if node_present; then
+    ok "O touch já está ativo ($NODE)."
+    legacy_present && warn "Sobrou o arquivo antigo $LEGACY; remova com: rm -f $LEGACY"
+    return 0
+  fi
+  [ -e "$NODE" ] && die 1 "$NODE existe mas não é um dispositivo de caractere; não vou sobrescrever."
+  info "Recriando $NODE ($DEVNUM)..."
+  if ! restore_node; then
+    die 1 "não consegui recriar o nó. Tente manualmente: mknod $NODE c ${DEVNUM%:*} ${DEVNUM#*:} && chmod 660 $NODE && chown 0:1004 $NODE"
+  fi
+  local cur; cur="$(node_devnum "$NODE")"
+  [ -n "$cur" ] && [ "$cur" != "$DEVNUM" ] && warn "nó recriado aponta para $cur (esperado $DEVNUM)."
+  ok "Touch ($EVENT) reativado em $NODE."
+  if legacy_present; then rm -f "$LEGACY" && info "Arquivo antigo $LEGACY removido (migração concluída)."; fi
+  rm -f "$STATE_FILE" 2>/dev/null
+  sleep 1
+  if android_sees_touch; then ok "O Android reconheceu o '$TOUCH_NAME'."
+  else warn "Não consegui confirmar no Android (pode ser normal); toque na tela para testar."; fi
+  return 0
+}
+
+# ------------------------------------------------------------------- main ---
+elevate
+case "$ACTION" in
+  off) cmd_off ;;
+  on) cmd_on ;;
+  status) cmd_status ;;
+esac
+exit $?

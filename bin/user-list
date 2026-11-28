@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""user-list - Lista os usuários/UIDs do Android com pacotes, processos e RAM.
+
+Substitui o antigo list-users. Correções em relação ao original:
+  * `id u0_aN` SEMPRE funciona no Android (o bionic inventa o nome), então o loop
+    antigo listava os 201 usuários, existissem ou não. Aqui os UIDs vêm do
+    PackageManager (`pm list packages -U`), ou seja, só o que existe de fato.
+  * u0_a0..200 deixava de fora a maioria dos apps (os IDs passam de 200).
+  * `su - user -c` não é suportado pelo su do Magisk; aqui o `ps` mostra o que
+    cada usuário está rodando agora.
+
+Dados: pacotes (pm), tipo sistema/usuário, desativados, processos e RSS (ps).
+Auto-eleva: tenta su -c, depois sudo; sem root mostra só o que o Android deixar.
+Exemplos:
+  user-list                 todos, ordenados por UID
+  user-list -3 --sort mem   só apps instalados por você, os mais pesados primeiro
+  user-list -r --top 15     os 15 usuários com processos rodando e mais RAM
+  user-list -f google       filtra por nome de pacote/usuário
+  user-list --json          saída para scripts
+"""
+
+import argparse
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+try:
+    from rich import box
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.table import Table
+    from rich.text import Text
+except ImportError:
+    sys.exit("Biblioteca 'rich' não encontrada. Instale com: pip install rich")
+
+console = Console(highlight=False)
+
+# UIDs fixos do Android (AOSP) que aparecem em processos de sistema.
+AID_NAMES = {
+    0: "root", 1000: "system", 1001: "radio", 1002: "bluetooth", 1003: "graphics",
+    1004: "input", 1005: "audio", 1006: "camera", 1007: "log", 1008: "compass",
+    1009: "mount", 1010: "wifi", 1013: "media", 1014: "dhcp", 1015: "sdcard_rw",
+    1016: "vpn", 1017: "keystore", 1018: "usb", 1019: "drm", 1020: "mdnsr",
+    1021: "gps", 1023: "media_rw", 1024: "mtp", 1027: "nfc", 1036: "logd",
+    1041: "audioserver", 1045: "debuggerd", 1046: "mediacodec", 1047: "cameraserver",
+    1053: "webview_zygote", 1058: "tombstoned", 1066: "statsd", 1069: "lmkd",
+    2000: "shell", 2001: "cache", 2002: "diag", 3001: "net_bt_admin", 3002: "net_bt",
+    3003: "inet", 3004: "net_raw", 3005: "net_admin", 9997: "everybody", 9999: "nobody",
+}
+FIRST_APP_UID = 10000
+USERS_PER_PROFILE = 100000
+
+
+def uid_name(uid):
+    """Nome do usuário como o Android mostra: u0_a123, system, shell..."""
+    if uid in AID_NAMES:
+        return AID_NAMES[uid]
+    user, app = divmod(uid, USERS_PER_PROFILE)
+    if app >= FIRST_APP_UID:
+        return f"u{user}_a{app - FIRST_APP_UID}"
+    return f"aid_{uid}"
+
+
+# --------------------------------------------------------------------------- #
+# Coleta (uma única chamada root para tudo)
+# --------------------------------------------------------------------------- #
+
+SCRIPT = (
+    "pm list packages -U; echo '@@SYS'; pm list packages -s; "
+    "echo '@@DIS'; pm list packages -d; echo '@@PS'; ps -A -o UID,PID,RSS,NAME"
+)
+
+
+def run_collect():
+    """Roda o script de coleta com root se possível. Retorna (texto, método, avisos)."""
+    import os
+    attempts, notes = [], []
+    if getattr(os, "geteuid", lambda: 1)() == 0:
+        attempts.append(("root", ["sh", "-c", SCRIPT]))
+    else:
+        attempts.append(("su", ["su", "-c", SCRIPT]))
+        attempts.append(("sudo", ["sudo", "sh", "-c", SCRIPT]))
+        attempts.append(("sem root", ["sh", "-c", SCRIPT]))
+    for name, cmd in attempts:
+        if shutil.which(cmd[0]) is None:
+            notes.append(f"{name}: não encontrado")
+            continue
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                                  stdin=subprocess.DEVNULL, timeout=60)
+        except subprocess.TimeoutExpired:
+            notes.append(f"{name}: tempo esgotado (autorizou no Magisk?)")
+            continue
+        if proc.returncode == 0 and "package:" in proc.stdout:
+            return proc.stdout, name, notes
+        why = (proc.stderr or proc.stdout).strip().splitlines()
+        notes.append(f"{name}: {why[0][:70] if why else 'sem saída'}")
+    return None, None, notes
+
+
+def parse(text):
+    """Separa as seções e monta {uid: dados}."""
+    sections = {"pkg": [], "sys": [], "dis": [], "ps": []}
+    current = "pkg"
+    for line in text.splitlines():
+        marker = {"@@SYS": "sys", "@@DIS": "dis", "@@PS": "ps"}.get(line.strip())
+        if marker:
+            current = marker
+            continue
+        sections[current].append(line.rstrip())
+
+    system = {l.split(":", 1)[1].strip() for l in sections["sys"] if l.startswith("package:")}
+    disabled = {l.split(":", 1)[1].strip() for l in sections["dis"] if l.startswith("package:")}
+
+    users = {}
+    for line in sections["pkg"]:
+        m = re.match(r"package:(\S+)\s+uid:(\d+)", line)
+        if not m:
+            continue
+        pkg, uid = m.group(1), int(m.group(2))
+        u = users.setdefault(uid, {"uid": uid, "user": uid_name(uid), "pkgs": [], "system": False,
+                                   "disabled": 0, "procs": 0, "rss_kb": 0, "top_proc": None, "top_rss": 0})
+        u["pkgs"].append(pkg)
+        u["system"] = u["system"] or pkg in system
+        u["disabled"] += pkg in disabled
+
+    for line in sections["ps"][1:]:  # [0] é o cabeçalho
+        parts = line.split(None, 3)
+        if len(parts) < 4 or not parts[0].isdigit() or not parts[2].isdigit():
+            continue
+        uid, rss, name = int(parts[0]), int(parts[2]), parts[3]
+        u = users.setdefault(uid, {"uid": uid, "user": uid_name(uid), "pkgs": [], "system": uid < FIRST_APP_UID,
+                                   "disabled": 0, "procs": 0, "rss_kb": 0, "top_proc": None, "top_rss": 0})
+        u["procs"] += 1
+        u["rss_kb"] += rss
+        if rss > u["top_rss"]:
+            u["top_rss"], u["top_proc"] = rss, name
+    for u in users.values():
+        u["pkgs"].sort()
+        u["all_disabled"] = bool(u["pkgs"]) and u["disabled"] == len(u["pkgs"])
+    return users
+
+
+# --------------------------------------------------------------------------- #
+# Filtros e saída
+# --------------------------------------------------------------------------- #
+
+def apply_filters(users, args):
+    rows = list(users.values())
+    if args.user_apps:
+        rows = [u for u in rows if u["pkgs"] and not u["system"]]
+    if args.system_apps:
+        rows = [u for u in rows if u["system"]]
+    if args.disabled:
+        rows = [u for u in rows if u["disabled"]]
+    if args.running:
+        rows = [u for u in rows if u["procs"]]
+    if args.filter:
+        needle = args.filter.lower()
+        rows = [u for u in rows if needle in u["user"].lower() or any(needle in p.lower() for p in u["pkgs"])
+                or needle in (u["top_proc"] or "").lower()]
+    keys = {"uid": lambda u: u["uid"], "name": lambda u: (u["pkgs"][0] if u["pkgs"] else u["user"]),
+            "mem": lambda u: -u["rss_kb"], "procs": lambda u: -u["procs"]}
+    rows.sort(key=keys[args.sort])
+    return rows[: args.top] if args.top else rows
+
+
+def fmt_mb(kb):
+    return f"{kb / 1024:.0f} MB" if kb else "-"
+
+
+def shorten(text, width):
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def render(rows, all_users, method, notes, args):
+    width = console.width
+    wide = width >= 96
+    pkg_w = max(14, width - (46 if wide else 32))
+
+    total = len(all_users)
+    n_user = sum(1 for u in all_users.values() if u["pkgs"] and not u["system"])
+    n_sys = sum(1 for u in all_users.values() if u["system"])
+    n_dis = sum(u["disabled"] for u in all_users.values())
+    n_run = sum(1 for u in all_users.values() if u["procs"])
+    mem = sum(u["rss_kb"] for u in all_users.values())
+    summary = Text()
+    summary.append(f"{total} UIDs", style="bold cyan")
+    summary.append(f"  •  {n_user} de apps seus  •  {n_sys} de sistema  •  ")
+    summary.append(f"{n_dis} desativado(s)", style="red" if n_dis else "dim")
+    summary.append(f"  •  {n_run} rodando ({fmt_mb(mem)})")
+
+    table = Table(title="[bold cyan]👥 Usuários do Android - Unisoc Lab[/bold cyan]", box=box.ROUNDED,
+                  border_style="bright_black", header_style="bold white")
+    table.add_column("Usuário", style="magenta", no_wrap=True)
+    if wide:
+        table.add_column("UID", justify="right", style="dim", no_wrap=True)
+    table.add_column("Pacote", overflow="ellipsis", no_wrap=True, max_width=pkg_w)
+    table.add_column("Proc", justify="right", no_wrap=True)
+    table.add_column("RAM", justify="right", no_wrap=True)
+
+    for u in rows:
+        icon = "🤖" if u["system"] else "📱"
+        first = u["pkgs"][0] if u["pkgs"] else (u["top_proc"] or "(sem pacote)")
+        pkg = Text(shorten(first, pkg_w - (5 if len(u["pkgs"]) > 1 else 0)))
+        if len(u["pkgs"]) > 1:
+            pkg.append(f" +{len(u['pkgs']) - 1}", style="dim")
+        if u["all_disabled"]:
+            pkg.stylize("red strike")
+            pkg.append(" ✖", style="red")
+        ram_style = "green" if u["rss_kb"] < 150_000 else "yellow" if u["rss_kb"] < 400_000 else "bold red"
+        row = [Text(f"{icon} {u['user']}")]
+        if wide:
+            row.append(str(u["uid"]))
+        row += [pkg, Text(str(u["procs"] or "-"), style="green" if u["procs"] else "dim"),
+                Text(fmt_mb(u["rss_kb"]), style=ram_style if u["rss_kb"] else "dim")]
+        table.add_row(*row)
+
+    console.print(table)
+    console.print(summary)
+    legend = "🤖 sistema  📱 app instalado  ✖ todos os pacotes desativados  +N = outros pacotes no mesmo UID"
+    console.print(Text(legend, style="dim"))
+    if method == "sem root":
+        console.print(Text("sem root: o Android pode esconder pacotes e processos de outros apps.", style="yellow"))
+    if len(rows) != total:
+        console.print(Text(f"mostrando {len(rows)} de {total} (filtros ativos)", style="dim"))
+
+
+def render_error(notes):
+    body = Text("\n".join(f"❌ {n}" for n in notes) or "sem detalhes")
+    body.append("\n\nAbra o Magisk > Superuser e conceda acesso ao Termux. Teste: su -c id", style="yellow")
+    console.print(Panel(body, title="[bold red]Não consegui listar os usuários[/bold red]",
+                        border_style="red", expand=False))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="user-list", description="Lista os usuários/UIDs do Android com pacotes, processos e RAM.")
+    p.add_argument("-3", "--user-apps", action="store_true", help="só apps instalados por você")
+    p.add_argument("-s", "--system-apps", action="store_true", help="só UIDs de sistema")
+    p.add_argument("-d", "--disabled", action="store_true", help="só UIDs com pacotes desativados")
+    p.add_argument("-r", "--running", action="store_true", help="só quem tem processos rodando agora")
+    p.add_argument("-f", "--filter", metavar="TEXTO", help="filtra por usuário, pacote ou processo")
+    p.add_argument("--sort", choices=["uid", "name", "mem", "procs"], default="uid", help="ordenação (padrão: uid)")
+    p.add_argument("--top", type=int, metavar="N", help="mostra só os N primeiros")
+    p.add_argument("--json", action="store_true", help="saída JSON (para scripts)")
+    args = p.parse_args(argv)
+
+    text, method, notes = run_collect()
+    if text is None:
+        if args.json:
+            print(json.dumps({"error": "falha ao coletar", "attempts": notes}, ensure_ascii=False))
+        else:
+            render_error(notes)
+        return 1
+    users = parse(text)
+    rows = apply_filters(users, args)
+    if args.json:
+        print(json.dumps({"method": method, "count": len(rows), "users": [
+            {k: u[k] for k in ("uid", "user", "pkgs", "system", "disabled", "procs", "rss_kb", "top_proc")}
+            for u in rows]}, ensure_ascii=False, indent=2))
+        return 0
+    if not rows:
+        console.print("[yellow]Nenhum usuário com esses filtros.[/yellow]")
+        return 0
+    render(rows, users, method, notes, args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

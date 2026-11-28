@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# screen-state - diz se a tela está ligada, e devolve isso como código de saída.
+#
+# Uso:  screen-state [-q] [-v] [-h]
+#   (sem opções)  imprime "Tela Ligada" ou "Tela Desligada"
+#   -q, --quiet   não imprime nada; só o código de saída
+#   -v, --verbose mostra também mWakefulness / mHolding (o que o script antigo cuspia)
+#
+# Código de saída (use em scripts):
+#   0 = tela ligada      1 = tela desligada
+#   2 = não deu para descobrir (sem root, dumpsys falhou)     64 = uso inválido
+#
+#   if screen-state -q; then echo "ligada"; else echo "desligada"; fi
+#
+# Obs.: 'Dozing' (AOD/Doze) conta como desligada; 'Dreaming' (protetor de tela) como ligada.
+# O dumpsys precisa de root; o script usa su -c e, se falhar, sudo.
+
+set -u
+
+if [ -n "${SCREEN_COLOR:-}" ]; then COLOR="$SCREEN_COLOR"
+elif [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then COLOR=1; else COLOR=0; fi
+if [ "$COLOR" = 1 ]; then C_R=$'\e[1;31m'; C_G=$'\e[1;32m'; C_D=$'\e[2m'; C_N=$'\e[0m'
+else C_R=; C_G=; C_D=; C_N=; fi
+
+QUIET=0; VERBOSE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -q|--quiet) QUIET=1 ;;
+    -v|--verbose) VERBOSE=1 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "argumento desconhecido: $1 (use -h)" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+# Roda um comando como root (direto, su -c, sudo). Saída em ROOT_OUT.
+ROOT_OUT=""; ROOT_WHY=""
+run_root() {
+  local cmd="$1" out rc m
+  ROOT_WHY=""
+  if [ "$(id -u)" = "0" ]; then
+    ROOT_OUT="$(sh -c "$cmd" 2>&1 </dev/null)"; return $?
+  fi
+  for m in su sudo; do
+    command -v "$m" >/dev/null 2>&1 || { ROOT_WHY="$ROOT_WHY $m: não encontrado;"; continue; }
+    if [ "$m" = su ]; then out="$(timeout 20 su -c "$cmd" 2>&1 </dev/null)"; rc=$?
+    else out="$(timeout 20 sudo sh -c "$cmd" 2>&1 </dev/null)"; rc=$?; fi
+    if [ $rc -eq 0 ] && [ -n "$out" ]; then ROOT_OUT="$out"; return 0; fi
+    ROOT_WHY="$ROOT_WHY $m: ${out:-rc=$rc};"
+  done
+  return 1
+}
+
+fail() { [ "$QUIET" = 1 ] || printf '%s[-]%s %s\n' "$C_R" "$C_N" "$1" >&2; exit 2; }
+
+if ! run_root "dumpsys power"; then
+  fail "não consegui rodar 'dumpsys power' como root (${ROOT_WHY# }). Abra o Magisk > Superuser e conceda acesso ao Termux."
+fi
+POWER="$(printf '%s' "$ROOT_OUT" | tr '\r' '\n')"
+
+WAKE="$(printf '%s\n' "$POWER" | sed -n 's/^[[:space:]]*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -n1)"
+if [ -z "$WAKE" ]; then
+  # Plano B: estado do display
+  DISP="$(printf '%s\n' "$POWER" | sed -n 's/.*Display Power: state=\([A-Z_]*\).*/\1/p' | head -n1)"
+  case "$DISP" in
+    ON) WAKE=Awake ;;
+    OFF|DOZE*) WAKE=Asleep ;;
+    *) fail "não achei mWakefulness nem 'Display Power' na saída do dumpsys (${ROOT_OUT:0:60}...)." ;;
+  esac
+fi
+
+case "$WAKE" in
+  Awake|Dreaming) ON=1 ;;
+  Asleep|Dozing)  ON=0 ;;
+  *) fail "estado de tela desconhecido: '$WAKE'." ;;
+esac
+
+if [ "$QUIET" = 0 ]; then
+  if [ "$ON" = 1 ]; then printf '%sTela Ligada%s\n' "$C_G" "$C_N"
+  else printf '%sTela Desligada%s\n' "$C_R" "$C_N"; fi
+  if [ "$VERBOSE" = 1 ]; then
+    printf '%s%s%s\n' "$C_D" "$(printf '%s\n' "$POWER" | grep -E 'mHolding|mWakefulness' | sed 's/^[[:space:]]*//')" "$C_N"
+  fi
+fi
+[ "$ON" = 1 ] && exit 0 || exit 1

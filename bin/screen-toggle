@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# screen-toggle - liga, desliga ou alterna a tela, lendo o estado antes de agir.
+#
+# Uso:  screen-toggle [--on | --off | --toggle] [-q] [-h]
+#   --toggle   (padrão) liga se estiver apagada, apaga se estiver acesa
+#   --on       liga a tela se estiver apagada (não faz nada se já estiver ligada)
+#   --off      desliga a tela se estiver acesa (não faz nada se já estiver apagada)
+#   -q         silencioso
+#
+# Usa KEYCODE_WAKEUP (224) e KEYCODE_SLEEP (223), que são idempotentes, em vez do
+# botão power (26), que só alterna. Se o aparelho ignorar, tenta o 26 uma vez.
+# Confirma o resultado relendo o estado.
+#
+# Código de saída: 0 = tela ficou como pedido | 1 = não consegui mudar
+#                  2 = sem root / não li o estado | 64 = uso inválido
+
+set -u
+
+if [ -n "${SCREEN_COLOR:-}" ]; then COLOR="$SCREEN_COLOR"
+elif [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then COLOR=1; else COLOR=0; fi
+if [ "$COLOR" = 1 ]; then C_R=$'\e[1;31m'; C_G=$'\e[1;32m'; C_Y=$'\e[1;33m'; C_C=$'\e[1;36m'; C_N=$'\e[0m'
+else C_R=; C_G=; C_Y=; C_C=; C_N=; fi
+
+MODE=toggle; QUIET=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --on) MODE=on ;;
+    --off) MODE=off ;;
+    --toggle) MODE=toggle ;;
+    -q|--quiet) QUIET=1 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "argumento desconhecido: $1 (use -h)" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+say()  { [ "$QUIET" = 1 ] || printf '%s[+]%s %s\n' "$C_G" "$C_N" "$*"; }
+info() { [ "$QUIET" = 1 ] || printf '%s[*]%s %s\n' "$C_C" "$C_N" "$*"; }
+warn() { [ "$QUIET" = 1 ] || printf '%s[!]%s %s\n' "$C_Y" "$C_N" "$*" >&2; }
+die()  { printf '%s[-]%s %s\n' "$C_R" "$C_N" "$2" >&2; exit "$1"; }
+
+ROOT_OUT=""; ROOT_WHY=""
+run_root() {
+  local cmd="$1" out rc m
+  ROOT_WHY=""
+  if [ "$(id -u)" = "0" ]; then
+    ROOT_OUT="$(sh -c "$cmd" 2>&1 </dev/null)"; return $?
+  fi
+  for m in su sudo; do
+    command -v "$m" >/dev/null 2>&1 || { ROOT_WHY="$ROOT_WHY $m: não encontrado;"; continue; }
+    if [ "$m" = su ]; then out="$(timeout 20 su -c "$cmd" 2>&1 </dev/null)"; rc=$?
+    else out="$(timeout 20 sudo sh -c "$cmd" 2>&1 </dev/null)"; rc=$?; fi
+    if [ $rc -eq 0 ]; then ROOT_OUT="$out"; return 0; fi
+    ROOT_WHY="$ROOT_WHY $m: ${out:-rc=$rc};"
+  done
+  return 1
+}
+
+# Imprime "on" ou "off"; retorna 1 se não conseguir ler.
+screen_state() {
+  local power wake disp
+  run_root "dumpsys power" || return 1
+  [ -n "$ROOT_OUT" ] || return 1
+  power="$(printf '%s' "$ROOT_OUT" | tr '\r' '\n')"
+  wake="$(printf '%s\n' "$power" | sed -n 's/^[[:space:]]*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -n1)"
+  if [ -z "$wake" ]; then
+    disp="$(printf '%s\n' "$power" | sed -n 's/.*Display Power: state=\([A-Z_]*\).*/\1/p' | head -n1)"
+    case "$disp" in ON) wake=Awake ;; OFF|DOZE*) wake=Asleep ;; esac
+  fi
+  case "$wake" in
+    Awake|Dreaming) echo on ;;
+    Asleep|Dozing) echo off ;;
+    *) return 1 ;;
+  esac
+}
+
+# Espera até ~3 s a tela ficar no estado $1.
+wait_for() {
+  local want="$1" i s
+  for i in 1 2 3 4 5 6; do
+    s="$(screen_state)" && [ "$s" = "$want" ] && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+send_key() { run_root "input keyevent $1"; }
+
+CUR="$(screen_state)" || { run_root "dumpsys power" >/dev/null 2>&1; die 2 "não consegui ler o estado da tela (root/dumpsys falhou:${ROOT_WHY:- sem detalhes}). Abra o Magisk > Superuser e conceda acesso ao Termux."; }
+
+case "$MODE" in
+  on) WANT=on ;;
+  off) WANT=off ;;
+  toggle) [ "$CUR" = on ] && WANT=off || WANT=on ;;
+esac
+
+if [ "$CUR" = "$WANT" ]; then
+  [ "$WANT" = on ] && say "A tela já está ligada." || say "A tela já está desligada."
+  exit 0
+fi
+
+[ "$WANT" = on ] && KEY=224 || KEY=223
+[ "$CUR" = on ] && CUR_PT=ligada || CUR_PT=desligada
+[ "$WANT" = on ] && ACT=WAKEUP || ACT=SLEEP
+info "Tela $CUR_PT -> enviando $ACT ($KEY)..."
+send_key "$KEY" || die 1 "o comando 'input keyevent $KEY' falhou:${ROOT_WHY:- $ROOT_OUT}"
+
+if wait_for "$WANT"; then
+  [ "$WANT" = on ] && say "Tela ligada." || say "Tela desligada."
+  exit 0
+fi
+
+warn "o aparelho ignorou o keycode $KEY; tentando o botão power (26) uma vez..."
+send_key 26 || die 1 "o comando 'input keyevent 26' falhou:${ROOT_WHY:- $ROOT_OUT}"
+if wait_for "$WANT"; then
+  [ "$WANT" = on ] && say "Tela ligada (via power)." || say "Tela desligada (via power)."
+  exit 0
+fi
+die 1 "a tela não mudou para '$WANT' mesmo após o botão power."

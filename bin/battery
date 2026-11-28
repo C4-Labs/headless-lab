@@ -1,0 +1,671 @@
+#!/usr/bin/env python3
+"""battery - Status completo da bateria (Unisoc Lab).
+
+Alvo: Samsung Galaxy A03 Core (SM-A032M) - Android 13 Go, Magisk, Termux.
+Dependências: Python 3 + rich (pip install rich). Nada além disso.
+
+Como funciona:
+  1. Tenta `dumpsys battery` sem root.
+  2. Se falhar (permissão, saída vazia, timeout), tenta `sudo` e depois `su -c`.
+     Você não precisa mais digitar `sudo ./battery`: o script se eleva sozinho,
+     só no comando que precisa de root.
+  3. Complementa com o sysfs (/sys/class/power_supply) para ciclos e capacidade
+     real, quando o kernel expõe esses dados.
+  4. Qualquer falha vira uma mensagem clara, não um traceback.
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+
+try:
+    from rich import box
+    from rich.console import Console, Group
+    from rich.live import Live
+    from rich.panel import Panel
+    from rich.table import Table
+    from rich.text import Text
+except ImportError:
+    sys.exit("Biblioteca 'rich' não encontrada. Instale com: pip install rich")
+
+# --------------------------------------------------------------------------- #
+# Configuração
+# --------------------------------------------------------------------------- #
+
+CMD_TIMEOUT = 20  # segundos (folga para o pop-up de autorização do Magisk)
+POWER_SUPPLY_DIR = "/sys/class/power_supply"
+SYSFS_KEYS = (
+    "capacity cycle_count battery_cycle charge_full charge_full_design "
+    "charge_counter current_now"
+)
+DUMPSYS_BIN = shutil.which("dumpsys") or "/system/bin/dumpsys"
+SH_BIN = "/system/bin/sh" if os.path.exists("/system/bin/sh") else "sh"
+
+# Ordem de tentativas. Já sendo root (uid 0), só a execução direta faz sentido.
+METHODS = ("direto", "sudo", "su")
+METHOD_LABELS = {"direto": "sem root", "sudo": "sudo", "su": "su -c"}
+
+TEMP_ALERTA = 40.0   # °C: acima disso, alerta vermelho piscante
+TEMP_ATENCAO = 35.0  # °C: acima disso, amarelo
+TEMP_FRIO = 10.0     # °C: abaixo disso, ciano
+
+# Códigos do BatteryManager (AOSP) -> (texto, estilo rich)
+STATUS = {
+    1: ("❔ Desconhecido", "white"),
+    2: ("⚡ Carregando", "bold green"),
+    3: ("🔻 Descarregando", "yellow"),
+    4: ("🔌 Não está carregando", "yellow"),
+    5: ("✅ Cheia", "bold green"),
+}
+HEALTH = {
+    1: ("Desconhecida", "yellow"),
+    2: ("Boa", "green"),
+    3: ("Superaquecida", "bold red"),
+    4: ("Morta", "bold red"),
+    5: ("Sobretensão", "bold red"),
+    6: ("Falha não especificada", "bold red"),
+    7: ("Fria", "cyan"),
+}
+STATUS_DESCARREGANDO = 3
+STATUS_CARREGANDO = 2
+
+
+# --------------------------------------------------------------------------- #
+# Modelos
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Attempt:
+    """Uma tentativa de executar um comando e o motivo da falha."""
+    method: str
+    reason: str
+
+
+class BatteryError(Exception):
+    """Nenhum método conseguiu ler a bateria."""
+
+    def __init__(self, attempts):
+        super().__init__("Não foi possível ler a bateria")
+        self.attempts = attempts
+
+
+@dataclass
+class Battery:
+    """Dados já convertidos para unidades legíveis (None = indisponível)."""
+    method: str = "direto"
+    percent: int | None = None
+    status: int | None = None
+    health: int | None = None
+    present: bool | None = None
+    technology: str | None = None
+    temp_c: float | None = None
+    voltage_v: float | None = None
+    ac: bool | None = None
+    usb: bool | None = None
+    wireless: bool | None = None
+    charge_mah: float | None = None        # carga restante (Charge counter)
+    max_current_ma: float | None = None
+    max_voltage_v: float | None = None
+    current_ma: float | None = None        # corrente instantânea (sysfs)
+    cycles: int | None = None
+    full_mah: float | None = None          # capacidade real atual
+    design_mah: float | None = None        # capacidade de fábrica
+    extras_ok: bool = False
+    notes: list = field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# Execução de comandos (com fallback para root)
+# --------------------------------------------------------------------------- #
+
+def _wrap(method, argv):
+    """Monta o comando final conforme o método de elevação."""
+    if method == "sudo":
+        return ["sudo", *argv]
+    if method == "su":
+        return ["su", "-c", shlex.join(argv)]
+    return list(argv)
+
+
+def _explain(returncode, out, err):
+    """Traduz a falha de um comando para uma frase curta em português."""
+    blob = f"{out}\n{err}".lower()
+    if any(s in blob for s in ("permission denial", "permission denied",
+                               "not allowed", "denied", "operation not permitted")):
+        return "permissão negada"
+    if "can't find service" in blob or "service battery" in blob:
+        return "serviço 'battery' indisponível"
+    if "not found" in blob or "no such file" in blob:
+        return "comando não encontrado"
+    if returncode == 0 and not out.strip():
+        return "saída vazia"
+    first = next((ln.strip() for ln in err.splitlines() if ln.strip()), "")
+    if first:
+        return first[:80]
+    return f"falhou (código {returncode})" if returncode else "saída inesperada"
+
+
+def _run_with_fallback(argv, methods, validate):
+    """Executa `argv` tentando cada método em ordem até um deles dar certo.
+
+    `validate(stdout)` decide se a saída é aproveitável. Retorna
+    (stdout, método_usado). Levanta BatteryError se todos falharem.
+    """
+    attempts = []
+    for method in methods:
+        cmd = _wrap(method, argv)
+        exe = cmd[0]
+        if os.sep not in exe and shutil.which(exe) is None:
+            attempts.append(Attempt(method, f"'{exe}' não está instalado"))
+            continue
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                stdin=subprocess.DEVNULL,  # nunca trava esperando senha
+                timeout=CMD_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            attempts.append(Attempt(method, "tempo esgotado (autorizou no Magisk?)"))
+            continue
+        except FileNotFoundError:
+            attempts.append(Attempt(method, "comando não encontrado"))
+            continue
+        except OSError as exc:
+            attempts.append(Attempt(method, exc.strerror or str(exc)))
+            continue
+
+        out, err = proc.stdout or "", proc.stderr or ""
+        if proc.returncode == 0 and out.strip() and validate(out):
+            return out, method
+        attempts.append(Attempt(method, _explain(proc.returncode, out, err)))
+    raise BatteryError(attempts)
+
+
+def _available_methods():
+    """Já é root? Só execução direta. Senão: direto -> sudo -> su."""
+    is_root = getattr(os, "geteuid", lambda: 1)() == 0
+    return METHODS[:1] if is_root else METHODS
+
+
+# --------------------------------------------------------------------------- #
+# Parsing
+# --------------------------------------------------------------------------- #
+
+# Aceita chaves com espaços ("AC powered", "Max charging current").
+_KV_RE = re.compile(r"^\s*([A-Za-z][\w .\-/]*?)\s*:\s*(\S.*?)\s*$")
+
+
+def parse_dumpsys(text):
+    """Converte a saída do `dumpsys battery` em {chave_normalizada: valor}."""
+    data = {}
+    for line in text.splitlines():
+        match = _KV_RE.match(line)
+        if match:
+            key = re.sub(r"[\s\-./]+", "_", match.group(1).strip().lower())
+            data.setdefault(key, match.group(2))
+    return data
+
+
+def parse_sysfs(text):
+    """Converte linhas `chave=valor` do sysfs em dicionário."""
+    data = {}
+    for line in text.splitlines():
+        key, sep, val = line.partition("=")
+        if sep and val.strip():
+            data[key.strip()] = val.strip()
+    return data
+
+
+def _int(value):
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _bool(value):
+    return None if value is None else str(value).strip().lower() == "true"
+
+
+def _to_mah(value):
+    """Capacidades no sysfs costumam vir em µAh; alguns kernels usam mAh."""
+    if value is None:
+        return None
+    return value / 1000 if value >= 100_000 else float(value)
+
+
+# --------------------------------------------------------------------------- #
+# Coleta
+# --------------------------------------------------------------------------- #
+
+def _sysfs_script():
+    return (
+        f'for d in {POWER_SUPPLY_DIR}/*; do\n'
+        f'  [ "$(cat "$d/type" 2>/dev/null)" = "Battery" ] || continue\n'
+        f'  for k in {SYSFS_KEYS}; do\n'
+        f'    [ -r "$d/$k" ] && echo "$k=$(cat "$d/$k" 2>/dev/null)"\n'
+        f'  done\n'
+        f'  break\n'
+        f'done\n'
+    )
+
+
+def collect(preferred=None):
+    """Lê `dumpsys battery` (+ sysfs) e devolve um objeto Battery.
+
+    `preferred`: método que já funcionou antes (evita refazer tentativas
+    que falham a cada ciclo no --watch).
+    """
+    methods = _available_methods()
+    if preferred in methods:
+        methods = methods[methods.index(preferred):]
+    out, method = _run_with_fallback(
+        [DUMPSYS_BIN, "battery"], methods, lambda s: "level" in parse_dumpsys(s)
+    )
+    d = parse_dumpsys(out)
+
+    # Dados extras: começa pelo método que já funcionou e escala se precisar.
+    sysfs = {}
+    try:
+        sys_out, _ = _run_with_fallback(
+            [SH_BIN, "-c", _sysfs_script()],
+            methods[methods.index(method):],
+            lambda s: "=" in s,
+        )
+        sysfs = parse_sysfs(sys_out)
+    except BatteryError:
+        pass
+
+    b = Battery(method=method, extras_ok=bool(sysfs))
+
+    # Nível (respeita `scale`, normalmente 100)
+    level, scale = _int(d.get("level")), _int(d.get("scale")) or 100
+    if level is None:
+        level, scale = _int(sysfs.get("capacity")), 100
+    if level is not None:
+        b.percent = max(0, min(100, round(level * 100 / scale)))
+
+    b.status, b.health = _int(d.get("status")), _int(d.get("health"))
+    b.present = _bool(d.get("present"))
+    b.technology = d.get("technology")
+    b.ac, b.usb = _bool(d.get("ac_powered")), _bool(d.get("usb_powered"))
+    b.wireless = _bool(d.get("wireless_powered"))
+
+    temp = _int(d.get("temperature"))
+    if temp is not None:
+        b.temp_c = temp / 10  # décimos de grau
+
+    volt = _int(d.get("voltage"))
+    if volt:
+        b.voltage_v = volt / 1_000_000 if volt > 100_000 else volt / 1000
+
+    counter = _int(d.get("charge_counter")) or _int(sysfs.get("charge_counter"))
+    if counter and counter > 0:
+        b.charge_mah = counter / 1000  # µAh -> mAh
+
+    cur = _int(d.get("max_charging_current"))
+    if cur and cur > 0:
+        b.max_current_ma = cur / 1000
+    mvolt = _int(d.get("max_charging_voltage"))
+    if mvolt and mvolt > 0:
+        b.max_voltage_v = mvolt / 1_000_000
+
+    now = _int(sysfs.get("current_now"))
+    if now:
+        b.current_ma = abs(now) / 1000
+
+    # Ciclos: qualquer chave "*cycle*" no dumpsys, senão sysfs. 0 é tratado como
+    # "não suportado" (muitos kernels Unisoc/Samsung devolvem 0 fixo).
+    cycles = next((_int(v) for k, v in d.items() if "cycle" in k), None)
+    if not cycles:
+        cycles = _int(sysfs.get("cycle_count")) or _int(sysfs.get("battery_cycle"))
+    b.cycles = cycles if cycles and cycles > 0 else None
+
+    b.full_mah = _to_mah(_int(sysfs.get("charge_full")))
+    b.design_mah = _to_mah(_int(sysfs.get("charge_full_design")))
+    return b
+
+
+def estimate_time(b):
+    """Estimativa grosseira (corrente instantânea) de autonomia ou tempo até 100%."""
+    if not b.current_ma or not b.charge_mah or not b.percent:
+        return None
+    if not 10 <= b.current_ma <= 6000:  # descarta leituras sem sentido
+        return None
+    if b.status == STATUS_DESCARREGANDO:
+        label, hours = "Autonomia (est.)", b.charge_mah / b.current_ma
+    elif b.status == STATUS_CARREGANDO:
+        full = b.full_mah or b.charge_mah * 100 / b.percent
+        label, hours = "Até 100% (est.)", max(full - b.charge_mah, 0) / b.current_ma
+    else:
+        return None
+    if hours > 99:
+        return None
+    minutes = int(hours * 60)
+    text = f"~{minutes // 60}h {minutes % 60:02d}min" if minutes >= 60 else f"~{minutes}min"
+    return label, text
+
+
+# --------------------------------------------------------------------------- #
+# Apresentação
+# --------------------------------------------------------------------------- #
+
+def level_style(percent):
+    """Verde > 50%, amarelo 20-50%, vermelho < 20%."""
+    if percent > 50:
+        return "bold green"
+    if percent >= 20:
+        return "bold yellow"
+    return "bold red"
+
+
+def make_bar(percent, width):
+    """Barra de nível com cor dinâmica."""
+    style = level_style(percent)
+    filled = round(width * percent / 100)
+    bar = Text()
+    bar.append("█" * filled, style=style)
+    bar.append("░" * (width - filled), style="grey37")
+    bar.append(f" {percent}%", style=style)
+    return bar
+
+
+def temp_text(temp_c):
+    """Temperatura colorida; acima de 40 °C vira alerta piscante."""
+    if temp_c > TEMP_ALERTA:
+        return Text(f"🔥 {temp_c:.1f} °C 🔥 QUENTE!", style="bold red blink")
+    if temp_c > TEMP_ATENCAO:
+        return Text(f"{temp_c:.1f} °C (morna)", style="yellow")
+    if temp_c < TEMP_FRIO:
+        return Text(f"{temp_c:.1f} °C (fria)", style="cyan")
+    return Text(f"{temp_c:.1f} °C", style="green")
+
+
+def yes_no(value):
+    if value is None:
+        return Text("N/A", style="dim")
+    return Text("Sim", style="bold green") if value else Text("Não", style="dim")
+
+
+def build_alerts(b):
+    """Lista de avisos para o painel final."""
+    alerts = []
+    if b.temp_c is not None and b.temp_c > TEMP_ALERTA:
+        alerts.append(f"🔥 Temperatura alta ({b.temp_c:.1f} °C). Tire da tomada e feche apps pesados.")
+    if b.health not in (None, 1, 2):
+        alerts.append(f"🚨 Saúde reportada: {HEALTH.get(b.health, ('código ' + str(b.health),))[0]}.")
+    if b.percent is not None and b.percent < 20 and b.status != STATUS_CARREGANDO:
+        alerts.append(f"🚨 Bateria fraca ({b.percent}%). Conecte o carregador.")
+    if b.present is False:
+        alerts.append("🚨 O sistema reporta bateria ausente.")
+    return alerts
+
+
+def signed_current(b):
+    """Corrente com sinal: negativa descarregando, positiva carregando.
+
+    Fora desses dois estados (cheia, parada) devolve o módulo, sem sinal.
+    """
+    if b.current_ma is None:
+        return None
+    if b.status == STATUS_DESCARREGANDO:
+        return -b.current_ma
+    return b.current_ma
+
+
+def current_text(b):
+    """Texto da corrente: -183 mA (descarregando) / +1034 mA (carregando)."""
+    value = signed_current(b)
+    if value is None:
+        return None
+    if b.status == STATUS_DESCARREGANDO:
+        return Text(f"{value:+.0f} mA", style="yellow")
+    if b.status == STATUS_CARREGANDO:
+        return Text(f"{value:+.0f} mA", style="bold green")
+    return Text(f"{value:.0f} mA", style="green")
+
+
+def build_view(b, width):
+    """Monta (sem imprimir) tabela, alertas e rodapé. Serve para print e --watch."""
+    table = Table(
+        title="[bold cyan]🔋 Status da Bateria - Unisoc Lab[/bold cyan]",
+        box=box.ROUNDED,
+        border_style="bright_black",
+        header_style="bold white",
+    )
+    table.add_column("Propriedade", style="magenta", no_wrap=True)
+    table.add_column("Valor", overflow="fold")
+
+    def row(label, value):
+        table.add_row(label, value if value is not None else Text("N/A", style="dim"))
+
+    # --- Carga ---
+    status_txt, status_style = STATUS.get(b.status, (f"Código {b.status}", "white"))
+    row("Status", Text(status_txt, style=status_style))
+    if b.percent is not None:
+        bar_w = max(8, min(28, width - 16 - 8 - 10))
+        row("Nível", make_bar(b.percent, bar_w))
+    else:
+        row("Nível", None)
+    if b.charge_mah is not None:
+        row("Carga restante", Text(f"{b.charge_mah:.0f} mAh", style="green"))
+    eta = estimate_time(b)
+    if eta:
+        row(eta[0], Text(eta[1], style="cyan"))
+
+    # --- Energia ---
+    table.add_section()
+    row("Carga via AC", yes_no(b.ac))
+    row("Carga via USB", yes_no(b.usb))
+    if b.wireless is not None:
+        row("Carga s/ fio", yes_no(b.wireless))
+    row("Voltagem", Text(f"{b.voltage_v:.3f} V", style="red" if b.voltage_v < 3.4 else "green")
+        if b.voltage_v else None)
+    if b.current_ma is not None:
+        row("Corrente", current_text(b))
+    if b.max_current_ma or b.max_voltage_v:
+        parts = []
+        if b.max_current_ma:
+            parts.append(f"{b.max_current_ma:.0f} mA")
+        if b.max_voltage_v:
+            parts.append(f"{b.max_voltage_v:.1f} V")
+        row("Máx. carregador", Text(" / ".join(parts), style="green"))
+
+    # --- Saúde ---
+    table.add_section()
+    row("Temperatura", temp_text(b.temp_c) if b.temp_c is not None else None)
+    health_txt, health_style = HEALTH.get(b.health, (f"Código {b.health}", "white")) \
+        if b.health is not None else (None, None)
+    row("Saúde", Text(health_txt, style=health_style) if health_txt else None)
+    if b.cycles:
+        row("Ciclos", Text(str(b.cycles), style="green"))
+    if b.full_mah:
+        cap = f"{b.full_mah:.0f} mAh"
+        style = "green"
+        if b.design_mah:
+            pct = b.full_mah / b.design_mah * 100
+            cap += f" ({pct:.0f}% de {b.design_mah:.0f})"
+            style = "green" if pct >= 80 else "yellow" if pct >= 60 else "red"
+        row("Capacidade real", Text(cap, style=style))
+    row("Tecnologia", Text(b.technology, style="green") if b.technology else None)
+
+    parts = [table]
+    alerts = build_alerts(b)
+    if alerts:
+        parts.append(Panel(
+            Text("\n".join(alerts), style="bold red"),
+            title="Alertas", border_style="red", expand=False,
+        ))
+    footer = f"fonte: dumpsys ({METHOD_LABELS[b.method]}) • {time.strftime('%H:%M:%S')}"
+    if not b.cycles and not b.full_mah:
+        footer += "\nciclos e capacidade real: não expostos por este aparelho"
+    parts.append(Text(footer, style="dim"))
+    return Group(*parts)
+
+
+def build_error(err):
+    """Painel de erro com o motivo de cada tentativa."""
+    grid = Table.grid(padding=(0, 1))
+    for att in err.attempts:
+        grid.add_row("❌", Text(METHOD_LABELS[att.method], style="bold"), Text(att.reason))
+    body = Table.grid()
+    body.add_row(grid)
+    body.add_row(Text())
+    body.add_row(Text(
+        "Dica: abra o Magisk > Superuser e conceda acesso ao Termux.\n"
+        "Teste com: su -c id",
+        style="yellow",
+    ))
+    return Panel(
+        body, title="[bold red]Não foi possível ler a bateria[/bold red]",
+        border_style="red", expand=False,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Saída JSON (para automação)
+# --------------------------------------------------------------------------- #
+
+def _plain(text):
+    """Remove o emoji inicial ('🔻 Descarregando' -> 'Descarregando')."""
+    return text.split(" ", 1)[-1] if text else None
+
+
+def to_dict(b):
+    """Dados em unidades fixas: °C, V, mA, mAh. null = indisponível.
+
+    `current_ma` é negativa descarregando e positiva carregando.
+    """
+    def r(value, nd=1):
+        return None if value is None else round(value, nd)
+
+    eta = estimate_time(b)
+    cap_pct = (b.full_mah / b.design_mah * 100) if b.full_mah and b.design_mah else None
+    return {
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "method": b.method,
+        "percent": b.percent,
+        "status_code": b.status,
+        "status": _plain(STATUS.get(b.status, (None,))[0]),
+        "charging": b.status == STATUS_CARREGANDO if b.status is not None else None,
+        "ac_powered": b.ac,
+        "usb_powered": b.usb,
+        "wireless_powered": b.wireless,
+        "health_code": b.health,
+        "health": HEALTH.get(b.health, (None,))[0],
+        "present": b.present,
+        "technology": b.technology,
+        "temperature_c": r(b.temp_c),
+        "voltage_v": r(b.voltage_v, 3),
+        "current_ma": r(signed_current(b), 0),
+        "charge_mah": r(b.charge_mah, 0),
+        "max_charging_current_ma": r(b.max_current_ma, 0),
+        "max_charging_voltage_v": r(b.max_voltage_v, 1),
+        "cycles": b.cycles,
+        "capacity_full_mah": r(b.full_mah, 0),
+        "capacity_design_mah": r(b.design_mah, 0),
+        "capacity_health_pct": r(cap_pct),
+        "eta": eta[1] if eta else None,
+        "alerts": build_alerts(b),
+    }
+
+
+def error_dict(err):
+    return {
+        "error": "Não foi possível ler a bateria",
+        "attempts": [{"method": a.method, "reason": a.reason} for a in err.attempts],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Execução
+# --------------------------------------------------------------------------- #
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(
+        prog="battery", description="Status completo da bateria (Unisoc Lab)."
+    )
+    p.add_argument("-w", "--watch", nargs="?", type=float, const=2.0, metavar="SEG",
+                   help="atualiza continuamente (padrão: a cada 2 s). Ctrl+C sai.")
+    p.add_argument("-j", "--json", action="store_true",
+                   help="saída em JSON (com --watch: uma linha JSON por leitura).")
+    args = p.parse_args(argv)
+    if args.watch is not None and args.watch < 0.5:
+        p.error("o intervalo do --watch deve ser de pelo menos 0.5 s")
+    return args
+
+
+def run_json(args):
+    """Modo --json: sem rich, só JSON em stdout. Exit 1 se falhar."""
+    preferred = None
+    try:
+        while True:
+            try:
+                b = collect(preferred)
+                preferred = b.method
+                print(json.dumps(to_dict(b), ensure_ascii=False), flush=True)
+            except BatteryError as err:
+                print(json.dumps(error_dict(err), ensure_ascii=False), flush=True)
+                if args.watch is None:
+                    return 1
+            if args.watch is None:
+                return 0
+            time.sleep(args.watch)
+    except KeyboardInterrupt:
+        return 130
+
+
+def run_watch(console, interval):
+    """Modo --watch: redesenha no lugar, sem piscar a tela."""
+    preferred = None
+    with Live(console=console, auto_refresh=False, screen=False) as live:
+        try:
+            while True:
+                try:
+                    b = collect(preferred)
+                    preferred = b.method
+                    live.update(Group(build_view(b, console.width),
+                                      Text(f"atualiza a cada {interval:g}s • Ctrl+C sai",
+                                           style="dim")), refresh=True)
+                except BatteryError as err:
+                    preferred = None  # na próxima volta tenta todos os métodos de novo
+                    live.update(build_error(err), refresh=True)
+                time.sleep(interval)
+        except KeyboardInterrupt:
+            pass
+    return 0
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.json:
+        return run_json(args)
+
+    console = Console(highlight=False)
+    if args.watch is not None:
+        return run_watch(console, args.watch)
+    try:
+        with console.status("[cyan]Lendo bateria...[/cyan]", spinner="dots"):
+            battery = collect()
+    except BatteryError as err:
+        console.print(build_error(err))
+        return 1
+    except KeyboardInterrupt:
+        console.print("[yellow]Interrompido.[/yellow]")
+        return 130
+    console.print(build_view(battery, console.width))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,64 @@
+# ---- Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# ---- Segredos e credenciais (NUNCA versionar)
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+authorized_keys
+known_hosts
+.ssh/
+.termux/
+.termux_authinfo
+*_secret*
+tokens.sqlite
+
+# ---- Bancos, logs e dumps do aparelho
+*.sqlite
+*.sqlite3
+*.db
+*.log
+*.pid
+diag-*
+sshdiag*
+lista-de-usuarios*
+logcat*
+bugreport*
+tree*.txt
+
+# ---- Dados gerados pelas ferramentas
+.appctl/
+snapshots/
+*.state
+createswap.disable
+
+# ---- Histórico e lixo do Termux/shell
+.bash_history
+.python_history
+.lesshst
+.wget-hsts
+.node_repl_history
+.suroot/
+storage/
+downloads/
+*.bak
+*.tmp
+*.swp
+*~
+.DS_Store
+
+# ---- Pacotes e mídias brutas (prints reais vão em docs/img como .png)
+*.zip
+*.tar
+*.tar.gz
+*.apk
+*.mp4
