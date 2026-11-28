@@ -1,0 +1,137 @@
+# Configuração MkDocs Material para o Headless Lab.
+# Bilíngue PT-BR (padrão) + EN via mkdocs-static-i18n (docs_structure: suffix).
+#
+# Após mesclar no repositório do projeto, habilite GitHub Pages em
+# Settings → Pages → Source: GitHub Actions. O workflow em
+# .github/workflows/docs.yml cuida do build e do deploy.
+
+site_name: Headless Lab
+site_description: Toolkit para transformar Androids antigos com root em servidores headless (Termux + Magisk).
+site_url: https://c4-labs.github.io/headless-lab/
+repo_url: https://github.com/C4-Labs/headless-lab
+repo_name: C4-Labs/headless-lab
+edit_uri: edit/master/docs/
+
+docs_dir: docs
+
+theme:
+  name: material
+  language: pt
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - navigation.indexes
+    - navigation.tracking
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - content.action.edit
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Mudar para modo escuro
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Mudar para modo claro
+  font:
+    text: Inter
+    code: JetBrains Mono
+  icon:
+    repo: fontawesome/brands/github
+    logo: material/flask-outline
+
+plugins:
+  - search
+  - i18n:
+      docs_structure: suffix
+      fallback_to_default: true
+      reconfigure_material: true
+      reconfigure_search: true
+      languages:
+        - locale: pt
+          name: Português (BR)
+          build: true
+          default: true
+          site_name: Headless Lab
+          theme:
+            language: pt
+        - locale: en
+          name: English
+          build: true
+          site_name: Headless Lab
+          theme:
+            language: en
+
+nav:
+  - index.md
+  - instalacao.md
+  - ferramentas/index.md
+  - ferramentas/appctl.md
+  - ferramentas/createswap.md
+  - ferramentas/battery.md
+  - ferramentas/touch-ctl.md
+  - ferramentas/tela.md
+  - ferramentas/user-list.md
+  - seguranca.md
+  - troubleshooting.md
+  - automacao.md
+  - arquitetura.md
+  - glossario.md
+  - faq.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - attr_list
+  - md_in_html
+  - def_list
+  - footnotes
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/C4-Labs/headless-lab
+      name: Repositório no GitHub
+    - icon: fontawesome/solid/flask
+      link: https://github.com/C4-Labs/headless-lab/issues
+      name: Reportar um problema
+  status:
+    new: Recém-adicionado
+    deprecated: Obsoleto
+
+copyright: © 2026 C4-Labs — licença MIT
