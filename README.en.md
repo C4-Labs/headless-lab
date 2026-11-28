@@ -1,0 +1,468 @@
+<div align="center">
+
+<img src="docs/img/banner.png" alt="Headless Lab: old Android → headless server" width="720">
+
+<br>
+
+<img src="docs/img/terminal-demo.svg" alt="Animated demo: appctl, createswap, repair and battery in the Termux terminal" width="720">
+
+<br>
+
+<a href="README.md"><img alt="Português" src="https://img.shields.io/badge/🇧🇷_Português-ler_em-555555?style=for-the-badge"></a>
+<a href="README.en.md"><img alt="English" src="https://img.shields.io/badge/🇺🇸_English-selected-3DDC84?style=for-the-badge"></a>
+
+<br>
+
+### Turn an old rooted Android phone into a real headless server.
+
+*Safe, reversible tools (Termux + Magisk) to give old phones a second life as 24/7 SSH servers.*
+
+[![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](#-installation)
+[![Bash](https://img.shields.io/badge/Bash-5.x-4EAA25?logo=gnubash&logoColor=white)](#-installation)
+[![Android](https://img.shields.io/badge/Android-13%20Go-3DDC84?logo=android&logoColor=white)](#-tested-on)
+[![Termux](https://img.shields.io/badge/Termux-ready-000000?logo=termux&logoColor=white)](https://github.com/termux/termux-app)
+[![Magisk](https://img.shields.io/badge/root-Magisk-00AF9C)](https://github.com/topjohnwu/Magisk)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/C4-Labs/headless-lab?style=flat&logo=github)](https://github.com/C4-Labs/headless-lab/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/C4-Labs/headless-lab)](https://github.com/C4-Labs/headless-lab/commits)
+
+[**Demo**](#-demo) · [**Installation**](#-installation) · [**Tools**](#-tools) · [**Profiles**](#-appctl-profiles) · [**Security**](#%EF%B8%8F-security-model) · [**FAQ**](#-faq-and-troubleshooting) · [**Docs**](#-documentation)
+
+</div>
+
+---
+
+> 🇧🇷 The tools print their messages in Brazilian Portuguese (the project's original language). Commands, flags and this documentation are in English here.
+
+## ⚡ In 30 seconds
+
+| | |
+|---|---|
+| **What it is** | 7 command-line tools (Python + Bash) for rooted Android phones running Termux |
+| **What for** | turning an old phone into a 24/7 SSH server that uses as little RAM and battery as possible |
+| **Why it is safe** | shows the plan first, makes a backup, rolls back by itself if something fails and never blocks the boot |
+| **Getting started** | `git clone` + `./install.sh` (see [installation](#-installation)) |
+
+## 🎬 Demo
+
+<p align="center">
+  <img src="docs/img/appctl-demo.gif" alt="appctl in action: browsing categories and marking apps to disable" width="520">
+</p>
+
+<p align="center"><sub><code>appctl</code> on a Galaxy A03 Core, driven only by the Termux extra-keys row (real recording, sped up).</sub></p>
+
+## 💡 Why it exists
+
+That phone in the drawer, with a cracked screen or just too old, still has a CPU, 2 GB of RAM, Wi-Fi and a battery that works as a free UPS. **Headless Lab** was built to keep a **Samsung Galaxy A03 Core** alive as a 24/7 SSH server: less RAM wasted on the UI, swap/ZRAM under control, battery monitored and the *ghost touch* of a cracked screen switched off.
+
+Every tool follows three rules:
+
+| | Rule | In practice |
+|---|---|---|
+| 👀 | **Show before touching** | a plan on screen, `--dry-run` and a confirmation before any change |
+| ↩️ | **Always keep a way back** | backups, undo, automatic rollback |
+| 🛟 | **Never block the boot** | the boot hook waits for the system and always ends with `exit 0` |
+
+### Without and with Headless Lab
+
+| Task | By hand | With Headless Lab |
+|---|---|---|
+| Disabling dozens of apps | memorize package names and run `pm disable-user` one by one, with no idea what is critical | `appctl`: list by category, risk on every item, critical packages blocked |
+| Going back | remember what you disabled | automatic backup and `appctl --restore last` |
+| Creating swap | `dd`, `mkswap`, `swapon`, priority and `swappiness` from memory | `createswap`: panel, plan, RAM guard and rollback |
+| Navigation bar disappeared | guess which service you killed | `appctl --repair` diagnoses and fixes it |
+| Cracked screen with *ghost touch* | replace the screen | `touch-ctl off` (and `on` to come back) |
+
+## 📸 Screenshots
+
+> [!NOTE]
+> Real captures from a Galaxy A03 Core (Android 13 Go) in Termux.
+
+### `appctl`: apps by category, marked with <kbd>→</kbd> and applied with <kbd>-</kbd>
+
+<p align="center">
+  <img src="docs/img/appctl-apps.png" alt="appctl: app list by category" width="46%">
+  &nbsp;
+  <img src="docs/img/appctl-marcados.png" alt="appctl: apps marked for disabling" width="46%">
+</p>
+
+Disabled apps appear struck through, marked ones show `-OFF`, and the panel below explains the package and its risk (`seguro` = safe, `cuidado` = careful, `PERIGO` = danger).
+
+### `createswap`: memory panel and interactive menu
+
+<p align="center">
+  <img src="docs/img/createswap-painel.png" alt="createswap: RAM, ZRAM, swapfile panel and menu" width="55%">
+</p>
+
+### `battery`: battery with bar, temperature, health and current
+
+<p align="center">
+  <img src="docs/img/battery.png" alt="battery: battery panel" width="50%">
+</p>
+
+<details>
+<summary><b>appctl: Repair tab</b> (illustrative output generated in a simulated environment)</summary>
+
+```text
+appctl Unisoc Lab
+ 1 Apps   2 Perfis   3 Reparar   4 Backups   5 Lab
+  ⚠ SystemUI (barras e notificações)            corrigível
+  ⚠ Google Play Services (push)                 corrigível
+  ✔ Configuração inicial
+  ✔ Botões de navegação
+  ✔ Launcher (tela inicial)
+  ℹ Wallpaper
+  ✔ Teclado
+╭─────────────────────────────────────────────────  1/11  ─╮
+│ SystemUI (barras e notificações)                         │
+│ → corrige: reativa a SystemUI (volta barras, botões e    │
+│ wallpaper)                                               │
+╰──────────────────────────────────────────────────────────╯
+↑↓ move → corrige - tudo r refaz
+```
+
+</details>
+
+## ✨ Features
+
+- 🧰 **7 tools, minimal dependencies:** Python + [`rich`](https://github.com/Textualize/rich) and plain Bash, even on 32-bit ARM.
+- 🔐 **Painless root:** each script tries directly, then `su -c` (Magisk), then `sudo`. You never type `sudo`, and you get the exact reason when root fails.
+- ⌨️ **Built for the Termux keyboard:** the `appctl` TUI works with just the arrows, <kbd>HOME</kbd>/<kbd>END</kbd>, <kbd>PGUP</kbd>/<kbd>PGDN</kbd>, <kbd>TAB</kbd>, <kbd>ESC</kbd>, <kbd>/</kbd> and <kbd>-</kbd>.
+- 💾 **Backup and undo:** `appctl` writes a backup before every batch; `createswap` rolls back what it did if something fails midway.
+- 🧪 **`--dry-run` and `--json`:** simulate before applying and feed the output to scripts and automation.
+- 🩹 **UI repair:** navigation bar, notifications, launcher, keyboard or wallpaper gone? `appctl --repair` finds the cause and fixes it.
+
+## 🚀 Quick start
+
+```bash
+pkg update && pkg install -y git python
+pip install rich || pip install --break-system-packages rich
+git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab
+cd ~/headless-lab && ./install.sh
+
+appctl                  # opens the apps TUI
+createswap --status     # RAM / ZRAM / swapfile panel
+battery --watch 2       # live battery
+```
+
+## 📦 Installation
+
+**Requirements:** an Android phone with **root (Magisk)**, [Termux](https://github.com/termux/termux-app) (F-Droid/GitHub build) and Python 3.9+.
+
+1. Install the dependencies:
+   ```bash
+   pkg update && pkg install -y git python
+   pip install rich || pip install --break-system-packages rich
+   ```
+2. Download and install (creates shortcuts in `$PREFIX/bin`):
+   ```bash
+   git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab
+   cd ~/headless-lab && ./install.sh
+   ```
+3. To remove: `./install.sh --uninstall`.
+
+> [!TIP]
+> Clone inside Termux's `~`, **not** in `~/storage` (shared storage cannot execute scripts). If a file with the same name already exists in `$PREFIX/bin`, the installer **will not overwrite it**: delete the old one and run it again.
+
+Optional: TAB completion for `createswap` with `createswap --completion` (instructions are printed on screen).
+
+## 🧰 Tools
+
+| Command | What it does | Root |
+|---|---|:--:|
+| [`appctl`](#appctl) | Apps and UI hub: TUI, profiles (server, headless), backups and UI repair | yes |
+| [`createswap`](#createswap) | **ZRAM** + **swapfile** with a panel, dry-run, rollback and a safe boot hook | yes |
+| [`battery`](#battery) | Battery monitor: bar, temperature, health, cycles, signed current and live mode | yes\* |
+| [`touch-ctl`](#touch-ctl) | Reversibly turns the touchscreen on/off (great against *ghost touch*) | yes |
+| [`screen-state`](#screen-state--screen-toggle) | Tells you whether the screen is on, through its exit code | yes |
+| [`screen-toggle`](#screen-state--screen-toggle) | Turns the screen on, off or toggles it, reading the state first | yes |
+| [`user-list`](#user-list) | Map of UIDs → packages → processes → RAM | yes |
+
+\* `battery` shows what it can without root and completes the picture with root.
+
+### appctl
+
+<details open>
+<summary>Commands and keys</summary>
+
+```bash
+appctl                                  # TUI (↑↓ move, → mark, - apply, / search, TAB tab, ? help)
+appctl --list                           # catalog and state of every app
+appctl --profiles                       # available profiles
+appctl --profile servidor-seguro -n     # only show what would be done
+appctl --profile minimo                 # headless: debloat + SystemUI off (extra confirmation)
+appctl --profile ui                     # brings back SystemUI, launcher, wallpaper and keyboard
+appctl --repair                         # diagnoses and fixes the UI
+appctl --disable youtube                # disable by name fragment (if unique)
+appctl --restore last                   # undo the last batch
+```
+
+| Key | Action |
+|---|---|
+| <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>PGUP</kbd> <kbd>PGDN</kbd> · <kbd>HOME</kbd> <kbd>END</kbd> | move |
+| <kbd>→</kbd> | mark the item, open the category or run |
+| <kbd>←</kbd> | go back / collapse |
+| <kbd>-</kbd> | apply the marked items (or fix everything, on the Repair tab) |
+| <kbd>/</kbd> | search |
+| <kbd>d</kbd> · <kbd>e</kbd> · <kbd>x</kbd> | mark to disable · enable · clear the mark |
+| <kbd>TAB</kbd> · <kbd>1</kbd>-<kbd>5</kbd> | switch tab (Apps, Profiles, Repair, Backups, Lab) |
+| <kbd>u</kbd> · <kbd>r</kbd> | undo the last batch · reload |
+| <kbd>ESC</kbd> · <kbd>q</kbd> | quit |
+
+Critical packages (settings, Magisk, Termux, providers) are **blocked**, and `appctl` refuses any plan that would leave the phone without a keyboard. Backups live in `~/.appctl/snapshots`.
+
+</details>
+
+### createswap
+
+<details>
+<summary>Commands</summary>
+
+```bash
+createswap                      # interactive menu with the panel
+createswap --status             # panel only
+createswap --setup-zram 50%     # ZRAM with 50% of RAM (priority 100)
+createswap --setup-swap 1G -n   # dry-run a 1 GB swapfile (priority 10)
+createswap --setup-zram 1G --setup-swap 2G --install-boot   # apply and repeat on every boot
+createswap --clear              # remove the swapfile (use --clear zram|all for the rest)
+```
+
+**Boot hook (Magisk):** waits for the system to come up, logs errors to `/data/local/tmp/createswap-boot.log` and **always ends with `exit 0`**. To stop it: `createswap --uninstall-boot` or `touch /data/local/tmp/createswap.disable`.
+
+</details>
+
+### battery
+
+<details>
+<summary>Commands</summary>
+
+```bash
+battery                 # single panel
+battery --watch 2       # refresh every 2 s (Ctrl+C quits)
+battery --json          # script-friendly output
+```
+
+</details>
+
+### touch-ctl
+
+<details>
+<summary>Commands and how it works</summary>
+
+```bash
+touch-ctl status        # is the touch active or disabled?
+touch-ctl off           # disable the touchscreen (stores what it needs to come back)
+touch-ctl on            # re-enable
+touch-ctl off --name NAME   # if your touchscreen is not called "touchpanel"
+```
+
+It finds the touchscreen by name in `/sys/class/input`, records major:minor, **tests** `mknod` and only then removes the `/dev/input/eventN` node; Android notices and stops reading the touch. `on` recreates the node from sysfs. If `off` fails halfway, it restores itself. Exit codes: `0` ok, `1` failure, `2` invalid usage, `3` no root, `4` touchscreen not found.
+
+> [!WARNING]
+> After `touch-ctl off`, the phone only responds to a physical keyboard or SSH until `touch-ctl on` (or, usually, until a reboot).
+
+</details>
+
+### screen-state / screen-toggle
+
+<details>
+<summary>Commands</summary>
+
+```bash
+screen-state                 # "Tela Ligada" / "Tela Desligada" (exit 0 = on, 1 = off, 2 = could not read)
+screen-state -q && echo "on"         # use it in scripts
+screen-toggle                # toggle
+screen-toggle --on           # turn on only if it is off
+screen-toggle --off -q       # turn off only if it is on, silently
+```
+
+Uses `KEYCODE_WAKEUP`/`KEYCODE_SLEEP` (idempotent) instead of the power button and confirms the result by reading the state again.
+
+</details>
+
+### user-list
+
+<details>
+<summary>Commands</summary>
+
+```bash
+user-list                    # every UID with packages, processes and RAM
+user-list -3 --sort mem      # only user-installed apps, heaviest first
+user-list -d                 # only UIDs with disabled packages
+user-list -f termux --json   # filter + JSON
+```
+
+</details>
+
+## 📋 `appctl` profiles
+
+A profile is a ready-made list of changes. **Always simulate first** with `-n`.
+
+| Profile | What it does | When to use |
+|---|---|---|
+| `servidor-seguro` ⭐ | disables the catalog's Facebook, Google, Samsung and third-party apps, **without** touching the UI or keyboard | the default for a server |
+| `minimo` (alias `headless`) | `servidor-seguro` + turns SystemUI off | SSH only, no screen (extra confirmation) |
+| `servidor` | every app category, **including launcher and keyboard**, except SystemUI (the old *ultra-debloat*) | only if you know what you are doing |
+| `leve` | the old `desativar-apps` list | light debloat |
+| `restaurar-leve` | re-enables the old `ativar-apps` list | undo `leve` |
+| `restaurar-interface` (alias `ui`) | re-enables SystemUI, launcher, wallpaper and keyboard | the screen came back without bars |
+| `restaurar-tudo` | re-enables everything in the catalog | start from scratch |
+
+## 🧠 How memory is organized
+
+```mermaid
+flowchart LR
+    APP[Apps and services] --> RAM[(RAM)]
+    RAM -- "running out" --> Z["ZRAM<br/>compresses inside RAM<br/>priority 100 (used first)"]
+    Z -- "full" --> S["swapfile in /data<br/>priority 10 (only afterwards)"]
+    S -. "cap: 40% of free space" .-> D[(/data)]
+```
+
+`createswap` checks free RAM (15% minimum) before any `swapoff`, respects the 40% cap on `/data` and rolls everything back if a step fails.
+
+## 🛡️ Security model
+
+Flow shared by the tools (each one uses the parts that make sense for it):
+
+```mermaid
+flowchart LR
+    A[Command or TUI] --> B[Find root<br/>direct → su → sudo]
+    B --> C[Read current state]
+    C --> D[Build the plan]
+    D --> E{Confirm?}
+    E -- "no or dry-run" --> F[Nothing changes]
+    E -- yes --> G[Backup]
+    G --> H[Apply]
+    H --> I{Worked?}
+    I -- yes --> J[Done]
+    I -- no --> K[Rollback]
+```
+
+| Tool | Protection |
+|---|---|
+| `appctl` | uses `pm disable-user`/`pm enable` (nothing is uninstalled); blocks critical packages; refuses to leave the phone without a keyboard; backup before every batch; 3 confirmations for dangerous items |
+| `createswap` | `--dry-run`; free-RAM guard before `swapoff`; 40% cap on `/data`; rollback; boot hook with `sleep 20`, a log and `exit 0` |
+| `touch-ctl` | tests `mknod` before removing the node; restores itself if something fails |
+| `screen-*` | idempotent and confirm the result by re-reading the state |
+
+No tool reads, stores or sends passwords, tokens, IMEI, serial number, MAC or IP, and nothing is installed at boot unless you ask for it (`--install-boot`).
+
+## ✅ Tested on
+
+| Device | Android | Root | Terminal |
+|---|---|---|---|
+| Galaxy A03 Core (SM-A032M, 32-bit ARM, 2 GB RAM) | 13 Go | Magisk | Termux + Python 3 + `rich` |
+
+Does it work on other devices? Probably, but **`appctl`'s app catalog is specific to Samsung/Google Go** and the touchscreen name used by `touch-ctl` may differ (`--name`). **Tried it on another phone?** Open a [device report issue](https://github.com/C4-Labs/headless-lab/issues/new/choose) without serial, IMEI, MAC, IP or network name.
+
+
+## ❓ FAQ and troubleshooting
+
+<details>
+<summary><b>Do I need root?</b></summary>
+
+Yes, for almost everything. `battery` shows the basics without root, but the other tools depend on Magisk (`su`).
+
+</details>
+
+<details>
+<summary><b>I get "Biblioteca 'rich' não encontrada" (rich library not found)</b></summary>
+
+Install it with `pip install rich` (or `pip install --break-system-packages rich` on recent Termux versions).
+
+</details>
+
+<details>
+<summary><b>I get a root-denied warning</b></summary>
+
+Open Magisk, go to *Superuser* and grant access to Termux. Test with `su -c id`.
+
+</details>
+
+<details>
+<summary><b>How do I put everything back to normal?</b></summary>
+
+- Apps: `appctl --profile restaurar-tudo` (or `appctl --restore last`).
+- UI is gone: `appctl --profile ui` and `appctl --repair`.
+- Swap/ZRAM: `createswap --clear all` and `createswap --uninstall-boot`.
+- Touch: `touch-ctl on` (or reboot the phone).
+
+</details>
+
+<details>
+<summary><b>The phone lost its bar, notifications or wallpaper. Now what?</b></summary>
+
+Almost always it is the disabled SystemUI (`com.android.systemui`) or the launcher. Run `appctl --repair` over SSH: it diagnoses and fixes it.
+
+</details>
+
+<details>
+<summary><b><code>install.sh</code> did not create the shortcut for some command</b></summary>
+
+A regular file with that name already exists in `$PREFIX/bin` (from older versions). The installer does not overwrite it: delete the old one and run `./install.sh` again.
+
+</details>
+
+<details>
+<summary><b>Can I edit the repository from VS Code?</b></summary>
+
+Yes, but the GitHub repository and your phone are separate copies. Changes only reach the phone with `git pull`, and since the commands run as root, **read the diff before pulling**: `git fetch && git diff HEAD..origin/master`.
+
+</details>
+
+## 🗺️ Roadmap
+
+- [x] `appctl`, `createswap`, `battery`, `touch-ctl`, `screen-state`, `screen-toggle` and `user-list`
+- [x] Installer with shortcuts and uninstall
+- [x] English README
+- [ ] Block only a region of the touchscreen (useful for localized *ghost touch*)
+- [ ] English tool messages (`--lang en`)
+- [ ] Reports from other devices
+
+## ⚠️ Disclaimer (read before use)
+
+> [!CAUTION]
+> **You need root.** Changing system apps, memory, boot and touch input can leave the phone unstable or in a **bootloop**. Everything is done **at your own risk**.
+
+- **Back up** your data and keep a way to recover the phone (recovery, ADB, working SSH) before testing.
+- Always test with `--dry-run` / `-n` first. Disabling the launcher, SystemUI or keyboard can leave the phone **without any UI**; `appctl --profile ui` and `appctl --repair` exist for that, but they depend on you having SSH or terminal access.
+- This project is **not affiliated with or endorsed by** Samsung, Google, Unisoc, Termux or Magisk. Trademarks belong to their owners.
+- Software provided "as is", without warranty (see the [license](LICENSE)).
+
+## 📚 Documentation
+
+Full documentation with step-by-step guides lives on the website: **[c4labs.fefeh.fun](https://c4labs.fefeh.fun)**. The essentials are also here for quick reference:
+
+| I want to... | Command |
+|---|---|
+| Browse and disable apps in the TUI | `appctl` |
+| Simulate a profile without changing anything | `appctl --profile servidor-seguro -n` |
+| Put the phone in headless mode | `appctl --profile minimo` |
+| Recover bar, notifications and launcher | `appctl --repair` or `appctl --profile ui` |
+| Undo the last batch of changes | `appctl --restore last` |
+| See RAM, ZRAM and swapfile | `createswap --status` |
+| Create ZRAM + swapfile and keep them across boots | `createswap --setup-zram 1G --setup-swap 2G --install-boot` |
+| Stop the boot hook | `createswap --uninstall-boot` |
+| Watch the battery | `battery --watch 2` |
+| Turn the touch off (ghost touch) | `touch-ctl off` · back with `touch-ctl on` |
+| Know if the screen is on (in scripts) | `screen-state -q && echo on` |
+| Turn the screen off or on | `screen-toggle --off` · `screen-toggle --on` |
+| See who uses the RAM, by UID | `user-list -3 --sort mem` |
+
+**`appctl` exit codes:** `0` ok · `1` error · `2` no root · `3` plan refused for safety · `5` cancelled · `64` invalid usage.
+
+**Files the tools create:** `~/.appctl/snapshots/` (`appctl` backups), `/data/local/tmp/createswap-boot.log` (boot log), `/data/local/tmp/createswap.disable` (switch that turns the hook off).
+
+## 🤝 Contributing
+
+Issues and PRs are welcome, especially reports from other devices. **When pasting logs or screenshots, remove serial, IMEI, MAC, IP, network name and device name.** Always test with `--dry-run` / `-n` on your own phone before opening a PR; see [CONTRIBUTING](CONTRIBUTING.md).
+
+## 📄 License and credits
+
+[MIT](LICENSE). Created by [Renato](https://github.com/Renato-dev1) · [C4-Labs](https://github.com/C4-Labs).
+
+<div align="center">
+
+⭐ If this project gave an old phone a second life, leave a star.
+
+</div>

@@ -1,0 +1,37 @@
+name: Relato de aparelho
+description: Testei em outro celular (funcionou ou não)
+labels: ["aparelho"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Antes de colar qualquer coisa, apague:** número de série, IMEI, MAC, IP, nome da rede Wi-Fi e nome do aparelho/usuário.
+  - type: input
+    id: modelo
+    attributes:
+      label: Modelo do aparelho
+      placeholder: Galaxy A03 Core (SM-A032M)
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Versão do Android e do Magisk
+      placeholder: Android 13 Go, Magisk 27
+    validations:
+      required: true
+  - type: dropdown
+    id: ferramenta
+    attributes:
+      label: Ferramenta
+      options: [appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list, install.sh]
+    validations:
+      required: true
+  - type: textarea
+    id: resultado
+    attributes:
+      label: O que aconteceu
+      description: Comando que você rodou e a saída (sem dados pessoais).
+      render: shell
+    validations:
+      required: true
