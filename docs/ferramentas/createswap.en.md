@@ -1,0 +1,181 @@
+# createswap
+
+Manager for **ZRAM** + **swapfile** with a status panel, dry-run (`--dry-run`),
+automatic rollback, and a safe Magisk boot hook.
+
+!!! info "Requires root"
+    Reads `/proc/swaps`, `/sys/block/zram*`, writes to `/data/swapfile`, and
+    configures ZRAM via sysfs — all root via `su -c` or `sudo`.
+
+## Golden rule
+
+> **ZRAM (priority 100) is used first; the swapfile (priority 10) only afterwards.**
+
+This means: rarely-used pages go to ZRAM (compressed in RAM, fast) and only
+overflow to the swapfile in `/data` (slow but persistent and bigger) when ZRAM
+fills up.
+
+## Basic usage
+
+```bash
+createswap                      # interactive menu with the panel
+createswap --status             # just the panel
+createswap --setup-zram 50%     # ZRAM with 50% of RAM (priority 100)
+createswap --setup-swap 1G -n   # simulate a 1 GB swapfile (don't apply)
+createswap --setup-zram 1G --setup-swap 2G --install-boot   # apply and re-apply on boot
+createswap --clear              # remove the swapfile
+createswap --clear zram         # remove only ZRAM
+createswap --clear all          # remove everything
+createswap --uninstall-boot     # remove the Magisk boot hook
+```
+
+## The panel (`--status`)
+
+```text
+                         🧠 RAM
+╭──────────────────────┬───────────────────────────────────────╮
+│ Total                │ 1.81 GB                               │
+│ In use               │ █████████████████░░░░░░░░░░░░░ 58%    │
+│ Available            │ 781 MB (42%)                          │
+│ Free / cache         │ 146 MB / 508 MB                       │
+╰──────────────────────┴───────────────────────────────────────╯
+                            📦 ZRAM
+╭──────────────────────┬───────────────────────────────────────╮
+│ State                │ ✅ Active                              │
+│ Device               │ /dev/block/zram0                      │
+│ Algorithm            │ lz4                                   │
+│ Supported            │ lzo, lzo-rle, lz4, zstd               │
+│ Size                 │ 1.00 GB                               │
+│ Usage                │ █████████░░░░░░░░░░░░░░░░░░░░░ 29%    │
+│ Priority             │ -2                                    │
+│ Data → compressed    │ 286 MB → 95 MB (3.0x)                 │
+│ RAM consumed         │ 105 MB                                │
+╰──────────────────────┴───────────────────────────────────────╯
+                          💾 Swapfile
+╭─────────────────────────────┬────────────────────────────────╮
+│ File                        │ /data/swapfile                 │
+│ State                       │ ❌ Does not exist              │
+╰─────────────────────────────┴────────────────────────────────╯
+                           🔧 System
+╭─────────────────────────────┬────────────────────────────────╮
+│ swappiness                  │ 60                             │
+│ /data       free            │ 12.00 GB (50%)                 │
+│ Swapfile max                │ 4.00 GB (40% free)             │
+│ Memory pressure             │ 1.5% (avg10)                   │
+│ Boot hook                   │ not installed                  │
+│ Kernel                      │ 4.14.199                       │
+╰─────────────────────────────┴────────────────────────────────╯
+```
+
+### Fields explained
+
+| Field | What it measures |
+|---|---|
+| **Total / In use / Available** | Physical RAM; `MemAvailable` from `/proc/meminfo` |
+| **Free / cache** | `MemFree` / `Cached` — real buffers, reclaimable |
+| **Algorithm** | ZRAM compressor (`lz4` recommended; `zstd` compresses more but uses more CPU) |
+| **Data → compressed** | Bytes written to ZRAM vs. actual bytes in RAM — the ratio is the gain |
+| **RAM consumed** | How much RAM ZRAM is actually using (decompressed + metadata) |
+| **swappiness** | How much the kernel prefers swap vs. discarding cache (default 60) |
+| **Swapfile max** | Swapfile size limit — **40% of free space in `/data`** |
+| **Memory pressure** | `psi mem avg10` — how stressed memory has been in the last 10 s |
+| **Boot hook** | Whether the Magisk service that re-applies swap on boot is installed |
+
+## Detailed flags
+
+### `--setup-zram <size>`
+
+Creates and activates the ZRAM device. `<size>` accepts `%` (percent of RAM),
+`G`, `M`, or raw bytes.
+
+```bash
+createswap --setup-zram 50%       # half of RAM (recommended for 2 GB)
+createswap --setup-zram 1G        # 1 GB fixed
+createswap --setup-zram 1G --algo zstd   # use zstd instead of lz4
+```
+
+Always uses **priority 100** — first in the swap queue.
+
+### `--setup-swap <size>`
+
+Creates a swapfile at `/data/swapfile`. Limited to **40% of free space in
+`/data`** — if you ask for more, `createswap` recalculates and warns.
+
+```bash
+createswap --setup-swap 1G
+createswap --setup-swap 2G -n     # simulate
+```
+
+Always uses **priority 10** — only kicks in when ZRAM fills up.
+
+### `--install-boot`
+
+Installs a Magisk boot hook (`/data/adb/post-fs-data.d/createswap.sh`) that
+re-applies ZRAM + swapfile on every boot. **Idempotent** — if already
+installed, just updates the config.
+
+### `--clear [target]`
+
+Removes what was configured. No argument: only the swapfile. With `zram`: only
+ZRAM. With `all`: everything + removes the boot hook.
+
+Before any `swapoff`, `createswap` checks if there's enough free RAM to receive
+the pages that were in swap. If not, **aborts with a warning** instead of
+OOM-killing the device.
+
+## Boot hook (Magisk)
+
+**Anti-bootloop** behavior:
+
+1. waits for the system to come up (`while ! getprop sys.boot_completed`);
+2. reads the saved config from `/data/local/tmp/createswap.cfg`;
+3. applies ZRAM + swapfile in the correct order;
+4. logs errors to `/data/local/tmp/createswap-boot.log`;
+5. **always ends with `exit 0`** — never breaks the boot.
+
+### How to disable
+
+Three paths, from most elegant to most brute:
+
+```bash
+createswap --uninstall-boot                              # remove the hook
+touch /data/local/tmp/createswap.disable                 # flag: hook skips
+rm /data/adb/post-fs-data.d/createswap.sh                # manual removal
+```
+
+The `createswap.disable` flag is useful for diagnostics: the hook stays
+installed but does nothing. Remove the file to re-enable.
+
+## Rollback
+
+If any step of `--setup-zram` / `--setup-swap` fails mid-way, `createswap`
+undoes what it had already done:
+
+- created swapfile but `mkswap` failed? — deletes the file.
+- enabled swapfile but ZRAM `swapon` failed? — `swapoff` the swapfile first.
+- everything failed after changing `swappiness`? — restores the previous value.
+
+## Autocompletion
+
+```bash
+pip install argcomplete
+createswap --completion
+```
+
+Afterwards, TAB completes `--setup-zram`, `--setup-swap`, sizes, `--clear
+zram`, etc.
+
+## Recommendations by device profile
+
+| RAM | Recommended ZRAM | Swapfile | Why |
+|---|---|---|---|
+| 1 GB | 50% (512 MB) | 1 GB | Android Go needs headroom for apps |
+| 2 GB | 50% (1 GB) | 1–2 GB | Sweet spot for SSH server + Python |
+| 3 GB | 33% (1 GB) | optional | ZRAM usually suffices |
+| 4+ GB | 25% | not needed | The kernel manages fine on its own |
+
+## See also
+
+- [Architecture](../arquitetura.md) — diagram of where swap fits in the stack.
+- [Glossary](../glossario.md) — ZRAM, swapfile, swappiness, lz4 vs zstd.
+- [Troubleshooting](../troubleshooting.md) — swap not activating, bootloop after install-boot.

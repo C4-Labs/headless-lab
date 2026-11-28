@@ -1,0 +1,5 @@
+# Dependências do site de documentação (MkDocs Material + i18n).
+# Pinadas em versões estáveis testadas em 2025/2026.
+mkdocs==1.6.1
+mkdocs-material==9.6.11
+mkdocs-static-i18n==1.3.0

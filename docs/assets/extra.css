@@ -1,0 +1,21 @@
+/* Headless Lab — extras de tema (MkDocs Material) */
+
+/* Torna o título do conteúdo um pouco mais respeitoso em telas largas */
+.md-content__inner {
+  max-width: 880px;
+}
+
+/* Code blocks: numeração mais discreta */
+.highlight .lineno {
+  color: var(--md-default-fg-color--lighter);
+}
+
+/* Admonitions de segurança: borda vermelha mais visível */
+.md-typeset .admonition.danger,
+.md-typeset details.danger {
+  border-color: #ff5252;
+}
+.md-typeset .admonition.danger > .admonition-title,
+.md-typeset details.danger > .admonition-title {
+  background-color: rgba(255, 82, 82, 0.12);
+}

@@ -1,0 +1,82 @@
+# Ferramentas — visão geral
+
+O Headless Lab tem **7 comandos** que cobrem quatro áreas: gestão de apps,
+memória, hardware (tela e touch) e observabilidade. Todos seguem os mesmos
+padrões de segurança.
+
+## Mapa rápido
+
+| Comando | Área | Linguagem | O que faz em uma linha |
+|---|---|:--:|---|
+| [`appctl`](appctl.md) | Apps | Python | TUI para desativar/reativar apps, perfis, backups e reparo de SystemUI/launcher/teclado |
+| [`createswap`](createswap.md) | Memória | Python | Gerencia ZRAM + swapfile com painel, simulação, rollback e hook de boot |
+| [`battery`](battery.md) | Hardware | Python | Monitor de bateria: nível, temp, saúde, ciclos, corrente, modo ao vivo |
+| [`touch-ctl`](touch-ctl.md) | Hardware | Bash | Liga/desliga o touchscreen de forma reversível via `mknod` + sysfs |
+| [`screen-state`](tela.md) | Hardware | Bash | Diz se a tela está ligada (código de saída para scripts) |
+| [`screen-toggle`](tela.md) | Hardware | Bash | Liga/desliga/alterna a tela usando `KEYCODE_WAKEUP`/`SLEEP` |
+| [`user-list`](user-list.md) | Observabilidade | Python | Mapa UID → pacotes → processos → RAM, com filtros e JSON |
+
+## Padrões comuns
+
+### Elevação de root automática
+
+Todas as ferramentas tentam, nesta ordem:
+
+1. rodar direto se já for root (`id -u == 0`);
+2. `su -c` (Magisk);
+3. `sudo`.
+
+Você **não** precisa digitar `sudo`. Se todas falharem, a ferramenta imprime o
+motivo exato de cada tentativa (ex.: `su: negado; sudo: não encontrado`) e o que
+fazer (`Abra o Magisk > Superuser e conceda acesso ao Termux`).
+
+### `--dry-run` / `-n`
+
+Simule antes de aplicar. Disponível em `appctl` (perfis e `--disable`) e
+`createswap` (qualquer `--setup-*`). A saída mostra exatamente o que mudaria.
+
+### `--json`
+
+Saída estruturada para scripts. Disponível em `battery`, `user-list` e em
+`createswap` (para o painel de status). Veja [Automação](../automacao.md) para
+receitas prontas.
+
+### Códigos de saída
+
+Quase todas seguem este convenção:
+
+| Código | Significado |
+|---|---|
+| `0` | sucesso |
+| `1` | falha operacional (não deu para fazer o pedido) |
+| `2` | não deu para ler o estado / sem root onde precisava |
+| `3` | sem root (`touch-ctl`) |
+| `4` | hardware não encontrado (`touch-ctl`) |
+| `64` | uso inválido (argumento errado) |
+
+Use em scripts:
+
+```bash
+if screen-state -q; then
+    echo "acesa — vou desligar"
+    screen-toggle --off -q
+fi
+```
+
+### Reversibilidade
+
+- `appctl` usa `pm disable-user` / `pm enable` — **nunca desinstala**.
+- `createswap` desfaz cada passo se um seguinte falhar (rollback).
+- `touch-ctl` se restaura sozinho se o `off` falhar depois de remover o nó.
+- `screen-toggle` relê o estado e confirma a mudança (idempotente).
+
+## Qual usar primeiro?
+
+- **Primeira vez no aparelho:** `createswap --status` para ver a RAM, depois
+  `appctl --profiles` para entender os perfis.
+- **Servidor em produção:** `appctl --profile servidor-seguro`, depois
+  `createswap --setup-zram 1G --install-boot`.
+- **Tela trincada com ghost touch:** `touch-ctl off` (depois de garantir acesso SSH).
+- **Monitorar 24/7:** `battery --watch 5` em um `tmux`, ou `--json` em script de alerta.
+
+Continue para a página de cada ferramenta pelo menu lateral.
