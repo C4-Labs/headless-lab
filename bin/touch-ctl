@@ -1,282 +1,1097 @@
-#!/usr/bin/env bash
-# touch-ctl - liga/desliga o touchscreen de forma segura (Unisoc Lab, A03 Core).
-#
-# Uso:  touch-ctl off | on | status        [--name NOME] [-h]
-#       touch-off / touch-on / touch-status   (crie com: ln -s touch-ctl touch-off ...)
-#       Também reconhece os nomes antigos: desativar-touch / ativar-touch.
-#
-# Como funciona (mais seguro que o 'mv' antigo):
-#   * Acha o touchscreen pelo nome em /sys/class/input/event*/device/name.
-#   * 'off': guarda major:minor (do sysfs) e permissões, TESTA se o mknod funciona
-#     e só então remove o nó /dev/input/eventN. O Android percebe a remoção
-#     (inotify) e desliga o touch.
-#   * 'on': recria o nó com mknod a partir do sysfs (o dispositivo continua
-#     existindo no kernel, então NUNCA dá para "perder" o touch). Se encontrar o
-#     arquivo antigo ~/event_touch (método anterior), usa como fallback e o limpa.
-#   * Se 'off' falhar depois de remover o nó, restaura sozinho.
-#   * Auto-eleva para root (su -c, depois sudo).
-#
-# Códigos de saída: 0 ok | 1 falha na operação | 2 uso inválido | 3 sem root | 4 touch não encontrado
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""touch-ctl 2.0 - liga/desliga o touchscreen, bloqueia áreas e mostra o estado (Unisoc Lab).
 
-set -u
+  touch-ctl off | on | toggle | status | -v | panel | test [S] | repair
+  touch-ctl area add X1 Y1 X2 Y2 [--name N] | list | del N | clear | on | off | learn | preset
+  touch-ctl log | boot on|off | -h
 
-# ---------------------------------------------------------------- config ----
-TOUCH_NAME="${TOUCH_NAME:-touchpanel}"
-SYS_INPUT="${TOUCH_SYS_INPUT:-/sys/class/input}"
-DEV_INPUT="${TOUCH_DEV_INPUT:-/dev/input}"
-STATE_FILE="${TOUCH_STATE:-/data/local/tmp/touch-ctl.state}"
-LEGACY="${TOUCH_LEGACY:-/data/data/com.termux/files/home/event_touch}"
-DEFAULT_MODE=660
-DEFAULT_OWNER="0:1004"   # root:input
+"off" = um daemon root pega o touchscreen com EVIOCGRAB e descarta os eventos.
+"on"  = o daemon sai e o kernel solta o touch sozinho (se algo quebrar, o touch VOLTA).
+Método antigo (apagar /dev/input/eventN) fica só como --method node, já corrigido.
+Códigos de saída: 0 ok · 1 falha · 2 uso · 3 sem root · 4 touch não encontrado.
+"""
+import fcntl, glob, json, os, re, select, shlex, signal, stat, struct, subprocess, sys, time
 
-SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
-INVOKED="$(basename "$0")"
+VERSION = "2.0.0"
+APP = "touch-ctl"
+WORK = os.environ.get("TOUCH_WORKDIR", "/data/local/tmp/touch-ctl")
+STATE_FILE = os.environ.get("TOUCH_STATE", "/data/local/tmp/touch-ctl.state")  # compatível com o appctl
+KILL_FILE = os.environ.get("TOUCH_KILL", "/data/local/tmp/touch-ctl.disable")
+SYS_INPUT = os.environ.get("TOUCH_SYS_INPUT", "/sys/class/input")
+DEV_INPUT = os.environ.get("TOUCH_DEV_INPUT", "/dev/input")
+PROC = os.environ.get("TOUCH_PROC", "/proc")
+UINPUT = os.environ.get("TOUCH_UINPUT", "/dev/uinput")
+LEGACY = os.environ.get("TOUCH_LEGACY", "/data/data/com.termux/files/home/event_touch")
+BOOT_HOOK = os.environ.get("TOUCH_BOOT_HOOK", "/data/adb/service.d/touch-ctl-boot.sh")
+TOUCH_NAME = os.environ.get("TOUCH_NAME", "touchpanel")
+GUARD = "TOUCHCTL_ELEVATED"
+EXTRA_PATH = "/system/bin:/system/xbin:/vendor/bin:/data/data/com.termux/files/usr/bin"
+PID_FILE = os.path.join(WORK, "daemon.pid")
+LOG_FILE = os.path.join(WORK, "daemon.log")
+STATS_FILE = os.path.join(WORK, "stats.json")
+CONF_FILE = os.path.join(WORK, "config.json")
+LIVE_FLAG = os.path.join(WORK, "panel.live")
 
-# ---------------------------------------------------------------- cores -----
-if [ -n "${TOUCHCTL_COLOR:-}" ]; then COLOR="$TOUCHCTL_COLOR"
-elif [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then COLOR=1
-else COLOR=0; fi
-if [ "$COLOR" = 1 ]; then
-  C_R=$'\e[1;31m'; C_G=$'\e[1;32m'; C_Y=$'\e[1;33m'; C_C=$'\e[1;36m'; C_D=$'\e[2m'; C_N=$'\e[0m'
-else C_R=; C_G=; C_Y=; C_C=; C_D=; C_N=; fi
-ok()   { printf '%s[+]%s %s\n' "$C_G" "$C_N" "$*"; }
-info() { printf '%s[*]%s %s\n' "$C_C" "$C_N" "$*"; }
-warn() { printf '%s[!]%s %s\n' "$C_Y" "$C_N" "$*" >&2; }
-err()  { printf '%s[-]%s %s\n' "$C_R" "$C_N" "$*" >&2; }
-die()  { err "$2"; exit "$1"; }
+# ---------- saída ----------
+_tty = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+def _c(code): return f"\033[{code}m" if _tty else ""
+C_G, C_R, C_Y, C_B, C_D, C_N, C_C = _c("32"), _c("31"), _c("33"), _c("1"), _c("2"), _c("0"), _c("36")
+def ok(m): print(f"{C_G}✔{C_N} {m}")
+def warn(m): print(f"{C_Y}!{C_N} {m}")
+def info(m): print(f"{C_D}·{C_N} {m}")
+def err(m): print(f"{C_R}✘{C_N} {m}", file=sys.stderr)
+class Die(Exception):
+    def __init__(self, msg, code=1): super().__init__(msg); self.code = code
+def die(msg, code=1): raise Die(msg, code)
 
-usage() {
-  cat <<EOF
-touch-ctl - liga/desliga o touchscreen com segurança
+# ---------- ioctl ----------
+def _IOC(d, t, n, s): return (d << 30) | (s << 16) | (ord(t) << 8) | n
+def _IOR(t, n, s): return _IOC(2, t, n, s)
+def _IOW(t, n, s): return _IOC(1, t, n, s)
+EVIOCGRAB = _IOW('E', 0x90, 4)
+EVIOCGID = _IOR('E', 0x02, 8)
+def EVIOCGNAME(n): return _IOR('E', 0x06, n)
+def EVIOCGPHYS(n): return _IOR('E', 0x07, n)
+def EVIOCGPROP(n): return _IOR('E', 0x09, n)
+def EVIOCGMTSLOTS(n): return _IOR('E', 0x0a, n)
+def EVIOCGBIT(ev, n): return _IOR('E', 0x20 + ev, n)
+def EVIOCGABS(a): return _IOR('E', 0x40 + a, 24)
+UI_DEV_CREATE, UI_DEV_DESTROY = _IOC(0, 'U', 1, 0), _IOC(0, 'U', 2, 0)
+UI_DEV_SETUP = _IOW('U', 3, 92)
+UI_ABS_SETUP = _IOW('U', 4, 28)
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_ABSBIT, UI_SET_PROPBIT = (_IOW('U', n, 4) for n in (100, 101, 103, 110))
+def UI_GET_SYSNAME(n): return _IOR('U', 44, n)
 
-Uso: touch-ctl {off|on|status} [--name NOME]
+EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+SYN_REPORT, SYN_MT_REPORT = 0, 2
+BTN_TOUCH = 0x14a
+ABS_X, ABS_Y = 0, 1
+ABS_MT_SLOT, ABS_MT_TRACKING_ID, ABS_MT_POSITION_X, ABS_MT_POSITION_Y = 0x2f, 0x39, 0x35, 0x36
+EVFMT = "llHHi"
+EVSZ = struct.calcsize(EVFMT)
 
-  off      desativa o touch (guarda tudo o que é preciso para restaurar)
-  on       reativa o touch (recria o nó em /dev/input via sysfs)
-  status   mostra se o touch está ativo e o que o script encontrou
+class K:
+    """Única porta de entrada ao kernel; os testes trocam esta classe por uma falsa."""
+    ioctl = staticmethod(fcntl.ioctl)
+    open = staticmethod(os.open)
 
-  --name NOME   nome do dispositivo no sysfs (padrão: touchpanel)
-  -h, --help    esta ajuda
+def bits(buf):
+    return {i * 8 + b for i, byte in enumerate(buf) for b in range(8) if byte >> b & 1}
+def get_bits(fd, ev, nbytes=96):
+    try: return bits(K.ioctl(fd, EVIOCGBIT(ev, nbytes), bytes(nbytes)))
+    except OSError: return set()
+def get_abs(fd, code):
+    try:
+        v, mn, mx, fz, fl, rs = struct.unpack("6i", K.ioctl(fd, EVIOCGABS(code), bytes(24)))
+        return {"value": v, "min": mn, "max": mx, "fuzz": fz, "flat": fl, "res": rs}
+    except OSError: return None
+def grab(fd, on):
+    K.ioctl(fd, EVIOCGRAB, 1 if on else 0)
 
-Atalhos: crie links para usar como comandos separados:
-  ln -s touch-ctl touch-off; ln -s touch-ctl touch-on; ln -s touch-ctl touch-status
-Dica: se o touch estiver desligado e você estiver sem acesso à tela, rode 'touch-on' por SSH.
-EOF
+# ---------- utilidades ----------
+def rd(path, n=400):
+    try:
+        with open(path, "r", errors="replace") as f: return f.read(n).strip()
+    except OSError: return None
+def run(cmd, timeout=6):
+    env = dict(os.environ); env["PATH"] = env.get("PATH", "") + ":" + EXTRA_PATH
+    try:
+        r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=timeout, env=env)
+        return r.stdout
+    except Exception: return ""
+def now(): return time.time()
+def jload(path, default):
+    try:
+        with open(path) as f: return json.load(f)
+    except Exception: return default
+def jsave(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f: json.dump(obj, f)
+    os.replace(tmp, path)
+
+# ---------- root ----------
+def is_root(): return os.geteuid() == 0
+def elevate(argv):
+    if is_root(): return
+    if os.environ.get(GUARD): die("não consegui virar root (su/sudo).", 3)
+    keep = ("PATH", "HOME", "TERM", "COLORTERM", "LANG", "COLUMNS", "LINES", "SSH_CONNECTION", "SSH_TTY", "TOUCH_NAME", "NO_COLOR")
+    assigns = " ".join(f"{k}={shlex.quote(os.environ[k])}" for k in keep if k in os.environ)
+    inner = [sys.executable, os.path.realpath(sys.argv[0])] + argv
+    line = f"{GUARD}=1 {assigns} exec {shlex.join(inner)}"
+    for m in ("su", "sudo"):
+        if subprocess.run(["sh", "-c", f"command -v {m}"], capture_output=True).returncode: continue
+        if m == "su": os.execvp("su", ["su", "-c", line])
+        os.execvp("sudo", ["sudo", "env", GUARD + "=1", *inner])
+    die("sem root: precisa de su (Magisk) ou sudo.", 3)
+
+# ---------- descoberta do touch ----------
+TOUCH_HINT = re.compile(r"touch|tpd|tp$|fts|goodix|gt9|ilitek|himax|synaptics|focal|silead|sec_ts|mtk-tpd", re.I)
+def list_inputs():
+    out = []
+    for d in sorted(glob.glob(os.path.join(SYS_INPUT, "event*"))):
+        ev = os.path.basename(d)
+        if not re.fullmatch(r"event\d+", ev): continue
+        real = os.path.realpath(d)
+        out.append({"event": ev, "name": rd(os.path.join(d, "device/name")) or "?", "dev": rd(os.path.join(d, "dev")) or "",
+                    "virtual": "/virtual/" in real, "sys": real})
+    return out
+def find_touch(name=None, include_virtual=False):
+    cands = [d for d in list_inputs() if include_virtual or not d["virtual"]]
+    want = name or TOUCH_NAME
+    for d in cands:
+        if d["name"] == want: return d
+    for d in cands:
+        if want.lower() in d["name"].lower(): return d
+    if not name:
+        for d in cands:
+            if TOUCH_HINT.search(d["name"]): return d
+    seen = ", ".join(f"{d['event']}={d['name']}" for d in cands) or "nenhum"
+    die(f"touchscreen '{want}' não encontrado. Dispositivos: {seen}. Use --name NOME.", 4)
+def node_path(t): return os.path.join(DEV_INPUT, t["event"])
+def node_present(t):
+    try: return stat.S_ISCHR(os.stat(node_path(t)).st_mode)
+    except OSError: return False
+def fd_holders(path):
+    """pids (e nomes) com o nó aberto; vazio = ninguém (Android não leu o nó)."""
+    res = []
+    try: real = os.path.realpath(path)
+    except OSError: real = path
+    for p in glob.glob(os.path.join(PROC, "[0-9]*")):
+        pid = os.path.basename(p)
+        try:
+            for fdl in os.listdir(os.path.join(p, "fd")):
+                try: tgt = os.readlink(os.path.join(p, "fd", fdl))
+                except OSError: continue
+                if tgt.endswith(" (deleted)"): continue
+                if tgt == real or tgt == path:
+                    res.append((int(pid), (rd(os.path.join(p, "comm")) or "?")))
+                    break
+        except OSError: continue
+    return res
+
+# ---------- daemon: controle ----------
+def daemon_info():
+    d = jload(PID_FILE, None)
+    if not d: return None
+    pid = d.get("pid")
+    try:
+        os.kill(pid, 0)
+        cl = rd(os.path.join(PROC, str(pid), "cmdline"), 600) or ""
+        if "--daemon" not in cl and not os.environ.get("TOUCHCTL_FAKE"): return None
+        return d
+    except (OSError, TypeError): return None
+def probe_grab(path):
+    """True = ninguém segura o grab (touch solto); False = alguém segura; None = não deu para testar."""
+    try: fd = K.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError: return None
+    try:
+        try: grab(fd, True)
+        except OSError as e: return False if e.errno == 16 else None
+        grab(fd, False); return True
+    finally: os.close(fd)
+def stop_daemon(timeout=3.0):
+    d = daemon_info()
+    if not d: return False
+    pid = d["pid"]
+    try: os.kill(pid, signal.SIGTERM)
+    except OSError: pass
+    t0 = now()
+    while now() - t0 < timeout:
+        try: os.kill(pid, 0)
+        except OSError: break
+        time.sleep(0.05)
+    else:
+        try: os.kill(pid, signal.SIGKILL)
+        except OSError: pass
+        time.sleep(0.2)
+    try: os.unlink(PID_FILE)
+    except OSError: pass
+    return True
+def save_state(**kw):
+    s = jload(STATE_FILE, {}) if STATE_FILE.endswith(".json") else {}
+    lines = "".join(f"{k.upper()}={v}\n" for k, v in kw.items())
+    os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+    with open(STATE_FILE, "w") as f: f.write(lines)
+def clear_state():
+    try: os.unlink(STATE_FILE)
+    except OSError: pass
+def read_state():
+    d = {}
+    for ln in (rd(STATE_FILE, 2000) or "").splitlines():
+        if "=" in ln: k, v = ln.split("=", 1); d[k.strip().lower()] = v.strip()
+    return d
+
+# ---------- áreas (config) ----------
+def load_conf():
+    c = jload(CONF_FILE, {})
+    c.setdefault("areas", []); c.setdefault("filter", True); c.setdefault("mode", "down")
+    return c
+def save_conf(c): jsave(CONF_FILE, c)
+def active_areas(c): return [a for a in c["areas"] if a.get("on", True)]
+def parse_rect(vals):
+    try: x1, y1, x2, y2 = (float(v.rstrip("%")) for v in vals)
+    except Exception: die("use: X1 Y1 X2 Y2 em % (0-100). Ex.: area add 55 0 100 70", 2)
+    x1, x2 = sorted((x1, x2)); y1, y2 = sorted((y1, y2))
+    if not (0 <= x1 and x2 <= 100 and 0 <= y1 and y2 <= 100) or x1 == x2 or y1 == y2:
+        die("os valores precisam estar entre 0 e 100 e formar um retângulo.", 2)
+    return {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+PRESETS = {  # aproximação da foto da tela trincada; refine com 'area learn'
+    "foto": ("Trinca da foto (direita/cima)", 52, 0, 100, 70),
+    "direita": ("Metade direita", 50, 0, 100, 100),
+    "topo": ("Faixa do topo", 0, 0, 100, 20),
+    "esquerda": ("Metade esquerda", 0, 0, 50, 100),
+    "base": ("Faixa da base", 0, 80, 100, 100),
 }
 
-# ------------------------------------------------------------- argumentos ---
-ACTION=""
-case "$INVOKED" in
-  touch-off|desativar-touch) ACTION=off ;;
-  touch-on|ativar-touch)     ACTION=on ;;
-  touch-status)              ACTION=status ;;
-esac
-ARGS=()
-while [ $# -gt 0 ]; do
-  case "$1" in
-    off|on|status) ACTION="$1" ;;
-    --name) [ $# -ge 2 ] || die 2 "--name precisa de um valor"; TOUCH_NAME="$2"; ARGS+=("--name" "$2"); shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) err "argumento desconhecido: $1"; usage >&2; exit 2 ;;
-  esac
-  shift
-done
-[ -n "$ACTION" ] || { usage >&2; exit 2; }
+# ---------- motor do filtro ----------
+class Rects:
+    def __init__(self, areas, ax, ay):
+        self.r = []
+        (xmn, xmx), (ymn, ymx) = ax, ay
+        for a in areas:
+            self.r.append((xmn + (xmx - xmn) * a["x1"] / 100, xmn + (xmx - xmn) * a["x2"] / 100,
+                           ymn + (ymx - ymn) * a["y1"] / 100, ymn + (ymx - ymn) * a["y2"] / 100))
+    def hit(self, x, y):
+        return any(a <= x <= b and c <= y <= d for a, b, c, d in self.r)
 
-# -------------------------------------------------------------- elevação ----
-elevate() {
-  [ "$(id -u)" = "0" ] && return 0
-  if [ -n "${TOUCHCTL_ELEVATED:-}" ]; then
-    die 3 "reiniciei como root, mas continuo sem root; abortando para evitar loop."
-  fi
-  local why=() out cmd
-  if command -v su >/dev/null 2>&1; then
-    out="$(su -c 'id -u' 2>&1 </dev/null)"
-    if [ "$out" = "0" ]; then
-      cmd="TOUCHCTL_ELEVATED=1 TOUCHCTL_COLOR=$COLOR PATH=$(printf %q "$PATH") $(printf '%q ' "$BASH" "$SELF" "$ACTION" "${ARGS[@]}")"
-      exec su -c "$cmd"
-    fi
-    why+=("su: ${out:-sem resposta}")
-  else why+=("su: não encontrado"); fi
-  if command -v sudo >/dev/null 2>&1; then
-    out="$(sudo id -u 2>&1 </dev/null)"
-    if [ "$out" = "0" ]; then
-      export TOUCHCTL_ELEVATED=1 TOUCHCTL_COLOR="$COLOR"
-      exec sudo "$BASH" "$SELF" "$ACTION" "${ARGS[@]}"
-    fi
-    why+=("sudo: ${out:-sem resposta}")
-  else why+=("sudo: não encontrado"); fi
-  err "não consegui root (${why[*]})."
-  err "Abra o Magisk > Superuser e conceda acesso ao Termux. Teste com: su -c id"
-  exit 3
-}
+class FilterB:
+    """Multitouch tipo B. mode 'down': decide no início do contato; 'strict': a cada amostra."""
+    def __init__(self, rects, mode="down"):
+        self.R, self.mode, self.cur, self.S, self.tid, self.touch = rects, mode, 0, {}, 100, 0
+        self.touched, self.passthru = set(), []
+    def _s(self, n): return self.S.setdefault(n, dict(real=False, x=None, y=None, new=False, ended=False, vis=False, blk=False, ex={}, dirty=set(), tid=-1))
+    def feed(self, t, c, v):
+        if t == EV_ABS:
+            if c == ABS_MT_SLOT: self.cur = v; return []
+            if c >= 0x2f:
+                s = self._s(self.cur); self.touched.add(self.cur)
+                if c == ABS_MT_TRACKING_ID:
+                    if v < 0: s["ended"] = True; s["real"] = False
+                    else: s.update(real=True, new=True, ended=False)
+                elif c == ABS_MT_POSITION_X: s["x"] = v; s["dirty"].add(c)
+                elif c == ABS_MT_POSITION_Y: s["y"] = v; s["dirty"].add(c)
+                else: s["ex"][c] = v; s["dirty"].add(c)
+                return []
+        if t == EV_KEY and (c == BTN_TOUCH or 0x145 <= c <= 0x14f): return []
+        if t == EV_SYN and c == SYN_REPORT: return self._flush()
+        if t == EV_SYN: return []
+        self.passthru.append((t, c, v)); return []
+    def _flush(self):
+        out = []
+        for n in sorted(self.touched):
+            s = self._s(n)
+            if s["ended"]:
+                if s["vis"]: out += [(EV_ABS, ABS_MT_SLOT, n), (EV_ABS, ABS_MT_TRACKING_ID, -1)]
+                s.update(vis=False, blk=False, ended=False, new=False, x=None, y=None, ex={}, dirty=set()); continue
+            if not s["real"] or s["x"] is None or s["y"] is None: continue
+            inside = self.R.hit(s["x"], s["y"])
+            if s["new"]: s["blk"] = inside; s["new"] = False
+            elif self.mode == "strict": s["blk"] = inside
+            if s["blk"]:
+                if s["vis"]: out += [(EV_ABS, ABS_MT_SLOT, n), (EV_ABS, ABS_MT_TRACKING_ID, -1)]; s["vis"] = False
+            else:
+                if not s["vis"]:
+                    self.tid += 1; s["tid"] = self.tid; s["vis"] = True
+                    out += [(EV_ABS, ABS_MT_SLOT, n), (EV_ABS, ABS_MT_TRACKING_ID, self.tid),
+                            (EV_ABS, ABS_MT_POSITION_X, s["x"]), (EV_ABS, ABS_MT_POSITION_Y, s["y"])]
+                    out += [(EV_ABS, k, v) for k, v in s["ex"].items()]
+                elif s["dirty"]:
+                    out.append((EV_ABS, ABS_MT_SLOT, n))
+                    out += [(EV_ABS, k, (s["x"] if k == ABS_MT_POSITION_X else s["y"] if k == ABS_MT_POSITION_Y else s["ex"][k])) for k in sorted(s["dirty"])]
+            s["dirty"] = set()
+        self.touched = set()
+        cnt = sum(1 for s in self.S.values() if s["vis"])
+        if (cnt > 0) != (self.touch > 0): out.append((EV_KEY, BTN_TOUCH, 1 if cnt else 0))
+        self.touch = cnt
+        out += self.passthru; self.passthru = []
+        if out: out.append((EV_SYN, SYN_REPORT, 0))
+        return out
+    def contacts(self):
+        return [(s["x"], s["y"], s["blk"]) for s in self.S.values() if s["real"] and s["x"] is not None]
 
-# --------------------------------------------------------------- helpers ----
-EVENT=""; DEVNUM=""; NODE=""
+class FilterA:
+    """Multitouch tipo A (sem slots): descarta contatos dentro da área a cada quadro."""
+    def __init__(self, rects, mode="strict", xc=ABS_MT_POSITION_X, yc=ABS_MT_POSITION_Y, mt=True):
+        self.R, self.xc, self.yc, self.mt = rects, xc, yc, mt
+        self.cur, self.done, self.last, self.passthru, self.had = [], [], [], [], False
+    def feed(self, t, c, v):
+        if t == EV_ABS and (c >= 0x30 or (not self.mt and c in (ABS_X, ABS_Y, 0x18))): self.cur.append((t, c, v)); return []
+        if t == EV_SYN and c == SYN_MT_REPORT:
+            if self.cur: self.done.append(self.cur)
+            self.cur = []; return []
+        if t == EV_KEY and c == BTN_TOUCH: return []
+        if t == EV_SYN and c == SYN_REPORT:
+            if self.cur and not self.mt: self.done.append(self.cur); self.cur = []
+            return self._flush()
+        if t != EV_SYN: self.passthru.append((t, c, v))
+        return []
+    def _pos(self, ev):
+        d = {c: v for _, c, v in ev}; return d.get(self.xc), d.get(self.yc)
+    def _flush(self):
+        out, keep = [], []
+        self.last = []
+        for ev in self.done:
+            x, y = self._pos(ev)
+            blk = x is not None and y is not None and self.R.hit(x, y)
+            self.last.append((x, y, blk))
+            if not blk: keep.append(ev)
+        for ev in keep:
+            out += ev
+            if self.mt: out.append((EV_SYN, SYN_MT_REPORT, 0))
+        if keep and not self.had: out.append((EV_KEY, BTN_TOUCH, 1))
+        if not keep and self.had:
+            if self.mt: out.append((EV_SYN, SYN_MT_REPORT, 0))
+            out.append((EV_KEY, BTN_TOUCH, 0))
+        self.had = bool(keep)
+        self.done = []; out += self.passthru; self.passthru = []
+        if out: out.append((EV_SYN, SYN_REPORT, 0))
+        return out
+    def contacts(self): return self.last
 
-# Acha o touchscreen no sysfs e preenche EVENT, DEVNUM ("maj:min") e NODE.
-find_touch() {
-  local d name
-  for d in "$SYS_INPUT"/event*; do
-    [ -e "$d/device/name" ] || continue
-    name="$(cat "$d/device/name" 2>/dev/null)"
-    if [ "$name" = "$TOUCH_NAME" ]; then
-      EVENT="$(basename "$d")"
-      DEVNUM="$(cat "$d/dev" 2>/dev/null)"
-      NODE="$DEV_INPUT/$EVENT"
-      return 0
-    fi
-  done
-  err "dispositivo '$TOUCH_NAME' não encontrado em $SYS_INPUT (hardware diferente? use --name)."
-  info "Dispositivos de entrada vistos:"
-  for d in "$SYS_INPUT"/event*; do
-    [ -e "$d/device/name" ] && printf '    %s: %s\n' "$(basename "$d")" "$(cat "$d/device/name" 2>/dev/null)"
-  done
-  exit 4
-}
+# ---------- uinput ----------
+def write_events(fd, evs):
+    ts = now(); sec, usec = int(ts), int((ts % 1) * 1e6)
+    os.write(fd, b"".join(struct.pack(EVFMT, sec, usec, t, c, v) for t, c, v in evs))
 
-node_present() { [ -c "$NODE" ]; }
-legacy_present() { [ -e "$LEGACY" ]; }
+def create_virtual(real_fd, name):
+    ufd = K.open(UINPUT, os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        evs = get_bits(real_fd, 0)
+        for e in sorted(evs): K.ioctl(ufd, UI_SET_EVBIT, e)
+        for k in sorted(get_bits(real_fd, EV_KEY, 96)): K.ioctl(ufd, UI_SET_KEYBIT, k)
+        absb = sorted(get_bits(real_fd, EV_ABS, 8))
+        for a in absb: K.ioctl(ufd, UI_SET_ABSBIT, a)
+        try:
+            for p in sorted(bits(K.ioctl(real_fd, EVIOCGPROP(8), bytes(8)))): K.ioctl(ufd, UI_SET_PROPBIT, p)
+        except OSError: pass
+        try: idb = K.ioctl(real_fd, EVIOCGID, bytes(8))
+        except OSError: idb = struct.pack("4H", 6, 0, 0, 1)
+        K.ioctl(ufd, UI_DEV_SETUP, idb + name.encode()[:79].ljust(80, b"\0") + struct.pack("I", 0))
+        for a in absb:
+            ai = get_abs(real_fd, a)
+            if ai: K.ioctl(ufd, UI_ABS_SETUP, struct.pack("H2x6i", a, ai["value"], ai["min"], ai["max"], ai["fuzz"], ai["flat"], ai["res"]))
+        K.ioctl(ufd, UI_DEV_CREATE)
+        return ufd
+    except Exception:
+        os.close(ufd); raise
+def virtual_node(ufd):
+    try:
+        sysn = K.ioctl(ufd, UI_GET_SYSNAME(64), bytes(64)).split(b"\0")[0].decode()
+        for p in glob.glob(f"/sys/devices/virtual/input/{sysn}/event*"): return os.path.join(DEV_INPUT, os.path.basename(p))
+    except OSError: pass
+    return None
 
-devnum_ok() { case "$DEVNUM" in *[!0-9:]*|""|:*|*:|*:*:*) return 1 ;; *:*) return 0 ;; *) return 1 ;; esac; }
+# ---------- aprendizado ----------
+def cluster(samples, cell=2.5, margin=3.0, minhits=2, maxr=4):
+    """samples: [(fx,fy)] em % -> retângulos que cobrem os pontos."""
+    n = int(100 / cell)
+    grid = {}
+    for fx, fy in samples:
+        k = (min(n - 1, int(fx / cell)), min(n - 1, int(fy / cell))); grid[k] = grid.get(k, 0) + 1
+    cells = {k for k, v in grid.items() if v >= minhits}
+    seen, rects = set(), []
+    for k in sorted(cells):
+        if k in seen: continue
+        stack, comp = [k], []; seen.add(k)
+        while stack:
+            cx, cy = stack.pop(); comp.append((cx, cy))
+            for dx in (-2, -1, 0, 1, 2):
+                for dy in (-2, -1, 0, 1, 2):
+                    q = (cx + dx, cy + dy)
+                    if q in cells and q not in seen: seen.add(q); stack.append(q)
+        xs, ys = [c[0] for c in comp], [c[1] for c in comp]
+        rects.append(dict(x1=max(0, min(xs) * cell - margin), y1=max(0, min(ys) * cell - margin),
+                          x2=min(100, (max(xs) + 1) * cell + margin), y2=min(100, (max(ys) + 1) * cell + margin),
+                          hits=sum(grid[c] for c in comp)))
+    while len(rects) > maxr:
+        a = rects.pop(); b = rects.pop()
+        rects.append(dict(x1=min(a["x1"], b["x1"]), y1=min(a["y1"], b["y1"]), x2=max(a["x2"], b["x2"]), y2=max(a["y2"], b["y2"]), hits=a["hits"] + b["hits"]))
+    return sorted(rects, key=lambda r: -r["hits"])
 
-# major:minor (decimal) de um nó existente; vazio se não der para ler.
-node_devnum() {
-  local t T
-  t="$(stat -c %t "$1" 2>/dev/null)"; T="$(stat -c %T "$1" 2>/dev/null)"
-  [ -n "$t" ] && [ -n "$T" ] && printf '%d:%d' "0x$t" "0x$T"
-}
+class Reader:
+    """Lê o touch real sem pegar o grab (para aprender/mostrar ao vivo)."""
+    def __init__(self, path):
+        self.fd = K.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        self.ax = get_abs(self.fd, ABS_MT_POSITION_X) or get_abs(self.fd, ABS_X)
+        self.ay = get_abs(self.fd, ABS_MT_POSITION_Y) or get_abs(self.fd, ABS_Y)
+        if not self.ax or not self.ay: os.close(self.fd); die("esse touch não informa coordenadas (ABS_X/Y).", 1)
+        self.xc, self.yc = ((ABS_MT_POSITION_X, ABS_MT_POSITION_Y) if get_abs(self.fd, ABS_MT_POSITION_X) else (ABS_X, ABS_Y))
+        self.slot, self.pos, self.buf, self.events = 0, {}, b"", 0
+    def pct(self, x, y):
+        return (100 * (x - self.ax["min"]) / max(1, self.ax["max"] - self.ax["min"]),
+                100 * (y - self.ay["min"]) / max(1, self.ay["max"] - self.ay["min"]))
+    def poll(self, timeout=0.0):
+        """Devolve amostras (fx,fy) novas; self.pos = contatos atuais em %."""
+        out = []
+        if not select.select([self.fd], [], [], timeout)[0]: return out
+        try: data = os.read(self.fd, EVSZ * 64)
+        except (BlockingIOError, OSError): return out
+        self.buf += data
+        while len(self.buf) >= EVSZ:
+            _, _, t, c, v = struct.unpack(EVFMT, self.buf[:EVSZ]); self.buf = self.buf[EVSZ:]; self.events += 1
+            if t == EV_ABS and c == ABS_MT_SLOT: self.slot = v
+            elif t == EV_ABS and c == ABS_MT_TRACKING_ID and v < 0: self.pos.pop(self.slot, None)
+            elif t == EV_ABS and c in (self.xc, self.yc):
+                p = list(self.pos.get(self.slot, [None, None])); p[0 if c == self.xc else 1] = v; self.pos[self.slot] = p
+            elif t == EV_SYN and c == SYN_REPORT:
+                for p in self.pos.values():
+                    if p[0] is not None and p[1] is not None: out.append(self.pct(*p))
+        return out
+    def contacts(self): return [self.pct(*p) for p in self.pos.values() if p[0] is not None and p[1] is not None]
+    def close(self): os.close(self.fd)
 
-# Reconhecido pelo InputReader do Android? (informativo)
-android_sees_touch() { dumpsys input 2>/dev/null | grep -q "$TOUCH_NAME"; }
+def minimap(w, h, areas=(), dots=(), heat=None, sel=None):
+    """Mini-tela em texto. dots: [(fx,fy,bloqueado)]; areas em %. Retorna lista de linhas."""
+    g = [[" "] * w for _ in range(h)]
+    for i, a in enumerate(areas):
+        ch = "▓" if i == sel else "▒"
+        for y in range(h):
+            for x in range(w):
+                if a["x1"] <= (x + .5) * 100 / w <= a["x2"] and a["y1"] <= (y + .5) * 100 / h <= a["y2"]: g[y][x] = ch
+    if heat:
+        for fx, fy in heat:
+            x, y = min(w - 1, int(fx * w / 100)), min(h - 1, int(fy * h / 100))
+            g[y][x] = "░" if g[y][x] == " " else g[y][x]
+    for fx, fy, blk in dots:
+        if fx is None: continue
+        x, y = max(0, min(w - 1, int(fx * w / 100))), max(0, min(h - 1, int(fy * h / 100)))
+        g[y][x] = "✗" if blk else "●"
+    return ["┌" + "─" * w + "┐"] + ["│" + "".join(r) + "│" for r in g] + ["└" + "─" * w + "┘"]
 
-save_state() {
-  local mode owner
-  mode="$(stat -c %a "$NODE" 2>/dev/null || echo $DEFAULT_MODE)"
-  owner="$(stat -c %u:%g "$NODE" 2>/dev/null || echo $DEFAULT_OWNER)"
-  printf 'EVENT=%s\nDEVNUM=%s\nMODE=%s\nOWNER=%s\nSAVED=%s\n' \
-    "$EVENT" "$DEVNUM" "$mode" "$owner" "$(date '+%F %T')" > "$STATE_FILE" 2>/dev/null
-}
+# ---------- daemon ----------
+def key_devices():
+    out = []
+    for d in list_inputs():
+        try: fd = K.open(os.path.join(DEV_INPUT, d["event"]), os.O_RDONLY | os.O_NONBLOCK)
+        except OSError: continue
+        k = get_bits(fd, EV_KEY, 96)
+        if 114 in k and 115 in k: out.append(fd)
+        else: os.close(fd)
+    return out
 
-# Recria o nó. Retorna 0 se existir um nó válido no final.
-restore_node() {
-  node_present && return 0
-  local MODE="$DEFAULT_MODE" OWNER="$DEFAULT_OWNER" line k v msg
-  if [ -r "$STATE_FILE" ]; then
-    while IFS='=' read -r k v; do
-      case "$k" in MODE) MODE="$v" ;; OWNER) OWNER="$v" ;; esac
-    done < "$STATE_FILE"
-  fi
-  if devnum_ok; then
-    if msg="$(mknod "$NODE" c "${DEVNUM%:*}" "${DEVNUM#*:}" 2>&1)"; then
-      chmod "$MODE" "$NODE" 2>/dev/null; chown "$OWNER" "$NODE" 2>/dev/null
-      restorecon "$NODE" >/dev/null 2>&1
-      node_present && return 0
-    else
-      warn "mknod falhou: $msg"
-    fi
-  else
-    warn "major:minor inválido no sysfs ('$DEVNUM')."
-  fi
-  if legacy_present; then
-    warn "tentando o arquivo antigo $LEGACY (método anterior)..."
-    if msg="$(mv -f "$LEGACY" "$NODE" 2>&1)"; then
-      chmod "$MODE" "$NODE" 2>/dev/null; chown "$OWNER" "$NODE" 2>/dev/null
-      restorecon "$NODE" >/dev/null 2>&1
-      node_present && return 0
-    else
-      err "mv falhou: $msg"
-    fi
-  fi
-  return 1
-}
-
-# ------------------------------------------------------------------ ações ---
-REMOVED=0; DONE=0
-rollback_on_exit() {
-  if [ "$REMOVED" = 1 ] && [ "$DONE" = 0 ]; then
-    warn "operação interrompida depois de remover o nó: restaurando o touch..."
-    if restore_node; then ok "touch restaurado."
-    else err "FALHA ao restaurar. Rode 'touch-ctl on' ou: mknod $NODE c ${DEVNUM%:*} ${DEVNUM#*:}"; fi
-  fi
-}
-
-cmd_status() {
-  find_touch
-  if node_present; then ok "Touch ATIVO ($NODE, $DEVNUM)."
-  else warn "Touch DESATIVADO (nó $NODE ausente; dispositivo $EVENT segue no kernel, $DEVNUM)."; fi
-  if android_sees_touch; then info "O Android reconhece o '$TOUCH_NAME' agora."
-  else info "O Android NÃO lista o '$TOUCH_NAME' agora."; fi
-  legacy_present && warn "Existe o arquivo antigo $LEGACY (método anterior). 'touch-ctl on' o limpa."
-  [ -r "$STATE_FILE" ] && printf '%s    estado salvo: %s%s\n' "$C_D" "$(tr '\n' ' ' < "$STATE_FILE")" "$C_N"
-  return 0
-}
-
-cmd_off() {
-  find_touch
-  if ! node_present; then
-    if [ -e "$NODE" ]; then die 1 "$NODE existe mas não é um dispositivo de caractere; não vou mexer."; fi
-    ok "O touch já está desativado ($NODE ausente)."
+_STOP = {"v": False}
+def daemon_main(path, mode, until, ready_fd):
+    stop = _STOP; stop["v"] = False
+    try:
+        for s in (signal.SIGTERM, signal.SIGINT): signal.signal(s, lambda *a: stop.update(v=True))
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    except ValueError: pass
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f: f.write("-800")
+    except OSError: pass
+    def ready(msg):
+        if ready_fd >= 0:
+            try: os.write(ready_fd, (msg + "\n").encode()); os.close(ready_fd)
+            except OSError: pass
+    try:
+        try: fd = K.open(path, os.O_RDWR | os.O_NONBLOCK)
+        except OSError: fd = K.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        conf = load_conf(); flt = None; ufd = -1
+        ax = get_abs(fd, ABS_MT_POSITION_X) or get_abs(fd, ABS_X); ay = get_abs(fd, ABS_MT_POSITION_Y) or get_abs(fd, ABS_Y)
+        if mode == "filter":
+            if not os.path.exists(UINPUT): raise RuntimeError(f"{UINPUT} não existe: kernel sem uinput (use 'off' total).")
+            if not (ax and ay): raise RuntimeError("touch sem coordenadas; filtro por área impossível.")
+            R = Rects(active_areas(conf), (ax["min"], ax["max"]), (ay["min"], ay["max"]))
+            absb = get_bits(fd, EV_ABS, 8)
+            if ABS_MT_SLOT in absb and ABS_MT_TRACKING_ID in absb: flt = FilterB(R, conf["mode"])
+            elif ABS_MT_POSITION_X in absb: flt = FilterA(R)
+            else: flt = FilterA(R, xc=ABS_X, yc=ABS_Y, mt=False)
+            ufd = create_virtual(fd, rd(os.path.join(SYS_INPUT, os.path.basename(path), "device/name")) or TOUCH_NAME)
+            t0 = now(); vnode = None
+            while now() - t0 < 4:
+                vnode = vnode or virtual_node(ufd)
+                if (vnode and fd_holders(vnode)) or os.environ.get("TOUCHCTL_FAKE"): break
+                time.sleep(0.1)
+            else: raise RuntimeError("o Android não abriu o touch virtual em 4 s; não vou pegar o touch real.")
+            # termina contatos que estejam "apertados" para o Android não ficar com dedo preso
+            try:
+                if ABS_MT_SLOT in absb:
+                    n = (get_abs(fd, ABS_MT_SLOT) or {"max": 0})["max"] + 1
+                    buf = K.ioctl(fd, EVIOCGMTSLOTS(4 * (n + 1)), struct.pack("I", ABS_MT_TRACKING_ID) + bytes(4 * n))
+                    ids = struct.unpack(f"{n + 1}i", buf)[1:]
+                    lift = []
+                    for i, v in enumerate(ids):
+                        if v >= 0: lift += [(EV_ABS, ABS_MT_SLOT, i), (EV_ABS, ABS_MT_TRACKING_ID, -1)]
+                    if lift: write_events(fd, lift + [(EV_KEY, BTN_TOUCH, 0), (EV_SYN, SYN_REPORT, 0)])
+            except OSError: pass
+        grab(fd, True)
+        keys = key_devices()
+        os.makedirs(WORK, exist_ok=True)
+        jsave(PID_FILE, {"pid": os.getpid(), "mode": mode, "event": path, "start": now(), "until": until})
+        ready("OK")
+    except Exception as e:
+        ready(f"ERR {e}"); print(f"{time.strftime('%F %T')} erro: {e}", flush=True); return 1
+    print(f"{time.strftime('%F %T')} daemon {mode} em {path} pid {os.getpid()}", flush=True)
+    st = {"raw": 0, "passed": 0, "mode": mode, "pid": os.getpid(), "start": now(), "contacts": [], "last": 0, "until": until}
+    held, lastw, buf = {}, 0, b""
+    def pct(x, y):
+        if not (ax and ay): return (0, 0)
+        return (100 * (x - ax["min"]) / max(1, ax["max"] - ax["min"]), 100 * (y - ay["min"]) / max(1, ay["max"] - ay["min"]))
+    def raw_contacts():
+        if flt is None: return []
+        return [(*pct(x, y), b) for x, y, b in flt.contacts() if x is not None and y is not None]
+    while not stop["v"]:
+        r, _, _ = select.select([fd] + keys, [], [], 0.25)
+        for f in r:
+            try: data = os.read(f, EVSZ * 64)
+            except (BlockingIOError, OSError): continue
+            if f in keys:
+                for i in range(0, len(data) - EVSZ + 1, EVSZ):
+                    _, _, t, c, v = struct.unpack(EVFMT, data[i:i + EVSZ])
+                    if t == EV_KEY and c in (114, 115): held[c] = now() if v else 0
+                continue
+            buf += data
+            while len(buf) >= EVSZ:
+                _, _, t, c, v = struct.unpack(EVFMT, buf[:EVSZ]); buf = buf[EVSZ:]; st["raw"] += 1
+                if flt is not None:
+                    out = flt.feed(t, c, v)
+                    if out:
+                        try: write_events(ufd, out); st["passed"] += len(out)
+                        except OSError: pass
+        t = now()
+        if held.get(114) and held.get(115) and t - max(held[114], held[115]) >= 3:
+            print("failsafe: vol+ e vol- por 3 s -> soltando o touch", flush=True); break
+        if os.path.exists(KILL_FILE): print("kill-switch presente -> saindo", flush=True); break
+        if until and t >= until: print("tempo do teste acabou -> religando", flush=True); break
+        fresh = os.path.exists(LIVE_FLAG) and t - os.path.getmtime(LIVE_FLAG) < 3
+        if t - lastw >= (0.2 if fresh else 2.0):
+            st["contacts"] = raw_contacts(); st["last"] = t
+            try: jsave(STATS_FILE, st)
+            except OSError: pass
+            lastw = t
+    try: grab(fd, False)
+    except OSError: pass
+    for f in [fd, *keys]:
+        try: os.close(f)
+        except OSError: pass
+    if ufd >= 0:
+        try: K.ioctl(ufd, UI_DEV_DESTROY)
+        except OSError: pass
+        os.close(ufd)
+    try: os.unlink(PID_FILE)
+    except OSError: pass
     return 0
-  fi
-  devnum_ok || die 1 "não consegui ler major:minor em $SYS_INPUT/$EVENT/dev ('$DEVNUM'); sem isso não dá para garantir a restauração. Nada foi alterado."
 
-  # O nó atual bate com o que o sysfs diz?
-  local cur; cur="$(node_devnum "$NODE")"
-  if [ -n "$cur" ] && [ "$cur" != "$DEVNUM" ]; then
-    die 1 "$NODE aponta para $cur, mas o sysfs diz $DEVNUM. Algo está inconsistente; nada foi alterado."
-  fi
+def start_daemon(t, mode, secs=0):
+    os.makedirs(WORK, exist_ok=True)
+    r, w = os.pipe()
+    until = now() + secs if secs else 0
+    cmd = [sys.executable, os.path.realpath(sys.argv[0]), "--daemon", "--event", node_path(t), "--mode", mode, "--until", str(until), "--ready-fd", str(w)]
+    lf = open(LOG_FILE, "a")
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, start_new_session=True, pass_fds=(w,), close_fds=True)
+    os.close(w)
+    msg = ""
+    if select.select([r], [], [], 8)[0]: msg = os.read(r, 400).decode(errors="replace").strip()
+    os.close(r)
+    if msg != "OK":
+        try: p.kill()
+        except OSError: pass
+        return False, msg or "o daemon não respondeu em 8 s (veja 'touch-ctl log')"
+    return True, ""
 
-  # Pré-voo: prova que o mknod funciona ANTES de remover o nó real.
-  local probe; probe="$(dirname "$DEV_INPUT")/.touch-ctl-probe.$$"
-  local msg
-  if ! msg="$(mknod "$probe" c "${DEVNUM%:*}" "${DEVNUM#*:}" 2>&1)"; then
-    die 1 "pré-teste do mknod falhou ($msg). Se eu removesse o nó, não teria como recriá-lo. Nada foi alterado."
-  fi
-  rm -f "$probe"
-  save_state || die 1 "não consegui gravar $STATE_FILE. Nada foi alterado."
+# ---------- método antigo (nó), corrigido ----------
+def selinux_label(path):
+    try: return os.getxattr(path, "security.selinux").rstrip(b"\0").decode()
+    except OSError: return None
+def make_node(path, major, minor, label=None):
+    """Cria o nó JÁ legível (0666) para o Android abrir no IN_CREATE; só depois fecha para 0660 root:input."""
+    old = os.umask(0)
+    fs = "/proc/thread-self/attr/fscreate"
+    try:
+        if label:
+            try:
+                with open(fs, "w") as f: f.write(label)
+            except OSError: pass
+        os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(major, minor))
+    finally:
+        try:
+            with open(fs, "w") as f: f.write("")
+        except OSError: pass
+        os.umask(old)
+    time.sleep(0.4)  # deixa o EventHub abrir
+    try: os.chown(path, 0, 1004)
+    except OSError: pass
+    os.chmod(path, 0o660)
+    if label and selinux_label(path) != label:
+        try: os.setxattr(path, "security.selinux", label.encode() + b"\0")
+        except OSError: pass
+def node_off(t):
+    path = node_path(t); mj, mn = (int(x) for x in t["dev"].split(":"))
+    sib = [d for d in list_inputs() if d["event"] != t["event"] and os.path.exists(node_path(d))]
+    label = selinux_label(path) or (selinux_label(node_path(sib[0])) if sib else None)
+    save_state(method="node", event=t["event"], devnum=t["dev"], label=label or "")
+    os.unlink(path)
+def node_on(t):
+    st = read_state(); path = node_path(t)
+    mj, mn = (int(x) for x in (st.get("devnum") or t["dev"]).split(":"))
+    if node_present(t): return
+    if os.path.lexists(path): die(f"{path} existe mas não é um dispositivo de caractere; não vou mexer.")
+    make_node(path, mj, mn, st.get("label") or None)
+    if os.path.exists(LEGACY):
+        try: os.unlink(LEGACY)
+        except OSError: pass
+def repair(t):
+    """Recria o nó do zero (rm + mknod 0666 + chmod 660) até o Android abrir."""
+    path = node_path(t); mj, mn = (int(x) for x in t["dev"].split(":"))
+    label = read_state().get("label") or selinux_label(path)
+    for i in range(2):
+        if node_present(t): os.unlink(path); time.sleep(0.5)
+        make_node(path, mj, mn, label or None)
+        if fd_holders(path): return True
+    return bool(fd_holders(path))
 
-  trap rollback_on_exit EXIT
-  REMOVED=1
-  if ! msg="$(rm -f "$NODE" 2>&1)" || node_present; then
-    die 1 "falha ao remover $NODE: ${msg:-ainda existe}"
-  fi
-  DONE=1
-  ok "Touch ($EVENT, $DEVNUM) desativado."
-  info "Para reativar: touch-on   (por SSH se a tela não responder)"
-  sleep 1
-  android_sees_touch && warn "O Android ainda lista o '$TOUCH_NAME' (pode demorar alguns segundos)."
-  return 0
-}
+# ---------- comandos ----------
+def touch_state(t):
+    d = daemon_info()
+    if d: return ("filtrado" if d["mode"] == "filter" else "desativado"), d
+    if not node_present(t): return "sem-no", None
+    return "ativo", None
 
-cmd_on() {
-  find_touch
-  if node_present; then
-    ok "O touch já está ativo ($NODE)."
-    legacy_present && warn "Sobrou o arquivo antigo $LEGACY; remova com: rm -f $LEGACY"
+def cmd_off(t, method="auto", secs=0):
+    if method in ("auto", "grab"):
+        d = daemon_info()
+        if d and d["mode"] == "block" and not secs: ok("O touch já está desativado."); return 0
+        if d: stop_daemon()
+        good, msg = start_daemon(t, "block", secs)
+        if good:
+            if probe_grab(node_path(t)) is False:
+                save_state(method="grab", event=t["event"], until=int(now() + secs) if secs else 0)
+                ok(f"Touch DESATIVADO ({t['name']}, {t['event']})" + (f" por {secs} s e volta sozinho." if secs else ". Volta com: touch-ctl on"))
+                return 0
+            stop_daemon(); msg = "o grab não ficou preso (probe)"
+        if method == "grab": die(f"não consegui desativar por grab: {msg}")
+        warn(f"grab falhou ({msg}); tentando o método do nó.")
+    if secs: die("o modo de teste exige o método grab (volta sozinho); o do nó não volta sozinho.")
+    if not node_present(t): ok("Touch já desativado (nó ausente)."); return 0
+    node_off(t); ok(f"Touch DESATIVADO pelo nó ({t['event']}). Volta com: touch-ctl on")
     return 0
-  fi
-  [ -e "$NODE" ] && die 1 "$NODE existe mas não é um dispositivo de caractere; não vou sobrescrever."
-  info "Recriando $NODE ($DEVNUM)..."
-  if ! restore_node; then
-    die 1 "não consegui recriar o nó. Tente manualmente: mknod $NODE c ${DEVNUM%:*} ${DEVNUM#*:} && chmod 660 $NODE && chown 0:1004 $NODE"
-  fi
-  local cur; cur="$(node_devnum "$NODE")"
-  [ -n "$cur" ] && [ "$cur" != "$DEVNUM" ] && warn "nó recriado aponta para $cur (esperado $DEVNUM)."
-  ok "Touch ($EVENT) reativado em $NODE."
-  if legacy_present; then rm -f "$LEGACY" && info "Arquivo antigo $LEGACY removido (migração concluída)."; fi
-  rm -f "$STATE_FILE" 2>/dev/null
-  sleep 1
-  if android_sees_touch; then ok "O Android reconheceu o '$TOUCH_NAME'."
-  else warn "Não consegui confirmar no Android (pode ser normal); toque na tela para testar."; fi
-  return 0
-}
 
-# ------------------------------------------------------------------- main ---
-elevate
-case "$ACTION" in
-  off) cmd_off ;;
-  on) cmd_on ;;
-  status) cmd_status ;;
-esac
-exit $?
+def cmd_on(t, raw=False):
+    had = stop_daemon()
+    if not node_present(t):
+        node_on(t); good = bool(fd_holders(node_path(t))) or bool(os.environ.get("TOUCHCTL_FAKE"))
+        if not good:
+            warn("nó recriado, mas o Android ainda não o abriu; tentando 'repair'.")
+            if not repair(t): err("o Android não reabriu o touch. Reinicie o aparelho (ou: su -c 'stop; start' derruba o SSH).")
+        else: ok(f"Nó {t['event']} recriado e aberto pelo Android.")
+    conf = load_conf()
+    if not raw and conf["filter"] and active_areas(conf):
+        good, msg = start_daemon(t, "filter")
+        if good:
+            save_state(method="filter", event=t["event"]); ok(f"Touch ATIVO com {len(active_areas(conf))} área(s) bloqueada(s)."); return 0
+        warn(f"filtro por área indisponível ({msg}); ligando o touch inteiro.")
+    if probe_grab(node_path(t)) is False: die("alguém ainda segura o grab do touch (outro processo?). Veja 'touch-ctl -v'.")
+    clear_state(); ok("Touch ATIVO." + (" (daemon parado)" if had else ""))
+    return 0
+
+def cmd_status(t, quiet=False):
+    s, d = touch_state(t)
+    msg = {"ativo": ("ok", "Touch ATIVO"), "filtrado": ("ok", "Touch ATIVO com áreas bloqueadas"),
+           "desativado": ("warn", "Touch DESATIVADO"), "sem-no": ("warn", f"Touch DESATIVADO (nó {t['event']} ausente)")}[s]
+    if not quiet: (ok if msg[0] == "ok" else warn)(f"{msg[1]} ({t['name']}, {t['event']}, {t['dev']})")
+    if d and not quiet:
+        info(f"daemon pid {d['pid']} · modo {d['mode']} · há {int(now() - d['start'])} s" + (f" · volta em {int(d['until'] - now())} s" if d.get("until") else ""))
+    if os.path.exists(LEGACY) and not quiet: warn(f"existe o arquivo antigo {LEGACY}; 'touch-ctl on' limpa.")
+    return 0 if s in ("ativo", "filtrado") else 1
+
+def cmd_test(t, secs):
+    ok(f"Modo de teste: o touch fica desativado por {secs} s e volta sozinho.")
+    return cmd_off(t, "grab", secs)
+
+# ---------- informações (-v) ----------
+def parse_power():
+    p = run("dumpsys power", 8); d = {}
+    for k, pat in (("wake", r"mWakefulness=(\w+)"), ("display", r"Display Power: state=(\w+)"), ("interactive", r"mInteractive=(\w+)"),
+                   ("bright", r"mScreenBrightnessSetting=(\d+)"), ("wl", r"Wake Locks: size=(\d+)")):
+        m = re.search(pat, p); d[k] = m.group(1) if m else None
+    return d
+def parse_battery():
+    b = run("dumpsys battery", 5); d = {}
+    for ln in b.splitlines():
+        if ":" in ln:
+            k, v = ln.split(":", 1); d[k.strip().lower()] = v.strip()
+    return d
+def power_supplies():
+    out = []
+    for p in sorted(glob.glob("/sys/class/power_supply/*")):
+        e = {"name": os.path.basename(p)}
+        for k in ("type", "status", "online", "capacity", "charge_type", "health", "usb_type"):
+            v = rd(os.path.join(p, k), 80)
+            if v is not None: e[k] = v
+        out.append(e)
+    return out
+KNOB = re.compile(r"suspend|sleep|charg|glove|gesture|mode|palm|sensitiv|fw|version|firmware|enable|wake|lpwg|idle|rate|proximity|status|cover|hall|flip|usb|plug|ta_", re.I)
+NOKNOB = re.compile(r"test|calib|reset|update|upgrade|flash|erase|cmd|debug|raw|diag|dump|baseline|delta|mutual|self|uevent|power|subsystem|driver|modalias", re.I)
+def driver_knobs(t, limit=40):
+    out, seen = [], set()
+    base = os.path.join(SYS_INPUT, t["event"], "device")
+    for lvl in (base, os.path.join(base, ".."), os.path.join(base, "../..")):
+        for f in sorted(glob.glob(os.path.join(lvl, "*"))):
+            n = os.path.basename(f)
+            if n in seen or not os.path.isfile(f) or not KNOB.search(n) or NOKNOB.search(n): continue
+            if not os.stat(f).st_mode & 0o444: continue
+            v = rd(f, 120)
+            if v is None or "\n" in v: continue
+            seen.add(n); out.append((n, v))
+    return out[:limit]
+def irq_lines():
+    out = []
+    for ln in (rd("/proc/interrupts", 60000) or "").splitlines():
+        if TOUCH_HINT.search(ln) or re.search(r"touch|tp", ln, re.I):
+            p = ln.split()
+            try: out.append((" ".join(p[-2:]) if len(p) > 3 else ln.strip(), sum(int(x) for x in p[1:] if x.isdigit())))
+            except ValueError: pass
+    return out
+def collect_info(t):
+    s, d = touch_state(t); path = node_path(t)
+    fd = None; caps = []
+    try: fd = K.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError: pass
+    if fd is not None:
+        names = {0x35: "MT_POSITION_X", 0x36: "MT_POSITION_Y", 0x2f: "MT_SLOT", 0x39: "MT_TRACKING_ID", 0x30: "MT_TOUCH_MAJOR", 0x3a: "MT_PRESSURE", 0: "X", 1: "Y"}
+        for a in sorted(get_bits(fd, EV_ABS, 8)):
+            ai = get_abs(fd, a)
+            if ai: caps.append((names.get(a, f"ABS_{a:#x}"), ai["min"], ai["max"], ai["res"]))
+        try: props = sorted(bits(K.ioctl(fd, EVIOCGPROP(8), bytes(8))))
+        except OSError: props = []
+        os.close(fd)
+    else: props = []
+    return dict(touch=t, state=s, daemon=d, caps=caps, props=props, holders=fd_holders(path) if node_present(t) else [],
+                power=parse_power(), battery=parse_battery(), supplies=power_supplies(), knobs=driver_knobs(t), irq=irq_lines(),
+                uinput=os.path.exists(UINPUT), conf=load_conf(), stats=jload(STATS_FILE, {}), saved=read_state(),
+                selinux=(run("getenforce", 3).strip() or "?"), kernel=os.uname().release,
+                android=run("getprop ro.build.version.release", 3).strip(), model=run("getprop ro.product.model", 3).strip(),
+                legacy=os.path.exists(LEGACY), kill=os.path.exists(KILL_FILE), devices=list_inputs())
+
+def sections(i):
+    t, p, b = i["touch"], i["power"], i["battery"]
+    wake = {"Awake": "ACORDADA", "Asleep": "DORMINDO (sleep)", "Dozing": "DOZE", "Dreaming": "PROTETOR DE TELA"}.get(p["wake"], p["wake"] or "?")
+    chg = "?"
+    if b:
+        chg = "CARREGANDO " + "/".join(n for n, k in (("AC", "ac powered"), ("USB", "usb powered"), ("sem fio", "wireless powered")) if b.get(k) == "true") if any(b.get(k) == "true" for k in ("ac powered", "usb powered", "wireless powered")) else "na bateria (sem carga)"
+    S = []
+    est = {"ativo": "ATIVO", "filtrado": "ATIVO (áreas bloqueadas)", "desativado": "DESATIVADO", "sem-no": "DESATIVADO (nó removido)"}[i["state"]]
+    S.append(("Resumo", [("Touch", est), ("Tela", f"{wake} · display {p['display'] or '?'}" + (f" · brilho {p['bright']}" if p["bright"] else "")),
+                         ("Carga", f"{chg} · {b.get('level', '?')}% · {b.get('status', '?')}" if b else chg),
+                         ("Daemon", f"pid {i['daemon']['pid']} modo {i['daemon']['mode']}" if i["daemon"] else "parado")]))
+    S.append(("Dispositivo", [("Nome", t["name"]), ("Nó", f"{node_path(t)} ({t['dev']}) " + ("presente" if node_present(t) else "AUSENTE")),
+                              ("Propriedades", ",".join(str(x) for x in i["props"]) or "-"),
+                              ("Aberto por", ", ".join(f"{n}({pid})" for pid, n in i["holders"]) or ("NINGUÉM (Android não lê o nó)" if node_present(t) else "-"))]
+                + [(f"Eixo {n}", f"{a}..{z} res {r}") for n, a, z, r in i["caps"]]))
+    S.append(("Tela e energia", [("Wakefulness", p["wake"] or "?"), ("Display", p["display"] or "?"), ("Interativo", p["interactive"] or "?"),
+                                 ("Wake locks", p["wl"] or "?")]
+             + [(f"backlight {n}", rd(f"{g}/{n}", 20) or "?") for g in glob.glob("/sys/class/backlight/*") + glob.glob("/sys/class/leds/lcd-backlight") for n in ("brightness", "max_brightness") if os.path.exists(f"{g}/{n}")]))
+    S.append(("Bateria e carga", [(k, v) for k, v in b.items() if k in ("ac powered", "usb powered", "wireless powered", "status", "health", "level", "voltage", "temperature", "max charging current")]
+             + [(f"supply {e['name']}", " ".join(f"{k}={v}" for k, v in e.items() if k != "name")) for e in i["supplies"]]))
+    S.append(("Driver do touch (sysfs)", i["knobs"] or [("-", "nenhum knob legível")]))
+    S.append(("Atividade (IRQ)", [(n, f"{c} interrupções") for n, c in i["irq"]] or [("-", "sem IRQ identificado")]))
+    cf = i["conf"]
+    S.append(("Bloqueio por área", [("Filtro", "ligado" if cf["filter"] else "desligado"), ("Modo", cf["mode"]), ("uinput", "disponível" if i["uinput"] else "AUSENTE (sem filtro por área)")]
+             + [(f"Área {n + 1}", f"{a.get('name', '')} x {a['x1']:.0f}-{a['x2']:.0f}% y {a['y1']:.0f}-{a['y2']:.0f}% " + ("on" if a.get("on", True) else "off")) for n, a in enumerate(cf["areas"])]
+             + ([("Eventos", f"{i['stats'].get('raw', 0)} lidos · {i['stats'].get('passed', 0)} repassados")] if i["stats"] else [])))
+    S.append(("Sistema", [("Android", f"{i['android']} {i['model']}"), ("Kernel", i["kernel"]), ("SELinux", i["selinux"]), ("Estado salvo", " ".join(f"{k}={v}" for k, v in i["saved"].items()) or "-"),
+                          ("Kill-switch", "PRESENTE (daemon não sobe)" if i["kill"] else "ausente"), ("Arquivo antigo", LEGACY if i["legacy"] else "-")]
+             + [(d["event"], d["name"] + (" (virtual)" if d["virtual"] else "")) for d in i["devices"]]))
+    return S
+
+def cmd_info(t, as_json=False):
+    i = collect_info(t)
+    if as_json:
+        i = {k: v for k, v in i.items()}; print(json.dumps(i, default=str, indent=1, ensure_ascii=False)); return 0
+    for title, rows in sections(i):
+        print(f"\n{C_B}{C_C}{title}{C_N}")
+        for k, v in rows: print(f"  {C_D}{k:<22}{C_N} {v}")
+    print(); cmd_status(t, quiet=True); return 0
+
+# ---------- aprender ----------
+def do_learn(t, secs, paint=False, tick=None):
+    """Lê o touch real (sem bloquear) e devolve retângulos sugeridos. Pausa o filtro durante a leitura."""
+    d = daemon_info(); prev = d["mode"] if d else None
+    if d: stop_daemon()
+    samples = []
+    try:
+        rd_ = Reader(node_path(t)); t0 = now()
+        try:
+            while now() - t0 < secs:
+                samples += rd_.poll(0.1)
+                if tick: tick(now() - t0, rd_.contacts(), samples)
+        finally: rd_.close()
+    finally:
+        if prev == "filter": start_daemon(t, "filter")
+    return cluster(samples), samples
+
+def cmd_learn(t, secs, paint, save):
+    print(("Esfregue o dedo na região ruim" if paint else "NÃO encoste na tela; vou ouvir os toques fantasma") + f" por {secs} s...")
+    rects, samples = do_learn(t, secs, paint)
+    if not samples: warn("nenhum toque captado. Se o ghost touch for intermitente, aumente o tempo (--time 60)."); return 1
+    ok(f"{len(samples)} amostras → {len(rects)} área(s) sugerida(s):")
+    for l in minimap(40, 20, rects, heat=samples): print("   " + l)
+    for r in rects: print(f"   x {r['x1']:.0f}-{r['x2']:.0f}%  y {r['y1']:.0f}-{r['y2']:.0f}%  ({r['hits']} toques)")
+    if save:
+        c = load_conf()
+        for r in rects: c["areas"].append({"name": "aprendida", "x1": r["x1"], "y1": r["y1"], "x2": r["x2"], "y2": r["y2"], "on": True})
+        save_conf(c); ok("áreas salvas. Aplique com: touch-ctl on")
+    else: info("para salvar: touch-ctl area learn --save")
+    return 0
+
+def cmd_area(t, a):
+    c = load_conf(); sub = a[0] if a else "list"
+    if sub == "add":
+        name = "área"; vals = []
+        i = 1
+        while i < len(a):
+            if a[i] == "--name": name = a[i + 1]; i += 2
+            else: vals.append(a[i]); i += 1
+        c["areas"].append({"name": name, **parse_rect(vals), "on": True}); save_conf(c); ok(f"área {len(c['areas'])} adicionada. Aplique com: touch-ctl on")
+    elif sub == "preset":
+        if len(a) < 2 or a[1] not in PRESETS: die("presets: " + ", ".join(PRESETS), 2)
+        n, x1, y1, x2, y2 = PRESETS[a[1]]; c["areas"].append({"name": n, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "on": True}); save_conf(c); ok(f"'{n}' adicionada.")
+    elif sub == "del":
+        try: c["areas"].pop(int(a[1]) - 1)
+        except Exception: die("use: area del N", 2)
+        save_conf(c); ok("removida.")
+    elif sub == "clear": c["areas"] = []; save_conf(c); ok("todas as áreas removidas.")
+    elif sub in ("on", "off"): c["filter"] = sub == "on"; save_conf(c); ok(f"filtro por área {'LIGADO' if c['filter'] else 'DESLIGADO'} (vale no próximo 'touch-ctl on').")
+    elif sub == "mode":
+        if len(a) < 2 or a[1] not in ("down", "strict"): die("area mode down|strict", 2)
+        c["mode"] = a[1]; save_conf(c); ok(f"modo {a[1]}")
+    elif sub == "learn":
+        secs = int(a[a.index("--time") + 1]) if "--time" in a else 20
+        return cmd_learn(t, secs, "--paint" in a, "--save" in a)
+    elif sub == "list":
+        if not c["areas"]: info("nenhuma área. Ex.: touch-ctl area preset foto   |   touch-ctl area learn")
+        for n, x in enumerate(c["areas"], 1): print(f"{n}. {x.get('name', '')}: x {x['x1']:.0f}-{x['x2']:.0f}%  y {x['y1']:.0f}-{x['y2']:.0f}%  {'on' if x.get('on', True) else 'off'}")
+        for l in minimap(24, 12, active_areas(c)): print("   " + l)
+        info(f"filtro {'ligado' if c['filter'] else 'desligado'} · modo {c['mode']}")
+    else: die("area: add|preset|del|clear|on|off|mode|learn|list", 2)
+    return 0
+
+# ---------- painel ----------
+import io, contextlib, termios, tty
+ANSI = re.compile(r"\033\[[0-9;]*m")
+def read_key(timeout):
+    if not select.select([sys.stdin], [], [], timeout)[0]: return None
+    ch = os.read(sys.stdin.fileno(), 1).decode(errors="ignore")
+    if ch != "\x1b": return ch
+    if not select.select([sys.stdin], [], [], 0.05)[0]: return "ESC"
+    seq = os.read(sys.stdin.fileno(), 8).decode(errors="ignore")
+    return {"[A": "UP", "[B": "DOWN", "[C": "RIGHT", "[D": "LEFT", "[H": "HOME", "[F": "END", "[5~": "PGUP", "[6~": "PGDN", "OH": "HOME", "OF": "END"}.get(seq, "")
+
+class Panel:
+    TABS = ["Painel", "Áreas", "Detalhes", "Log", "Ajuda"]
+    def __init__(self, t):
+        self.t, self.tab, self.sel, self.msg, self.scroll = t, 0, 0, "", 0
+        self.info, self.infot, self.edit, self.resize, self.asel = None, 0, False, False, 0
+        self.reader, self.conf, self.ssh = None, load_conf(), bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
+        self.learn = None
+        self.actions = [("Desativar touch (30 s, volta sozinho)", "d30"), ("Desativar touch (até eu ativar)", "doff"), ("Ativar touch", "on"),
+                        ("Teste do bloqueio por área (30 s)", "atest"), ("Bloqueio por área: alternar", "atog"), ("Aprender área do ghost touch (20 s)", "learn"),
+                        ("Reparar nó /dev/input", "repair"), ("Sair", "quit")]
+    def say(self, m): self.msg = m
+    def call(self, fn, *a):
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf): fn(*a)
+        except Die as e: buf.write(str(e))
+        except Exception as e: buf.write(f"erro: {e}")
+        lines = [ANSI.sub("", l) for l in buf.getvalue().splitlines() if l.strip()]
+        self.say(lines[-1] if lines else "ok"); self.info = None
+    def act(self, a):
+        t = self.t
+        if a == "d30": self.call(cmd_off, t, "grab", 30)
+        elif a == "doff":
+            if not self.ssh and not self.confirm:
+                self.confirm = True; self.say("Você está na tela do celular: sem touch não dá para apertar nada! Enter de novo = confirmar"); return
+            self.confirm = False; self.call(cmd_off, t)
+        elif a == "on": self.call(cmd_on, t)
+        elif a == "atest":
+            if not active_areas(self.conf): self.say("Crie uma área primeiro (aba Áreas)."); return
+            self.call(lambda: (stop_daemon(), start_daemon(t, "filter", 30)[1] or print("Filtro por área ligado por 30 s.")))
+        elif a == "atog": self.conf["filter"] = not self.conf["filter"]; save_conf(self.conf); self.say("Filtro por área " + ("LIGADO" if self.conf["filter"] else "DESLIGADO") + " (aplique com 'Ativar touch').")
+        elif a == "learn": self.learn = {"t0": now(), "samples": [], "dots": []}; self.stop_reader()
+        elif a == "repair": self.call(lambda: print("nó OK" if repair(t) else "o Android não reabriu; reinicie"))
+        elif a == "quit": raise SystemExit
+    confirm = False
+    def stop_reader(self):
+        if self.reader: self.reader.close(); self.reader = None
+    def live(self):
+        try: os.utime(LIVE_FLAG) if os.path.exists(LIVE_FLAG) else open(LIVE_FLAG, "w").close()
+        except OSError: pass
+        d = daemon_info()
+        if d: self.stop_reader(); return [tuple(c) for c in jload(STATS_FILE, {}).get("contacts", [])]
+        if not self.reader and node_present(self.t):
+            try: self.reader = Reader(node_path(self.t))
+            except Exception: return []
+        if not self.reader: return []
+        new = self.reader.poll(0)
+        if self.learn is not None: self.learn["samples"] += new
+        return [(x, y, False) for x, y in self.reader.contacts()]
+    def refresh(self):
+        if self.info is None or now() - self.infot > 3: self.info = collect_info(self.t); self.infot = now(); self.conf = load_conf()
+    def body(self, w, h):
+        self.refresh(); i = self.info; L = []
+        dots = self.live()
+        if self.learn is not None:
+            el = now() - self.learn["t0"]
+            if el >= 20:
+                rects = cluster(self.learn["samples"]); n = len(self.learn["samples"]); self.learn = None
+                if rects:
+                    for r in rects: self.conf["areas"].append({"name": "aprendida", **{k: r[k] for k in ("x1", "y1", "x2", "y2")}, "on": True})
+                    save_conf(self.conf); self.say(f"{n} toques → {len(rects)} área(s) salvas (aba Áreas). Aplique em 'Ativar touch'.")
+                else: self.say("nenhum toque fantasma captado.")
+            else:
+                L.append(f"{C_B}APRENDENDO{C_N} {20 - int(el)} s  (não encoste na tela; ou esfregue na região ruim)  amostras: {len(self.learn['samples'])}")
+                return L + minimap(min(30, w - 4), min(16, h - 4), self.conf["areas"], dots, heat=self.learn["samples"][-400:])
+        if self.TABS[self.tab] == "Painel":
+            sec = dict((n, dict(r)) for n, r in sections(i))
+            rs = sec["Resumo"]
+            col = C_G if i["state"] in ("ativo", "filtrado") else C_R
+            L += [f" Touch   {col}{C_B}{rs['Touch']}{C_N}", f" Tela    {rs['Tela']}", f" Carga   {rs['Carga']}", f" Daemon  {rs['Daemon']}"]
+            if i["daemon"] and i["daemon"].get("until"): L.append(f" {C_Y}volta sozinho em {max(0, int(i['daemon']['until'] - now()))} s{C_N}")
+            if node_present(self.t) and not i["holders"] and i["state"] == "ativo": L.append(f" {C_R}Android não lê o nó! Use 'Reparar'.{C_N}")
+            L.append("")
+            mm = minimap(min(22, w // 2 - 2), min(12, max(6, h - 14)), active_areas(self.conf), dots)
+            acts = [(("▶ " if n == self.sel else "  ") + (C_B if n == self.sel else "") + a[0] + C_N) for n, a in enumerate(self.actions)]
+            if w >= 70:
+                for k in range(max(len(mm), len(acts))): L.append((mm[k] if k < len(mm) else " " * len(mm[0])) + "  " + (acts[k] if k < len(acts) else ""))
+            else: L += acts + mm
+        elif self.TABS[self.tab] == "Áreas":
+            A = self.conf["areas"]; self.asel = min(self.asel, max(0, len(A) - 1))
+            L.append(f" Filtro {'LIGADO' if self.conf['filter'] else 'desligado'} · modo {self.conf['mode']} · uinput {'ok' if i['uinput'] else 'AUSENTE'}")
+            for n, a in enumerate(A): L.append(("▶ " if n == self.asel else "  ") + f"{n + 1}. {a.get('name', '')} x {a['x1']:.0f}-{a['x2']:.0f}% y {a['y1']:.0f}-{a['y2']:.0f}% {'on' if a.get('on', True) else 'off'}")
+            if not A: L.append("  (vazio) n = nova área · p = preset da foto")
+            L.append(f" {'EDITANDO ' + ('(tamanho)' if self.resize else '(posição)') if self.edit else 'Enter edita · Espaço liga/desliga · n nova · p preset foto · x apaga · m modo'}")
+            L += minimap(min(30, w - 4), min(16, h - len(L) - 3), [a for a in A if a.get("on", True)], dots, sel=self.asel)
+        elif self.TABS[self.tab] == "Detalhes":
+            for title, rows in sections(i):
+                L.append(f"{C_B}{C_C}{title}{C_N}"); L += [f"  {C_D}{k}{C_N} {v}" for k, v in rows]
+            L = L[self.scroll:]
+        elif self.TABS[self.tab] == "Log":
+            L = [" " + l for l in (rd(LOG_FILE, 200000) or "(sem log)").splitlines()[-(h - 1):]]
+        else:
+            L = [" ←/→ ou TAB   trocar de aba", " ↑/↓ Enter     escolher / executar", " ESC ou q      sair", " HOME/END PGUP/PGDN  rolar Detalhes",
+                 " Espaço        liga/desliga área", " Failsafe: segure Vol+ e Vol- por 3 s para soltar o touch",
+                 " Atalho: touch-ctl on (SSH) religa tudo", "", " Desativar permanente só é seguro por SSH;", " na tela do celular use os 30 s."]
+        return L
+    def draw(self):
+        w, h = os.get_terminal_size(); self.refresh()
+        tabs = " ".join((f"{C_B}[{n}]{C_N}" if k == self.tab else f" {n} ") for k, n in enumerate(self.TABS))
+        body = self.body(w, h)[: h - 3]
+        out = ["\033[H\033[2J", f"{C_C}touch-ctl {VERSION}{C_N}  {tabs}\n", *[l + "\n" for l in body]]
+        sys.stdout.write("".join(out) + f"\033[{h};1H{C_Y}{self.msg[:w - 1]}{C_N}"); sys.stdout.flush()
+    def key(self, k):
+        tab = self.TABS[self.tab]
+        if k in ("UP", "DOWN", "LEFT", "RIGHT", "\t"): self.confirm = False
+        if k in ("q", "ESC") and not self.edit: raise SystemExit
+        if k == "ESC": self.edit = False; return
+        if k in ("\t", "RIGHT") and not self.edit: self.tab = (self.tab + 1) % len(self.TABS); self.scroll = 0; return
+        if k == "LEFT" and not self.edit: self.tab = (self.tab - 1) % len(self.TABS); self.scroll = 0; return
+        if tab == "Painel":
+            if k == "UP": self.sel = (self.sel - 1) % len(self.actions)
+            elif k == "DOWN": self.sel = (self.sel + 1) % len(self.actions)
+            elif k in ("\r", "\n"): self.act(self.actions[self.sel][1])
+        elif tab == "Áreas":
+            A = self.conf["areas"]
+            if self.edit and A:
+                a = A[self.asel]; d = {"LEFT": (-2, 0), "RIGHT": (2, 0), "UP": (0, -2), "DOWN": (0, 2)}.get(k)
+                if d and not self.resize:
+                    dx = max(-a["x1"], min(100 - a["x2"], d[0])); dy = max(-a["y1"], min(100 - a["y2"], d[1]))
+                    a["x1"] += dx; a["x2"] += dx; a["y1"] += dy; a["y2"] += dy
+                elif d: a["x2"] = max(a["x1"] + 2, min(100, a["x2"] + d[0])); a["y2"] = max(a["y1"] + 2, min(100, a["y2"] + d[1]))
+                if k == "\t": self.resize = not self.resize
+                if k in ("\r", "\n"): self.edit = False; save_conf(self.conf); self.say("área salva (aplique em 'Ativar touch').")
+                return
+            if k == "UP": self.asel = max(0, self.asel - 1)
+            elif k == "DOWN": self.asel = min(len(A) - 1, self.asel + 1)
+            elif k in ("\r", "\n") and A: self.edit = True; self.resize = False
+            elif k == " " and A: A[self.asel]["on"] = not A[self.asel].get("on", True); save_conf(self.conf)
+            elif k == "n": A.append({"name": "nova", "x1": 40, "y1": 40, "x2": 60, "y2": 60, "on": True}); self.asel = len(A) - 1; save_conf(self.conf)
+            elif k == "p": n, x1, y1, x2, y2 = PRESETS["foto"]; A.append({"name": n, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "on": True}); save_conf(self.conf)
+            elif k == "x" and A: A.pop(self.asel); save_conf(self.conf)
+            elif k == "m": self.conf["mode"] = "strict" if self.conf["mode"] == "down" else "down"; save_conf(self.conf)
+        elif tab == "Detalhes":
+            self.scroll = max(0, self.scroll + {"DOWN": 1, "UP": -1, "PGDN": 10, "PGUP": -10, "HOME": -9999}.get(k, 0))
+    def run(self):
+        fd = sys.stdin.fileno(); old = termios.tcgetattr(fd)
+        try:
+            tty.setcbreak(fd); sys.stdout.write("\033[?1049h\033[?25l")
+            while True:
+                self.draw()
+                k = read_key(0.2)
+                if k:
+                    try: self.key(k)
+                    except SystemExit: break
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old); sys.stdout.write("\033[?25h\033[?1049l"); self.stop_reader()
+            try: os.unlink(LIVE_FLAG)
+            except OSError: pass
+
+# ---------- boot, log, ajuda, main ----------
+HELP = f"""{APP} {VERSION} — touchscreen on/off, bloqueio por área e painel
+
+  off [--method auto|grab|node]   desativa o touch (daemon; volta sozinho se ele cair)
+  on [--raw]                      ativa (com áreas bloqueadas se houver; --raw = touch inteiro)
+  toggle | status                 alterna | mostra (saída 0 = ativo)
+  -v, info [--json]               tudo: tela/sleep, carga, driver, IRQ, quem abre o nó...
+  panel                           painel interativo (setas/Enter/TAB/ESC)
+  test [S]                        desativa S segundos (padrão 15) e volta sozinho
+  repair                          recria o nó /dev/input/eventN (se o Android perdeu o touch)
+  area add X1 Y1 X2 Y2 [--name N] | preset foto|direita|topo|esquerda|base | list | del N | clear
+       on|off | mode down|strict | learn [--time S] [--paint] [--save]
+  boot on|off                     hook Magisk: religa o FILTRO no boot (nunca o bloqueio total)
+  log                             log do daemon
+  --name NOME                     se o touch não se chama "{TOUCH_NAME}"
+Emergência: segure Vol+ e Vol- por 3 s · ou: touch /data/local/tmp/touch-ctl.disable
+"""
+def cmd_boot(on):
+    if on:
+        os.makedirs(os.path.dirname(BOOT_HOOK), exist_ok=True)
+        with open(BOOT_HOOK, "w") as f:
+            f.write(f"#!/system/bin/sh\n# touch-ctl: religa o filtro de área no boot. Sempre exit 0.\n(\n  while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 3; done; sleep 20\n"
+                    f"  [ -e {KILL_FILE} ] && exit 0\n  {sys.executable} {os.path.realpath(sys.argv[0])} on >>/data/local/tmp/touch-ctl-boot.log 2>&1\n) &\nexit 0\n")
+        os.chmod(BOOT_HOOK, 0o755); ok(f"hook criado em {BOOT_HOOK}")
+    else:
+        try: os.unlink(BOOT_HOOK); ok("hook removido.")
+        except OSError: info("não havia hook.")
+    return 0
+
+def main(argv):
+    base = os.path.basename(sys.argv[0])
+    act = {"touch-off": "off", "desativar-touch": "off", "touch-on": "on", "ativar-touch": "on", "touch-status": "status"}.get(base)
+    a = list(argv); name = None; method = "auto"; raw = False
+    if "--daemon" in a:
+        g = lambda k: a[a.index(k) + 1]
+        return daemon_main(g("--event"), g("--mode"), float(g("--until")), int(g("--ready-fd")))
+    for flag in ("--name", "--method"):
+        if flag in a:
+            i = a.index(flag); v = a[i + 1] if i + 1 < len(a) else die(f"{flag} precisa de valor", 2); del a[i:i + 2]
+            if flag == "--name": name = v
+            else: method = v
+    if "--raw" in a: a.remove("--raw"); raw = True
+    if not a and act: a = [act]
+    if not a or a[0] in ("-h", "--help", "help"): print(HELP); return 0 if a or act is None else 2
+    cmd = {"-v": "info", "--verbose": "info", "painel": "panel", "ativar": "on", "desativar": "off"}.get(a[0], a[0])
+    rest = a[1:]
+    if cmd not in ("off", "on", "toggle", "status", "info", "panel", "test", "repair", "area", "boot", "log"): print(HELP); die(f"comando desconhecido: {a[0]}", 2)
+    if cmd == "log": print(rd(LOG_FILE, 100000) or "(sem log)"); return 0
+    elevate(argv)
+    if cmd == "boot": return cmd_boot(bool(rest) and rest[0] == "on")
+    t = find_touch(name)
+    if cmd == "status": return cmd_status(t)
+    if cmd == "info": return cmd_info(t, "--json" in rest)
+    if cmd == "off": return cmd_off(t, method)
+    if cmd == "on": return cmd_on(t, raw)
+    if cmd == "toggle": return cmd_on(t, raw) if touch_state(t)[0] in ("desativado", "sem-no") else cmd_off(t, method)
+    if cmd == "test": return cmd_test(t, int(rest[0]) if rest else 15)
+    if cmd == "repair": ok("nó OK, o Android o abriu.") if repair(t) else err("o Android não reabriu o nó; reinicie."); return 0
+    if cmd == "area": return cmd_area(t, rest)
+    if cmd == "panel":
+        if not sys.stdin.isatty(): die("o painel precisa de um terminal.", 2)
+        Panel(t).run(); return 0
+
+if __name__ == "__main__":
+    try: sys.exit(main(sys.argv[1:]) or 0)
+    except Die as e: err(str(e)); sys.exit(e.code)
+    except KeyboardInterrupt: sys.exit(130)

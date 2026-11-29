@@ -250,16 +250,24 @@ battery --json          # script-friendly output
 <summary>Commands and how it works</summary>
 
 ```bash
-touch-ctl status        # is the touch active or disabled?
-touch-ctl off           # disable the touchscreen (stores what it needs to come back)
-touch-ctl on            # re-enable
-touch-ctl off --name NAME   # if your touchscreen is not called "touchpanel"
+touch-ctl panel         # interactive panel (arrows/Enter/TAB/ESC): status, areas, details, log
+touch-ctl -v            # everything: screen/sleep, charging, driver, IRQ, who opens the node, areas
+touch-ctl status        # touch active or disabled? (exit 0 = active)
+touch-ctl off           # disable the touchscreen
+touch-ctl on            # re-enable (with blocked areas, if any)
+touch-ctl test 15       # disable for 15 s and come back by itself (safe test)
+touch-ctl area preset foto   # block only the cracked region (localized ghost touch)
+touch-ctl area learn --save  # learn where the ghost touches are
+touch-ctl repair        # recreate the /dev/input node if Android lost the touch
+touch-ctl off --name NAME    # if your touchscreen is not called "touchpanel"
 ```
 
-It finds the touchscreen by name in `/sys/class/input`, records major:minor, **tests** `mknod` and only then removes the `/dev/input/eventN` node; Android notices and stops reading the touch. `on` recreates the node from sysfs. If `off` fails halfway, it restores itself. Exit codes: `0` ok, `1` failure, `2` invalid usage, `3` no root, `4` touchscreen not found.
+**How it works (2.0).** `off` no longer deletes the `/dev/input/eventN` node: a root daemon grabs the touchscreen with `EVIOCGRAB` and drops the touches. `on` kills the daemon and the kernel releases the touch at once; if the daemon dies, the touch **comes back** (the safe side). The old method remains as `--method node`, fixed (the node is recreated readable so Android can open it). Area blocking filters the touches and forwards the rest through a virtual touchscreen (`/dev/uinput`); it only takes over after confirming that Android opened the virtual device. Area values are % of the panel (0–100), so they do not depend on resolution.
+
+**Safety:** hold **Vol+ and Vol-** for 3 s to release the touch · `touch /data/local/tmp/touch-ctl.disable` stops the daemon · `touch-ctl boot on` re-enables only the *area filter* at boot (never the full block). Exit codes: `0` ok, `1` failure, `2` invalid usage, `3` no root, `4` touchscreen not found.
 
 > [!WARNING]
-> After `touch-ctl off`, the phone only responds to a physical keyboard or SSH until `touch-ctl on` (or, usually, until a reboot).
+> If you use Termux's extra keys **on the phone's own screen**, use `touch-ctl test` (comes back by itself): without touch you cannot press anything. Plain `off` is for SSH users.
 
 </details>
 
@@ -415,7 +423,8 @@ Yes, but the GitHub repository and your phone are separate copies. Changes only 
 - [x] `appctl`, `createswap`, `battery`, `touch-ctl`, `screen-state`, `screen-toggle` and `user-list`
 - [x] Installer with shortcuts and uninstall
 - [x] English README
-- [ ] Block only a region of the touchscreen (useful for localized *ghost touch*)
+- [x] Block only a region of the touchscreen (useful for localized *ghost touch*) — `touch-ctl area`
+- [x] Interactive touch panel — `touch-ctl panel`
 - [ ] English tool messages (`--lang en`)
 - [ ] Reports from other devices
 

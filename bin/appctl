@@ -1144,6 +1144,8 @@ LAB_SCRIPTS = [
     ("💡 Tela: estado", "screen-state", ["-v"], "sh"),
     ("💡 Tela: ligar", "screen-toggle", ["--on"], "sh"),
     ("💡 Tela: desligar", "screen-toggle", ["--off"], "sh"),
+    ("👆 Touch: painel", "touch-ctl", ["panel"], "py"),
+    ("👆 Touch: tudo (-v)", "touch-ctl", ["-v"], "py"),
     ("👆 Touch: status", "touch-ctl", ["status"], "sh"),
     ("👆 Touch: ATIVAR", "touch-ctl", ["on"], "sh"),
     ("👆 Touch: DESATIVAR", "touch-ctl", ["off"], "sh"),
