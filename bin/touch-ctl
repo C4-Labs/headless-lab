@@ -595,7 +595,7 @@ def start_daemon(t, mode, secs=0):
 def selinux_label(path):
     try: return os.getxattr(path, "security.selinux").rstrip(b"\0").decode()
     except OSError: return None
-def make_node(path, major, minor, label=None):
+def make_node(path, major, minor, label=None, uid=0, gid=1004, mode=0o660):
     """Cria o nó JÁ legível (0666) para o Android abrir no IN_CREATE; só depois fecha para 0660 root:input."""
     old = os.umask(0)
     fs = "/proc/thread-self/attr/fscreate"
@@ -611,9 +611,9 @@ def make_node(path, major, minor, label=None):
         except OSError: pass
         os.umask(old)
     time.sleep(0.4)  # deixa o EventHub abrir
-    try: os.chown(path, 0, 1004)
+    try: os.chown(path, uid, gid)
     except OSError: pass
-    os.chmod(path, 0o660)
+    os.chmod(path, mode)
     if label and selinux_label(path) != label:
         try: os.setxattr(path, "security.selinux", label.encode() + b"\0")
         except OSError: pass
@@ -628,7 +628,15 @@ def node_on(t):
     mj, mn = (int(x) for x in (st.get("devnum") or t["dev"]).split(":"))
     if node_present(t): return
     if os.path.lexists(path): die(f"{path} existe mas não é um dispositivo de caractere; não vou mexer.")
-    make_node(path, mj, mn, st.get("label") or None)
+    label = st.get("label") or None
+    if not label:
+        for d in list_inputs():
+            if d["event"] != t["event"] and os.path.exists(node_path(d)): label = selinux_label(node_path(d)); break
+    try: uid, gid = (int(x) for x in st.get("owner", "0:1004").split(":"))
+    except ValueError: uid, gid = 0, 1004
+    try: mode = int(st.get("mode", "660"), 8)
+    except ValueError: mode = 0o660
+    make_node(path, mj, mn, label, uid, gid, mode)
     if os.path.exists(LEGACY):
         try: os.unlink(LEGACY)
         except OSError: pass
@@ -703,6 +711,7 @@ def cmd_test(t, secs):
 # ---------- informações (-v) ----------
 def parse_power():
     p = run("dumpsys power", 8); d = {}
+    if not re.search(r"Display Power: state=", p): p += "\n" + "\n".join(f"Display Power: state={m}" for m in re.findall(r"mScreenState=(\w+)", run("dumpsys display", 8))[:1])
     for k, pat in (("wake", r"mWakefulness=(\w+)"), ("display", r"Display Power: state=(\w+)"), ("interactive", r"mInteractive=(\w+)"),
                    ("bright", r"mScreenBrightnessSetting=(\d+)"), ("wl", r"Wake Locks: size=(\d+)")):
         m = re.search(pat, p); d[k] = m.group(1) if m else None
@@ -771,6 +780,9 @@ def sections(i):
     chg = "?"
     if b:
         chg = "CARREGANDO " + "/".join(n for n, k in (("AC", "ac powered"), ("USB", "usb powered"), ("sem fio", "wireless powered")) if b.get(k) == "true") if any(b.get(k) == "true" for k in ("ac powered", "usb powered", "wireless powered")) else "na bateria (sem carga)"
+    CODE = {"status": {"1": "desconhecido", "2": "carregando", "3": "descarregando", "4": "não carrega", "5": "cheia"},
+            "health": {"1": "desconhecida", "2": "boa", "3": "superaquecida", "4": "morta", "5": "sobretensão", "7": "fria"}}
+    b = {k: (CODE[k].get(v, v) if k in CODE else v) for k, v in b.items()}
     S = []
     est = {"ativo": "ATIVO", "filtrado": "ATIVO (áreas bloqueadas)", "desativado": "DESATIVADO", "sem-no": "DESATIVADO (nó removido)"}[i["state"]]
     S.append(("Resumo", [("Touch", est), ("Tela", f"{wake} · display {p['display'] or '?'}" + (f" · brilho {p['bright']}" if p["bright"] else "")),
