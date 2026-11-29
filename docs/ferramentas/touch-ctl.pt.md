@@ -1,5 +1,8 @@
 # touch-ctl
 
+!!! success "touch-ctl 2.0"
+    Reescrito em Python: `off` usa um daemon com `EVIOCGRAB` (o touch volta sozinho se ele cair), há `touch-ctl panel` (painel interativo), `touch-ctl -v` (status completo), `test S` (desativa com tempo), `repair` e **bloqueio por área** (`touch-ctl area ...`). Veja o README para todos os comandos e a segurança (Vol+ e Vol- por 3 s soltam o touch).
+
 Liga e desliga o touchscreen de forma **reversível**. Pensado para aparelhos com
 tela trincada que sofrem de *ghost touch* (toques fantasmas), mas útil em
 qualquer cenário onde você queira garantir que a tela só responda a um comando

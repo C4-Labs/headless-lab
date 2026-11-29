@@ -248,16 +248,24 @@ battery --json          # saída para scripts
 <summary>Comandos e como funciona</summary>
 
 ```bash
-touch-ctl status        # touch ativo ou desativado?
-touch-ctl off           # desativa o touchscreen (guarda o que precisa para voltar)
-touch-ctl on            # reativa
-touch-ctl off --name NOME   # se o seu touch não se chama "touchpanel"
+touch-ctl panel         # painel interativo (setas/Enter/TAB/ESC): status, áreas, detalhes, log
+touch-ctl -v            # tudo: tela/sleep, carga, driver, IRQ, quem abre o nó, áreas
+touch-ctl status        # touch ativo ou desativado? (saída 0 = ativo)
+touch-ctl off           # desativa o touchscreen
+touch-ctl on            # reativa (com as áreas bloqueadas, se houver)
+touch-ctl test 15       # desativa por 15 s e volta sozinho (teste seguro)
+touch-ctl area preset foto   # bloqueia só a região trincada (ghost touch localizado)
+touch-ctl area learn --save  # aprende onde estão os toques fantasma
+touch-ctl repair        # recria o nó /dev/input se o Android perdeu o touch
+touch-ctl off --name NOME    # se o seu touch não se chama "touchpanel"
 ```
 
-Acha o touchscreen pelo nome em `/sys/class/input`, registra major:minor, **testa** o `mknod` e só então remove o nó `/dev/input/eventN`; o Android percebe e para de ler o touch. O `on` recria o nó a partir do sysfs. Se o `off` falhar no meio, ele se restaura sozinho. Códigos de saída: `0` ok, `1` falha, `2` uso inválido, `3` sem root, `4` touch não encontrado.
+**Como funciona (2.0).** `off` não apaga mais o nó `/dev/input/eventN`: um daemon root pega o touchscreen com `EVIOCGRAB` e descarta os toques. `on` mata o daemon e o kernel solta o touch na hora; se o daemon morrer, o touch **volta** (o lado seguro). O método antigo continua em `--method node`, corrigido (o nó é recriado legível para o Android abri-lo). O bloqueio por área filtra os toques e repassa o resto por um touch virtual (`/dev/uinput`); só entra em ação depois de confirmar que o Android abriu o touch virtual. Os valores das áreas são em % do painel (0–100), então não dependem da resolução.
+
+**Segurança:** segure **Vol+ e Vol-** por 3 s para soltar o touch · `touch /data/local/tmp/touch-ctl.disable` derruba o daemon · `touch-ctl boot on` religa só o *filtro de área* no boot (nunca o bloqueio total). Códigos de saída: `0` ok, `1` falha, `2` uso inválido, `3` sem root, `4` touch não encontrado.
 
 > [!WARNING]
-> Depois do `touch-ctl off`, o aparelho só responde por teclado físico ou SSH até o `touch-ctl on` (ou, normalmente, até reiniciar).
+> Se você está usando as teclas extras do Termux **na tela do celular**, use `touch-ctl test` (volta sozinho): sem touch você não aperta mais nada. O `off` sem tempo é para quem está por SSH.
 
 </details>
 
@@ -340,7 +348,7 @@ flowchart LR
 |---|---|
 | `appctl` | usa `pm disable-user`/`pm enable` (nada é desinstalado); bloqueia pacotes críticos; recusa deixar o aparelho sem teclado; backup antes de cada lote; 3 confirmações para itens perigosos |
 | `createswap` | `--dry-run`; trava de RAM livre antes de `swapoff`; teto de 40% do `/data`; rollback; hook de boot com `sleep 20`, log e `exit 0` |
-| `touch-ctl` | testa o `mknod` antes de remover o nó; restaura sozinho se algo falhar |
+| `touch-ctl` | o touch volta sozinho se o daemon cair; teste com tempo (`test`); Vol+ e Vol- soltam o touch |
 | `screen-*` | idempotentes e confirmam o resultado relendo o estado |
 
 Nenhuma ferramenta lê, grava ou envia senhas, tokens, IMEI, serial, MAC ou IP, e nada é instalado no boot sem você pedir (`--install-boot`).
@@ -413,7 +421,8 @@ Pode, mas o repositório no GitHub e o seu aparelho são cópias separadas. As m
 - [x] `appctl`, `createswap`, `battery`, `touch-ctl`, `screen-state`, `screen-toggle` e `user-list`
 - [x] Instalador com atalhos e desinstalação
 - [x] README em inglês
-- [ ] Bloquear só uma região do touch (útil para *ghost touch* localizado)
+- [x] Bloquear só uma região do touch (útil para *ghost touch* localizado) — `touch-ctl area`
+- [x] Painel interativo do touch — `touch-ctl panel`
 - [ ] Mensagens das ferramentas em inglês (`--lang en`)
 - [ ] Relatos de outros aparelhos
 
