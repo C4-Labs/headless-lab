@@ -593,8 +593,18 @@ def start_daemon(t, mode, secs=0):
 
 # ---------- método antigo (nó), corrigido ----------
 def selinux_label(path):
-    try: return os.getxattr(path, "security.selinux").rstrip(b"\0").decode()
-    except OSError: return None
+    try:
+        if hasattr(os, "getxattr"): return os.getxattr(path, "security.selinux").rstrip(b"\0").decode()
+    except OSError: pass
+    try:
+        m = re.search(r"u:object_r:[\w:]+s0\S*", run(["ls", "-dZ", path], 3))
+        return m.group(0) if m else None
+    except Exception: return None
+def set_label(path, label):
+    try:
+        if hasattr(os, "setxattr"): os.setxattr(path, "security.selinux", label.encode() + b"\0"); return
+    except OSError: pass
+    run(["chcon", label, path], 3)
 def make_node(path, major, minor, label=None, uid=0, gid=1004, mode=0o660):
     """Cria o nó JÁ legível (0666) para o Android abrir no IN_CREATE; só depois fecha para 0660 root:input."""
     old = os.umask(0)
@@ -615,8 +625,7 @@ def make_node(path, major, minor, label=None, uid=0, gid=1004, mode=0o660):
     except OSError: pass
     os.chmod(path, mode)
     if label and selinux_label(path) != label:
-        try: os.setxattr(path, "security.selinux", label.encode() + b"\0")
-        except OSError: pass
+        set_label(path, label)
 def node_off(t):
     path = node_path(t); mj, mn = (int(x) for x in t["dev"].split(":"))
     sib = [d for d in list_inputs() if d["event"] != t["event"] and os.path.exists(node_path(d))]
