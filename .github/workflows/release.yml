@@ -1,0 +1,69 @@
+name: Release
+
+# Ao publicar uma tag v* (ex.: v1.0.0), monta um pacote limpo e cria a Release
+# no GitHub: só bin/, install.sh e LICENSE (sem docs, tests nem .github).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag existente a (re)publicar, ex.: v1.0.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Montar o pacote limpo
+        run: |
+          set -eu
+          rm -rf dist; mkdir -p dist/headless-lab dist/assets
+          cp -r bin install.sh LICENSE dist/headless-lab/
+          find dist -name '__pycache__' -prune -exec rm -rf {} +
+          chmod +x dist/headless-lab/install.sh dist/headless-lab/bin/*
+          # pacotes completos (nome fixo => .../releases/latest/download/headless-lab.tar.gz)
+          tar -C dist -czf dist/assets/headless-lab.tar.gz headless-lab
+          (cd dist && zip -qr assets/headless-lab.zip headless-lab)
+          # cada ferramenta solta
+          for f in bin/*; do cp "$f" "dist/assets/$(basename "$f")"; done
+          (cd dist/assets && sha256sum * > SHA256SUMS)
+          ls -l dist/assets
+
+      - name: Notas da release
+        run: |
+          cat > dist/notes.md <<'NOTES'
+          ## Instalar (Termux) · Install (Termux)
+
+          ```bash
+          pkg install -y python curl tar
+          curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headless-lab.tar.gz | tar xz
+          cd headless-lab && ./install.sh
+          ```
+
+          - `headless-lab.tar.gz` / `headless-lab.zip`: `bin/` + `install.sh` + `LICENSE`, sem documentação. / no docs.
+          - Cada ferramenta também está solta nos assets (ex.: `touch-ctl`). / Each tool is also attached on its own.
+          - `SHA256SUMS`: confira com `sha256sum -c SHA256SUMS`.
+          - Idioma / Language: padrão português; `--lang en` ou `HL_LANG=en` para inglês.
+          NOTES
+
+      - name: Criar (ou atualizar) a Release
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/assets/* --clobber
+          else
+            gh release create "$TAG" dist/assets/* \
+              --title "Headless Lab $TAG" --notes-file dist/notes.md --generate-notes --verify-tag
+          fi

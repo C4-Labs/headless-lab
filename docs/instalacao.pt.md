@@ -38,6 +38,22 @@ Saída esperada do passo 3:
 [*] teste:  appctl --help   |   battery   |   createswap --status
 ```
 
+## Instalar pela release (sem clonar)
+
+Se você quer só as ferramentas, sem a documentação nem o histórico do Git:
+
+```bash
+pkg install -y python curl tar
+curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headless-lab.tar.gz | tar xz
+cd headless-lab && ./install.sh
+```
+
+O pacote tem apenas `bin/`, `install.sh` e `LICENSE`. Também há um `.zip`, cada ferramenta solta e um `SHA256SUMS` (`sha256sum -c SHA256SUMS`). Veja todas em [Releases](https://github.com/C4-Labs/headless-lab/releases).
+
+## Idioma
+
+As mensagens saem em português por padrão. Para inglês, use `--lang en` em qualquer ferramenta (`battery --lang en`, `touch-ctl status --lang en`) ou defina `export HL_LANG=en` no `~/.bashrc`.
+
 ## Verificação pós-instalação
 
 ```bash
