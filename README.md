@@ -159,6 +159,18 @@ battery --watch 2       # bateria ao vivo
    ```
 3. Para remover: `./install.sh --uninstall`.
 
+**Sem clonar o repositório** (só as ferramentas, sem a documentação): baixe o pacote da [última release](https://github.com/C4-Labs/headless-lab/releases/latest):
+
+```bash
+pkg install -y python curl tar
+curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headless-lab.tar.gz | tar xz
+cd headless-lab && ./install.sh
+```
+
+O pacote tem só `bin/`, `install.sh` e `LICENSE` (também em `.zip`, e cada ferramenta solta, com `SHA256SUMS`).
+
+**Idioma:** as mensagens saem em português por padrão. Para inglês use `--lang en` (ex.: `touch-ctl status --lang en`) ou `export HL_LANG=en`.
+
 > [!TIP]
 > Clone dentro do `~` do Termux, **não** em `~/storage` (o armazenamento compartilhado não executa scripts). Se já existir um arquivo com o mesmo nome em `$PREFIX/bin`, o instalador **não sobrescreve**: apague o antigo e rode de novo.
 
@@ -423,7 +435,7 @@ Pode, mas o repositório no GitHub e o seu aparelho são cópias separadas. As m
 - [x] README em inglês
 - [x] Bloquear só uma região do touch (útil para *ghost touch* localizado) — `touch-ctl area`
 - [x] Painel interativo do touch — `touch-ctl panel`
-- [ ] Mensagens das ferramentas em inglês (`--lang en`)
+- [x] Mensagens das ferramentas em inglês (`--lang en`)
 - [ ] Relatos de outros aparelhos
 
 ## ⚠️ Aviso (leia antes de usar)
