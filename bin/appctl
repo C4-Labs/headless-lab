@@ -38,6 +38,29 @@ import tty
 from dataclasses import dataclass, field
 from typing import Optional
 
+# ---- i18n: pt (padrão) / en ---------------------------------------------------
+# Idioma: --lang en|pt (em qualquer posição), ou HL_LANG=en|pt. Padrão: pt.
+def _pick_lang():
+    a = sys.argv
+    v = None
+    for i, x in enumerate(a[1:], 1):
+        if x == "--lang" and i + 1 < len(a):
+            v = a[i + 1]; del a[i:i + 2]; break
+        if x.startswith("--lang="):
+            v = x.split("=", 1)[1]; del a[i]; break
+    if v is None:
+        v = os.environ.get("HL_LANG", "")
+    return "en" if v.strip().lower().startswith("en") else "pt"
+
+LANG_ = _pick_lang()
+os.environ["HL_LANG"] = LANG_      # repassa ao reexecutar como root / subprocessos
+
+
+def t(pt, en):
+    """Texto bilíngue: devolve `en` só com --lang en / HL_LANG=en."""
+    return en if LANG_ == "en" else pt
+# -------------------------------------------------------------------------------
+
 try:
     from rich import box
     from rich.cells import cell_len
@@ -47,7 +70,8 @@ try:
     from rich.table import Table
     from rich.text import Text
 except ImportError:
-    sys.exit("Biblioteca 'rich' não encontrada. Instale com: pip install rich")
+    sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
+               "Library 'rich' not found. Install it with: pip install rich"))
 
 console = Console(highlight=False)
 HOME_DIR = os.environ.get("APPCTL_HOME") or os.path.join(os.path.expanduser("~"), ".appctl")
@@ -60,66 +84,74 @@ KEEP_SNAPSHOTS = 40
 
 CATS = ["Facebook", "Google", "Samsung", "Terceiros", "Interface", "Teclado", "Sistema"]
 APPS_CATS = CATS[:-1]   # "Sistema" só entra nos perfis headless/ui
+# As categorias são chaves (perfis, filtros); só o texto exibido é traduzido.
+CAT_LABEL = {"Terceiros": t("Terceiros", "Third-party"), "Teclado": t("Teclado", "Keyboard"),
+             "Sistema": t("Sistema", "System"), "Outros": t("Outros", "Other")}
+
+
+def cat_label(c):
+    return CAT_LABEL.get(c, c)
+
 
 CATALOG = [
-    ("com.facebook.appmanager", "Facebook", "Facebook App Manager (instala apps)", "safe"),
+    ("com.facebook.appmanager", "Facebook", t("Facebook App Manager (instala apps)", "Facebook App Manager (installs apps)"), "safe"),
     ("com.facebook.services", "Facebook", "Facebook Services", "safe"),
     ("com.facebook.system", "Facebook", "Facebook System", "safe"),
 
     ("com.google.android.gm", "Google", "Gmail", "safe"),
     ("com.google.android.apps.tachyon", "Google", "Google Meet", "safe"),
-    ("com.google.android.apps.wellbeing", "Google", "Bem-estar digital", "safe"),
+    ("com.google.android.apps.wellbeing", "Google", t("Bem-estar digital", "Digital Wellbeing"), "safe"),
     ("com.google.android.videos", "Google", "Google TV", "safe"),
     ("com.google.android.apps.maps", "Google", "Maps", "safe"),
     ("com.google.android.apps.docs", "Google", "Drive/Docs", "safe"),
-    ("com.google.android.apps.photosgo", "Google", "Galeria Go", "safe"),
-    ("com.google.android.apps.restore", "Google", "Restauração de backup", "safe"),
-    ("com.google.android.apps.messaging", "Google", "Mensagens (Google)", "caution"),
+    ("com.google.android.apps.photosgo", "Google", t("Galeria Go", "Photos Go"), "safe"),
+    ("com.google.android.apps.restore", "Google", t("Restauração de backup", "Backup restore"), "safe"),
+    ("com.google.android.apps.messaging", "Google", t("Mensagens (Google)", "Messages (Google)"), "caution"),
     ("com.google.android.youtube", "Google", "YouTube", "safe"),
     ("com.google.android.apps.youtube.music", "Google", "YouTube Music", "safe"),
-    ("com.google.android.apps.assistant", "Google", "Assistente", "safe"),
+    ("com.google.android.apps.assistant", "Google", t("Assistente", "Assistant"), "safe"),
     ("com.google.android.apps.searchlite", "Google", "Google Go", "safe"),
-    ("com.google.android.apps.nbu.files", "Google", "Arquivos (Google)", "safe"),
-    ("com.google.android.printservice.recommendation", "Google", "Recomendação de impressão", "safe"),
-    ("com.google.android.onetimeinitializer", "Google", "Inicializador único", "safe"),
-    ("com.google.android.partnersetup", "Google", "Configuração de parceiros", "safe"),
-    ("com.google.android.syncadapters.calendar", "Google", "Sincronização do Calendário", "safe"),
+    ("com.google.android.apps.nbu.files", "Google", t("Arquivos (Google)", "Files (Google)"), "safe"),
+    ("com.google.android.printservice.recommendation", "Google", t("Recomendação de impressão", "Print recommendation"), "safe"),
+    ("com.google.android.onetimeinitializer", "Google", t("Inicializador único", "One-time initializer"), "safe"),
+    ("com.google.android.partnersetup", "Google", t("Configuração de parceiros", "Partner setup"), "safe"),
+    ("com.google.android.syncadapters.calendar", "Google", t("Sincronização do Calendário", "Calendar sync"), "safe"),
     ("com.google.android.feedback", "Google", "Feedback", "safe"),
     ("com.android.chrome", "Google", "Chrome", "safe"),
-    ("com.android.vending", "Google", "Play Store (sem ela não instala/atualiza apps)", "caution"),
+    ("com.android.vending", "Google", t("Play Store (sem ela não instala/atualiza apps)", "Play Store (without it apps cannot be installed/updated)"), "caution"),
 
-    ("com.samsung.android.calendar", "Samsung", "Calendário Samsung", "safe"),
+    ("com.samsung.android.calendar", "Samsung", t("Calendário Samsung", "Samsung Calendar"), "safe"),
     ("com.sec.android.app.samsungapps", "Samsung", "Galaxy Store", "safe"),
-    ("com.samsung.android.messaging", "Samsung", "Mensagens Samsung (SMS)", "caution"),
+    ("com.samsung.android.messaging", "Samsung", t("Mensagens Samsung (SMS)", "Samsung Messages (SMS)"), "caution"),
     ("com.sec.android.app.sbrowser.lite", "Samsung", "Internet Lite", "safe"),
-    ("com.sec.android.app.clockpackage", "Samsung", "Relógio/alarmes", "caution"),
-    ("com.sec.android.app.camera", "Samsung", "Câmera", "caution"),
-    ("com.sec.android.app.fm", "Samsung", "Rádio FM", "safe"),
-    ("com.samsung.android.app.omcagent", "Samsung", "OMC (config. da operadora/APN)", "caution"),
+    ("com.sec.android.app.clockpackage", "Samsung", t("Relógio/alarmes", "Clock/alarms"), "caution"),
+    ("com.sec.android.app.camera", "Samsung", t("Câmera", "Camera"), "caution"),
+    ("com.sec.android.app.fm", "Samsung", t("Rádio FM", "FM Radio"), "safe"),
+    ("com.samsung.android.app.omcagent", "Samsung", t("OMC (config. da operadora/APN)", "OMC (carrier/APN settings)"), "caution"),
     ("com.samsung.android.smartswitchassistant", "Samsung", "Smart Switch Assistant", "safe"),
     ("com.samsung.android.sm.go", "Samsung", "Device Care Go", "caution"),
-    ("com.samsung.max.go", "Samsung", "Otimizador (MAX Go)", "safe"),
-    ("com.sec.android.app.popupcalculator", "Samsung", "Calculadora", "safe"),
-    ("com.samsung.safetyinformation", "Samsung", "Informações de segurança", "safe"),
+    ("com.samsung.max.go", "Samsung", t("Otimizador (MAX Go)", "Optimizer (MAX Go)"), "safe"),
+    ("com.sec.android.app.popupcalculator", "Samsung", t("Calculadora", "Calculator"), "safe"),
+    ("com.samsung.safetyinformation", "Samsung", t("Informações de segurança", "Safety information"), "safe"),
 
     ("com.anydesk.anydeskandroid", "Terceiros", "AnyDesk", "safe"),
     ("com.anydesk.adcontrol.ad1", "Terceiros", "AnyDesk Control", "safe"),
-    ("cm.aptoide.pt", "Terceiros", "Loja Aptoide", "safe"),
+    ("cm.aptoide.pt", "Terceiros", t("Loja Aptoide", "Aptoide Store"), "safe"),
 
-    ("com.sec.android.app.launcher", "Interface", "Launcher One UI (sem ele a tela inicial some)", "danger"),
-    ("com.android.wallpapercropper", "Interface", "Cortador de wallpaper", "danger"),
-    ("com.android.wallpaperbackup", "Interface", "Backup de wallpaper", "caution"),
-    ("com.sec.android.app.wallpaperchooser", "Interface", "Escolha de wallpaper", "danger"),
-    ("com.android.dreams.basic", "Interface", "Protetor de tela básico", "safe"),
-    ("com.android.egg", "Interface", "Easter egg do Android", "safe"),
+    ("com.sec.android.app.launcher", "Interface", t("Launcher One UI (sem ele a tela inicial some)", "One UI Launcher (without it the home screen disappears)"), "danger"),
+    ("com.android.wallpapercropper", "Interface", t("Cortador de wallpaper", "Wallpaper cropper"), "danger"),
+    ("com.android.wallpaperbackup", "Interface", t("Backup de wallpaper", "Wallpaper backup"), "caution"),
+    ("com.sec.android.app.wallpaperchooser", "Interface", t("Escolha de wallpaper", "Wallpaper chooser"), "danger"),
+    ("com.android.dreams.basic", "Interface", t("Protetor de tela básico", "Basic screensaver"), "safe"),
+    ("com.android.egg", "Interface", t("Easter egg do Android", "Android Easter egg"), "safe"),
 
-    ("com.sec.android.inputmethod", "Teclado", "Teclado Samsung (Termux NÃO é teclado)", "danger"),
+    ("com.sec.android.inputmethod", "Teclado", t("Teclado Samsung (Termux NÃO é teclado)", "Samsung Keyboard (Termux is NOT a keyboard)"), "danger"),
 
-    ("com.android.systemui", "Sistema", "SystemUI: barras, notificações, botões e wallpaper (AnyDesk precisa)", "danger"),
-    ("com.google.android.adservices.api", "Google", "Serviços de anúncios (Privacy Sandbox)", "safe"),
-    ("com.google.android.gms.supervision", "Google", "Supervisão parental (Family Link)", "safe"),
-    ("com.sec.android.app.chromecustomizations", "Samsung", "Customizações do Chrome", "safe"),
-    ("com.sec.android.emergencylauncher", "Samsung", "Launcher do modo de emergência", "caution"),
+    ("com.android.systemui", "Sistema", t("SystemUI: barras, notificações, botões e wallpaper (AnyDesk precisa)", "SystemUI: bars, notifications, buttons and wallpaper (AnyDesk needs it)"), "danger"),
+    ("com.google.android.adservices.api", "Google", t("Serviços de anúncios (Privacy Sandbox)", "Ads services (Privacy Sandbox)"), "safe"),
+    ("com.google.android.gms.supervision", "Google", t("Supervisão parental (Family Link)", "Parental supervision (Family Link)"), "safe"),
+    ("com.sec.android.app.chromecustomizations", "Samsung", t("Customizações do Chrome", "Chrome customizations"), "safe"),
+    ("com.sec.android.emergencylauncher", "Samsung", t("Launcher do modo de emergência", "Emergency mode launcher"), "caution"),
     ("com.spotify.lite", "Terceiros", "Spotify Lite", "safe"),
 ]
 CAT_INDEX = {p: (c, d, r) for p, c, d, r in CATALOG}
@@ -169,17 +201,17 @@ def _cat(*cats):
 
 
 PROFILES = {
-    "servidor": ("Servidor (ultra-debloat original: mata launcher e teclado)", "off", _cat(*APPS_CATS)),
-    "servidor-seguro": ("Servidor SEM Interface/Teclado (recomendado)", "off", _cat("Facebook", "Google", "Samsung", "Terceiros")),
-    "minimo": ("Mínimo/headless: servidor-seguro + SystemUI desligada (só SSH)", "off",
+    "servidor": (t("Servidor (ultra-debloat original: mata launcher e teclado)", "Server (original ultra-debloat: kills launcher and keyboard)"), "off", _cat(*APPS_CATS)),
+    "servidor-seguro": (t("Servidor SEM Interface/Teclado (recomendado)", "Server WITHOUT Interface/Keyboard (recommended)"), "off", _cat("Facebook", "Google", "Samsung", "Terceiros")),
+    "minimo": (t("Mínimo/headless: servidor-seguro + SystemUI desligada (só SSH)", "Minimal/headless: servidor-seguro + SystemUI off (SSH only)"), "off",
                _cat("Facebook", "Google", "Samsung", "Terceiros", "Sistema")),
-    "leve": ("Leve (antigo desativar-apps)", "off", OLD_LIGHT),
-    "restaurar-leve": ("Reativar a lista do antigo ativar-apps", "on", OLD_LIGHT),
-    "restaurar-interface": ("Restaurar interface (SystemUI, launcher, wallpaper, teclado)", "on",
+    "leve": (t("Leve (antigo desativar-apps)", "Light (old desativar-apps)"), "off", OLD_LIGHT),
+    "restaurar-leve": (t("Reativar a lista do antigo ativar-apps", "Re-enable the old ativar-apps list"), "on", OLD_LIGHT),
+    "restaurar-interface": (t("Restaurar interface (SystemUI, launcher, wallpaper, teclado)", "Restore interface (SystemUI, launcher, wallpaper, keyboard)"), "on",
                             _cat("Sistema", "Interface", "Teclado")),
-    "restaurar-tudo": ("Reativar TUDO do catálogo", "on", [p for p, *_ in CATALOG]),
+    "restaurar-tudo": (t("Reativar TUDO do catálogo", "Re-enable EVERYTHING in the catalog"), "on", [p for p, *_ in CATALOG]),
 }
-ALIASES = {"ativar-apps": "restaurar-leve", "desativar-apps": "leve",
+ALIASES = {"ativar-apps": "restaurar-leve", "desativar-apps": "leve",  # i18n-ok
            "ultra-debloat.sh": "servidor-seguro", "ultra-debloat": "servidor-seguro",   # o original matava launcher+teclado
            "ui": "restaurar-interface", "headless": "minimo"}
 
@@ -190,7 +222,7 @@ ALIASES = {"ativar-apps": "restaurar-leve", "desativar-apps": "leve",
 
 class RootError(Exception):
     def __init__(self, attempts):
-        super().__init__("sem root")
+        super().__init__(t("sem root", "no root"))
         self.attempts = attempts
 
 
@@ -209,19 +241,20 @@ def run_root(script, timeout=90):
             order.sort(key=lambda m: m[0] != _ROOT_METHOD)
     for name, cmd in order:
         if shutil.which(cmd[0]) is None:
-            attempts.append(f"{name}: não encontrado")
+            attempts.append(t(f"{name}: não encontrado", f"{name}: not found"))
             continue
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                   stdin=subprocess.DEVNULL, timeout=timeout)
         except subprocess.TimeoutExpired:
-            attempts.append(f"{name}: tempo esgotado (autorizou no Magisk?)")
+            attempts.append(t(f"{name}: tempo esgotado (autorizou no Magisk?)", f"{name}: timed out (did you authorize it in Magisk?)"))
             continue
         if proc.returncode == 0 or proc.stdout.strip():
             _ROOT_METHOD = name
             return proc.stdout
         why = (proc.stderr or "").strip().splitlines()
-        attempts.append(f"{name}: {why[0][:70] if why else f'código {proc.returncode}'}")
+        code = t(f"código {proc.returncode}", f"code {proc.returncode}")
+        attempts.append(f"{name}: {why[0][:70] if why else code}")
     raise RootError(attempts)
 
 
@@ -303,18 +336,20 @@ def check_plan(pkgs, imes, changes):
     errors, warns, danger = [], [], []
     for p, act in changes:
         if is_blocked(p.name) and act == "off":
-            errors.append(f"{p.name}: pacote crítico, bloqueado")
+            errors.append(t(f"{p.name}: pacote crítico, bloqueado", f"{p.name}: critical package, blocked"))
         elif act == "off":
             if p.risk == "danger":
                 danger.append(p.name)
             elif p.risk == "unknown" and p.system:
-                warns.append(f"{p.name}: pacote de sistema fora do catálogo")
+                warns.append(t(f"{p.name}: pacote de sistema fora do catálogo", f"{p.name}: system package not in the catalog"))
     if any(p.name == "com.android.systemui" and a == "off" for p, a in changes):
-        warns.append("sem SystemUI não há barras, notificações nem wallpaper (AnyDesk mostra tela preta). Volta com: appctl --profile ui")
+        warns.append(t("sem SystemUI não há barras, notificações nem wallpaper (AnyDesk mostra tela preta). Volta com: appctl --profile ui",
+                       "without SystemUI there are no bars, notifications or wallpaper (AnyDesk shows a black screen). Restore with: appctl --profile ui"))
     if imes:
         off = {p.name for p, a in changes if a == "off"}
         if all(i in off for i in imes):
-            errors.append("isso deixaria o aparelho SEM TECLADO (todos os IMEs ativos seriam desativados)")
+            errors.append(t("isso deixaria o aparelho SEM TECLADO (todos os IMEs ativos seriam desativados)",
+                            "this would leave the device WITHOUT A KEYBOARD (all active IMEs would be disabled)"))
     return errors, warns, danger
 
 
@@ -483,8 +518,11 @@ class Term:
 # --------------------------------------------------------------------------- #
 
 TABS = ["Apps", "Perfis", "Reparar", "Backups", "Lab"]
-RISK_TAG = {"safe": ("seguro", "green"), "caution": ("cuidado", "yellow"), "danger": ("PERIGO", "bold red"),
-            "blocked": ("bloqueado", "dim"), "unknown": ("?", "cyan")}
+TAB_LABEL = {"Apps": "Apps", "Perfis": t("Perfis", "Profiles"), "Reparar": t("Reparar", "Repair"),
+             "Backups": "Backups", "Lab": "Lab"}      # TABS são chaves; só o rótulo é traduzido
+RISK_TAG = {"safe": (t("seguro", "safe"), "green"), "caution": (t("cuidado", "caution"), "yellow"),
+            "danger": (t("PERIGO", "DANGER"), "bold red"),
+            "blocked": (t("bloqueado", "blocked"), "dim"), "unknown": ("?", "cyan")}
 
 
 @dataclass
@@ -549,11 +587,13 @@ class App:
             off = sum(p.eff_disabled for p in items)
             pend = sum(1 for p in items if p.want)
             open_ = bool(f) or c in self.expanded
-            t = Text(("[-] " if open_ else "[+] ") + c, style="bold cyan")
-            t.append(f"  {off}/{len(items)} desativados", style="dim")
+            tx = Text(("[-] " if open_ else "[+] ") + cat_label(c), style="bold cyan")
+            tx.append(t(f"  {off}/{len(items)} desativados", f"  {off}/{len(items)} disabled"), style="dim")
             if pend:
-                t.append(f"  {pend} marcados", style="bold yellow")
-            rows.append(Row(t, ("cat", c, items), ["Categoria " + c, "→ expande/recolhe; com a categoria aberta, → marca todos"]))
+                tx.append(t(f"  {pend} marcados", f"  {pend} marked"), style="bold yellow")
+            rows.append(Row(tx, ("cat", c, items), [t("Categoria ", "Category ") + cat_label(c),
+                                                    t("→ expande/recolhe; com a categoria aberta, → marca todos",
+                                                      "→ expands/collapses; with the category open, → marks all")]))
             if open_:
                 for p in items:
                     rows.append(Row(self.pkg_text(p), ("pkg", p), self.pkg_detail(p)))
@@ -571,36 +611,44 @@ class App:
     def pkg_detail(self, p):
         tag, st = RISK_TAG[p.risk]
         head = Text(p.name, style="bold")
-        head.append("  DESATIVADO" if p.disabled else "  ativo", style="red" if p.disabled else "green")
+        head.append(t("  DESATIVADO", "  DISABLED") if p.disabled else t("  ativo", "  active"),
+                    style="red" if p.disabled else "green")
         if p.want:
-            head.append("  → " + ("DESATIVAR" if p.want == "off" else "ATIVAR"), style="bold yellow")
+            head.append("  → " + (t("DESATIVAR", "DISABLE") if p.want == "off" else t("ATIVAR", "ENABLE")), style="bold yellow")
         return [head,
-                Text(f"{p.cat} • risco {tag} • {'sistema' if p.system else 'seu'}"),
-                Text(p.desc or "(fora do catálogo)", style="dim")]
+                Text(t(f"{cat_label(p.cat)} • risco {tag} • {'sistema' if p.system else 'seu'}",
+                       f"{cat_label(p.cat)} • risk {tag} • {'system' if p.system else 'yours'}")),
+                Text(p.desc or t("(fora do catálogo)", "(not in the catalog)"), style="dim")]
 
     def rows_perfis(self):
         rows = []
         for key, (title, act, names) in PROFILES.items():
             n = len(changes_for_profile(self.pkgs, act, names))
-            t = Text("  " + title)
-            r = Text(f" {n} a alterar" if n else " em dia", style="yellow" if n else "green")
-            rows.append(Row(fit(t, r, console.width - 1), key,
-                            [Text(title, style="bold"), Text(("Desativa" if act == "off" else "Reativa") +
-                                                              f" {len(names)} pacotes do catálogo ({n} precisam mudar).", style="dim"),
-                             Text("→ para ver o plano e aplicar", style="dim")]))
+            tx = Text("  " + title)
+            r = Text(t(f" {n} a alterar", f" {n} to change") if n else t(" em dia", " up to date"),
+                     style="yellow" if n else "green")
+            rows.append(Row(fit(tx, r, console.width - 1), key,
+                            [Text(title, style="bold"),
+                             Text((t("Desativa", "Disables") if act == "off" else t("Reativa", "Re-enables")) +
+                                  t(f" {len(names)} pacotes do catálogo ({n} precisam mudar).",
+                                    f" {len(names)} catalog packages ({n} need to change)."), style="dim"),
+                             Text(t("→ para ver o plano e aplicar", "→ to see the plan and apply"), style="dim")]))
         return rows
 
     def rows_backups(self):
         rows = []
         for s in list_snapshots():
-            t = Text(f"  {s['time']}  ")
-            t.append(s["label"][:30], style="cyan")
-            rows.append(Row(fit(t, Text(f" {len(s['disabled'])} off", style="dim"), console.width - 1), s,
+            tx = Text(f"  {s['time']}  ")
+            tx.append(s["label"][:30], style="cyan")
+            rows.append(Row(fit(tx, Text(f" {len(s['disabled'])} off", style="dim"), console.width - 1), s,
                             [Text(f"Backup {s['id']}", style="bold"), Text(s["label"]),
-                             Text(f"{len(s['disabled'])} pacotes desativados • {len(s['changes'])} mudanças no lote", style="dim"),
-                             Text("→ restaura este estado (mostra o plano antes)", style="dim")]))
+                             Text(t(f"{len(s['disabled'])} pacotes desativados • {len(s['changes'])} mudanças no lote",
+                                    f"{len(s['disabled'])} packages disabled • {len(s['changes'])} changes in the batch"), style="dim"),
+                             Text(t("→ restaura este estado (mostra o plano antes)", "→ restores this state (shows the plan first)"),
+                                  style="dim")]))
         if not rows:
-            rows.append(Row(Text("  (nenhum backup ainda; é criado antes de cada lote)", style="dim"), None))
+            rows.append(Row(Text(t("  (nenhum backup ainda; é criado antes de cada lote)",
+                                   "  (no backups yet; one is created before each batch)"), style="dim"), None))
         return rows
 
     # ---------- desenho ----------
@@ -611,7 +659,8 @@ class App:
         bar = Text()
         wide = console.width >= 54
         for i, name in enumerate(TABS):
-            label = f" {i + 1} {name} " if wide else f" {name} "
+            lbl = TAB_LABEL[name]
+            label = f" {i + 1} {lbl} " if wide else f" {lbl} "
             bar.append(label, style="bold black on cyan" if i == self.tab else "dim")
             bar.append(" ")
         bar.no_wrap, bar.overflow = True, "ellipsis"
@@ -619,20 +668,27 @@ class App:
         top = Text("appctl ", style="bold cyan")
         top.append("Unisoc Lab", style="magenta")
         if pend:
-            top.append(f"  {pend} marcados", style="bold yellow")
+            top.append(t(f"  {pend} marcados", f"  {pend} marked"), style="bold yellow")
         if self.filter:
-            top.append(f"  busca: {self.filter}", style="bold green")
+            top.append(t(f"  busca: {self.filter}", f"  search: {self.filter}"), style="bold green")
         top.no_wrap, top.overflow = True, "ellipsis"
         return [top, bar]
 
     def footer(self):
         long_ = console.width >= 64
         hints = {
-            "Apps": ("↑↓ mover  → marcar  ← voltar  - aplicar  / buscar  TAB aba  ESC sair", "↑↓ move → marca - aplica / busca ? ajuda"),
-            "Perfis": ("↑↓ mover  → abrir plano  TAB aba  ESC sair", "↑↓ move → abre plano  TAB aba"),
-            "Reparar": ("↑↓ mover  → corrigir  - corrigir tudo  r refazer  TAB aba", "↑↓ move → corrige - tudo r refaz"),
-            "Backups": ("↑↓ mover  → restaurar  TAB aba  ESC sair", "↑↓ move → restaura  TAB aba"),
-            "Lab": ("↑↓ mover  → executar  TAB aba  ESC sair", "↑↓ move → executa  TAB aba"),
+            "Apps": (t("↑↓ mover  → marcar  ← voltar  - aplicar  / buscar  TAB aba  ESC sair",
+                       "↑↓ move  → mark  ← back  - apply  / search  TAB tab  ESC quit"),
+                     t("↑↓ move → marca - aplica / busca ? ajuda", "↑↓ move → mark - apply / search ? help")),
+            "Perfis": (t("↑↓ mover  → abrir plano  TAB aba  ESC sair", "↑↓ move  → open plan  TAB tab  ESC quit"),
+                       t("↑↓ move → abre plano  TAB aba", "↑↓ move → open plan  TAB tab")),
+            "Reparar": (t("↑↓ mover  → corrigir  - corrigir tudo  r refazer  TAB aba",
+                          "↑↓ move  → fix  - fix all  r redo  TAB tab"),
+                        t("↑↓ move → corrige - tudo r refaz", "↑↓ move → fix - all r redo")),
+            "Backups": (t("↑↓ mover  → restaurar  TAB aba  ESC sair", "↑↓ move  → restore  TAB tab  ESC quit"),
+                        t("↑↓ move → restaura  TAB aba", "↑↓ move → restore  TAB tab")),
+            "Lab": (t("↑↓ mover  → executar  TAB aba  ESC sair", "↑↓ move  → run  TAB tab  ESC quit"),
+                    t("↑↓ move → executa  TAB aba", "↑↓ move → run  TAB tab")),
         }[TABS[self.tab]]
         h = Text(hints[0] if long_ else hints[1], style="dim", no_wrap=True, overflow="ellipsis")
         return [h, Text(self.msg, style="bold yellow", no_wrap=True, overflow="ellipsis")]
@@ -673,15 +729,17 @@ class App:
 
     # ---------- modais ----------
     def info(self, title, body, style="cyan"):
-        self.live.update(Group(Panel(body, title=title, border_style=style), Text("qualquer tecla para voltar", style="dim")),
+        self.live.update(Group(Panel(body, title=title, border_style=style), Text(t("qualquer tecla para voltar", "press any key to go back"), style="dim")),
                          refresh=True)
         self.term.key()
 
     def confirm(self, title, body, presses=2, style="yellow"):
         n = 0
         while True:
-            hint = Text(f"→ confirma ({n}/{presses})   ← cancela" if console.width < 56 else
-                        f"→ de novo para CONFIRMAR ({n}/{presses})   ← ou ESC cancela", style="bold " + style, no_wrap=True, overflow="ellipsis")
+            hint = Text(t(f"→ confirma ({n}/{presses})   ← cancela", f"→ confirm ({n}/{presses})   ← cancel") if console.width < 56 else
+                        t(f"→ de novo para CONFIRMAR ({n}/{presses})   ← ou ESC cancela",
+                          f"→ again to CONFIRM ({n}/{presses})   ← or ESC cancels"),
+                        style="bold " + style, no_wrap=True, overflow="ellipsis")
             self.live.update(Group(Panel(body, title=title, border_style=style), hint), refresh=True)
             k = self.term.key()
             if k in ("LEFT", "ESC", "q", "n", "N", "CTRL_C", "BS"):
@@ -692,46 +750,51 @@ class App:
                     return True
 
     def plan_table(self, changes, limit):
-        t = Table(box=box.SIMPLE, show_header=True, header_style="bold", pad_edge=False)
-        t.add_column("Pacote", overflow="ellipsis", no_wrap=True, max_width=max(16, console.width - (22 if console.width >= 56 else 19)))
-        t.add_column("Ação", no_wrap=True, min_width=4)
-        t.add_column("Risco", no_wrap=True, min_width=5)
+        tb = Table(box=box.SIMPLE, show_header=True, header_style="bold", pad_edge=False)
+        tb.add_column(t("Pacote", "Package"), overflow="ellipsis", no_wrap=True,
+                      max_width=max(16, console.width - (22 if console.width >= 56 else 19)))
+        tb.add_column(t("Ação", "Action"), no_wrap=True, min_width=4)
+        tb.add_column(t("Risco", "Risk"), no_wrap=True, min_width=5)
         for p, a in changes[:limit]:
             tag, st = RISK_TAG[p.risk] if a == "off" else ("—", "dim")
             wide = console.width >= 56
-            t.add_row(p.name, Text(("DESATIVAR" if wide else "OFF") if a == "off" else ("ativar" if wide else "ON"),
-                                   style="red" if a == "off" else "green"), Text(tag if wide else tag[:3], style=st))
+            tb.add_row(p.name, Text((t("DESATIVAR", "DISABLE") if wide else "OFF") if a == "off"
+                                    else (t("ativar", "enable") if wide else "ON"),
+                                    style="red" if a == "off" else "green"), Text(tag if wide else tag[:3], style=st))
         if len(changes) > limit:
-            t.add_row(Text(f"... +{len(changes) - limit} mudanças", style="dim"), "", "")
-        return t
+            tb.add_row(Text(t(f"... +{len(changes) - limit} mudanças", f"... +{len(changes) - limit} changes"), style="dim"), "", "")
+        return tb
 
     def apply(self, changes, label):
         """Valida, mostra o plano, confirma, faz backup, aplica, verifica."""
         if not changes:
-            self.msg = "Nada a fazer."
+            self.msg = t("Nada a fazer.", "Nothing to do.")
             return
         errors, warns, danger = check_plan(self.pkgs, self.imes, changes)
         if errors:
-            self.info("Bloqueado", Text("\n".join("• " + e for e in errors), style="red"), "red")
+            self.info(t("Bloqueado", "Blocked"), Text("\n".join("• " + e for e in errors), style="red"), "red")
             return
         body = [self.plan_table(changes, max(4, self.height() - 14))]
         for w in warns[:3]:
             body.append(Text("⚠ " + w, style="yellow"))
         if danger:
-            body.append(Text("🚨 PERIGO: pode quebrar a interface/teclado: " + ", ".join(danger), style="bold red"))
+            body.append(Text(t("🚨 PERIGO: pode quebrar a interface/teclado: ", "🚨 DANGER: may break the interface/keyboard: ")
+                             + ", ".join(danger), style="bold red"))
         n_off = sum(a == "off" for _, a in changes)
-        title = f"{label}: {n_off} desativar / {len(changes) - n_off} ativar"
+        title = t(f"{label}: {n_off} desativar / {len(changes) - n_off} ativar",
+                  f"{label}: {n_off} disable / {len(changes) - n_off} enable")
         if not self.confirm(title, Group(*body), presses=3 if danger else 2, style="red" if danger else "yellow"):
-            self.msg = "Cancelado, nada foi alterado."
+            self.msg = t("Cancelado, nada foi alterado.", "Cancelled, nothing was changed.")
             return
-        self.live.update(Panel(Text("Gravando backup e aplicando via root...", style="cyan"), title=title), refresh=True)
+        self.live.update(Panel(Text(t("Gravando backup e aplicando via root...", "Saving backup and applying via root..."), style="cyan"), title=title), refresh=True)
         try:
             sid = save_snapshot(self.pkgs, label, changes)
             out = run_root(build_apply_script(changes), timeout=240)
             if any(p.name == "com.android.systemui" and a == "on" for p, a in changes):
                 run_root(RESTART_UI, timeout=30)
         except RootError as e:
-            self.info("Sem root", Text("\n".join(e.attempts) + "\n\nAbra o Magisk > Superuser e libere o Termux.", style="red"), "red")
+            self.info(t("Sem root", "No root"), Text("\n".join(e.attempts) + t("\n\nAbra o Magisk > Superuser e libere o Termux.",
+                      "\n\nOpen Magisk > Superuser and grant access to Termux."), style="red"), "red")
             return
         res = parse_apply(out)
         self.reload()
@@ -740,23 +803,26 @@ class App:
             q = self.pkgs.get(p.name)
             ok = q is not None and q.disabled == (a == "off")
             if not ok:
-                bad.append((p.name, res.get(p.name, (False, "sem resposta"))[1]))
+                bad.append((p.name, res.get(p.name, (False, t("sem resposta", "no response")))[1]))
             if q:
                 q.want = None
         good = len(changes) - len(bad)
-        lines = [Text(f"✔ {good} aplicados", style="bold green"), Text(f"backup: {sid}  (aba Backups ou tecla u desfaz)", style="dim")]
+        lines = [Text(t(f"✔ {good} aplicados", f"✔ {good} applied"), style="bold green"),
+                 Text(t(f"backup: {sid}  (aba Backups ou tecla u desfaz)", f"backup: {sid}  (Backups tab or the u key undoes it)"),
+                      style="dim")]
         if bad:
-            lines.append(Text(f"✖ {len(bad)} falharam:", style="bold red"))
+            lines.append(Text(t(f"✖ {len(bad)} falharam:", f"✖ {len(bad)} failed:"), style="bold red"))
             lines += [Text(f"  {n}: {m[:80]}", style="red") for n, m in bad[:8]]
         if any(p.name == "com.android.systemui" for p, a in changes):
-            lines.append(Text("SystemUI mudou: se as barras não voltarem em ~10 s, reinicie o aparelho.", style="yellow"))
-        self.info("Resultado", Group(*lines), "red" if bad else "green")
-        self.msg = f"{good} aplicados" + (f", {len(bad)} falharam" if bad else "")
+            lines.append(Text(t("SystemUI mudou: se as barras não voltarem em ~10 s, reinicie o aparelho.",
+                                "SystemUI changed: if the bars do not come back within ~10 s, restart the device."), style="yellow"))
+        self.info(t("Resultado", "Result"), Group(*lines), "red" if bad else "green")
+        self.msg = t(f"{good} aplicados", f"{good} applied") + (t(f", {len(bad)} falharam", f", {len(bad)} failed") if bad else "")
 
     # ---------- ações ----------
     def mark(self, p, want_off):
         if p.risk == "blocked" and want_off:
-            self.msg = f"bloqueado: {p.name} é crítico para o sistema"
+            self.msg = t(f"bloqueado: {p.name} é crítico para o sistema", f"blocked: {p.name} is critical to the system")
             return False
         if want_off == p.disabled:
             p.want = None
@@ -769,20 +835,21 @@ class App:
 
     def bulk(self, items, want_off):
         n = sum(self.mark(p, want_off) for p in items if p.risk != "blocked")
-        self.msg = f"{n} marcados para {'desativar' if want_off else 'ativar'}"
+        self.msg = t(f"{n} marcados para {'desativar' if want_off else 'ativar'}",
+                     f"{n} marked to {'disable' if want_off else 'enable'}")
 
     def do_undo(self):
         snaps = list_snapshots()
         if not snaps:
-            self.msg = "Sem backups para restaurar."
+            self.msg = t("Sem backups para restaurar.", "No backups to restore.")
             return
-        self.apply(changes_for_snapshot(self.pkgs, snaps[0]), f"Desfazer (backup {snaps[0]['id']})")
+        self.apply(changes_for_snapshot(self.pkgs, snaps[0]), t(f"Desfazer (backup {snaps[0]['id']})", f"Undo (backup {snaps[0]['id']})"))
 
     def search(self):
         buf = self.filter
         while True:
             self.filter = buf
-            self.msg = f"buscar: {buf}█   (ENTER ok • ESC limpa)"
+            self.msg = t(f"buscar: {buf}█   (ENTER ok • ESC limpa)", f"search: {buf}█   (ENTER ok • ESC clears)")
             self.draw()
             k = self.term.key()
             if k == "ESC":
@@ -810,12 +877,14 @@ class App:
 
     # ---------- Reparar ----------
     def diag(self):
-        self.live.update(Panel(Text("Diagnosticando a interface (via root)...", style="cyan"), title="Reparar"), refresh=True)
+        self.live.update(Panel(Text(t("Diagnosticando a interface (via root)...", "Diagnosing the interface (via root)..."), style="cyan"),
+                               title=t("Reparar", "Repair")), refresh=True)
         try:
             self.checks = diagnose()
         except RootError as e:
-            self.checks = [Check("root", "Acesso root", "fail", "; ".join(e.attempts) or "sem root",
-                                 "", "Abra o Magisk > Superuser e libere o Termux")]
+            self.checks = [Check("root", t("Acesso root", "Root access"), "fail",
+                                 "; ".join(e.attempts) or t("sem root", "no root"), "",
+                                 t("Abra o Magisk > Superuser e libere o Termux", "Open Magisk > Superuser and grant access to Termux"))]
 
     def rows_reparar(self):
         if self.checks is None:
@@ -823,19 +892,20 @@ class App:
         rows = []
         for c in self.checks:
             icon, st = ST_ICON[c.status]
-            t = Text("  ")
-            t.append(icon + " ", style=st)
-            t.append(c.title)
+            tx = Text("  ")
+            tx.append(icon + " ", style=st)
+            tx.append(c.title)
             fixable = bool(c.fix) and c.status in ("warn", "fail")
-            tag = Text(" corrigível" if fixable else "", style="yellow")
+            tag = Text(t(" corrigível", " fixable") if fixable else "", style="yellow")
             det = [Text(c.title, style="bold")]
             if c.fix_desc:
-                det.append(Text(("→ corrige: " if fixable else "• ") + c.fix_desc, style="yellow" if fixable else "dim"))
+                det.append(Text((t("→ corrige: ", "→ fixes: ") if fixable else "• ") + c.fix_desc, style="yellow" if fixable else "dim"))
             det.append(Text(c.detail, style=st if c.status != "ok" else "dim"))
-            rows.append(Row(fit(t, tag, console.width - 1), c, det))
-        rows.append(Row(Text("  ↻ Reiniciar a SystemUI"), ("act", "restart"),
-                        [Text("Reiniciar a SystemUI", style="bold"),
-                         Text("Redesenha barra de status, notificações, navegação e wallpaper. Seguro: o Android a reabre sozinho.",
+            rows.append(Row(fit(tx, tag, console.width - 1), c, det))
+        rows.append(Row(Text(t("  ↻ Reiniciar a SystemUI", "  ↻ Restart SystemUI")), ("act", "restart"),
+                        [Text(t("Reiniciar a SystemUI", "Restart SystemUI"), style="bold"),
+                         Text(t("Redesenha barra de status, notificações, navegação e wallpaper. Seguro: o Android a reabre sozinho.",
+                                "Redraws the status bar, notifications, navigation and wallpaper. Safe: Android reopens it by itself."),
                               style="dim")]))
         return rows
 
@@ -843,25 +913,27 @@ class App:
         try:
             return run_root(script, timeout=timeout)
         except RootError as e:
-            self.info("Sem root", Text("\n".join(e.attempts) + "\n\nAbra o Magisk > Superuser e libere o Termux.", style="red"), "red")
+            self.info(t("Sem root", "No root"), Text("\n".join(e.attempts) + t("\n\nAbra o Magisk > Superuser e libere o Termux.",
+                      "\n\nOpen Magisk > Superuser and grant access to Termux."), style="red"), "red")
             return None
 
     def run_fix(self, checks, label):
         checks = [c for c in checks if c.fix]
         if not checks:
-            self.msg = "Nada para corrigir automaticamente."
+            self.msg = t("Nada para corrigir automaticamente.", "Nothing to fix automatically.")
             return
         body = Group(*[Text(f"• {c.title}: {c.fix_desc}") for c in checks],
-                     Text("\nNo final a SystemUI é reiniciada. Um backup dos apps é salvo antes.", style="dim"))
+                     Text(t("\nNo final a SystemUI é reiniciada. Um backup dos apps é salvo antes.",
+                            "\nAt the end SystemUI is restarted. An apps backup is saved first."), style="dim"))
         if not self.confirm(label, body, presses=2):
-            self.msg = "Cancelado, nada foi alterado."
+            self.msg = t("Cancelado, nada foi alterado.", "Cancelled, nothing was changed.")
             return
         keys = {c.key for c in checks}
         before = {c.key: c.status for c in self.checks}
         script = "\n".join(dict.fromkeys(c.fix for c in checks)) + "\n" + RESTART_UI
-        self.live.update(Panel(Text("Corrigindo via root...", style="cyan"), title=label), refresh=True)
+        self.live.update(Panel(Text(t("Corrigindo via root...", "Fixing via root..."), style="cyan"), title=label), refresh=True)
         try:
-            save_snapshot(self.pkgs, "Reparar interface")
+            save_snapshot(self.pkgs, t("Reparar interface", "Repair interface"))
         except OSError:
             pass
         if self.root_quiet(script, 90) is None:
@@ -878,11 +950,15 @@ class App:
                 icon, st = ST_ICON[c.status]
                 lines.append(Text(f"{icon} {c.title}: {before.get(c.key, '?')} → {c.status}", style=st))
         left = [c for c in self.checks if c.status in ("warn", "fail") and c.key in keys]
-        lines.append(Text("\nTudo certo. Se ainda não aparecer nada, a tela física pode estar apagada/quebrada: "
-                          "use a aba Lab (Tela: ligar)." if not left else
-                          "\nAlgo não corrigiu; cole o diagnóstico (aba Reparar) para eu ajustar.", style="dim"))
-        self.info("Resultado do reparo", Group(*lines), "green" if not left else "yellow")
-        self.msg = "reparo concluído" if not left else f"{len(left)} item(ns) ainda com problema"
+        lines.append(Text(t("\nTudo certo. Se ainda não aparecer nada, a tela física pode estar apagada/quebrada: "
+                            "use a aba Lab (Tela: ligar).",
+                            "\nAll good. If nothing shows up yet, the physical screen may be off/broken: "
+                            "use the Lab tab (Screen: on).") if not left else
+                          t("\nAlgo não corrigiu; cole o diagnóstico (aba Reparar) para eu ajustar.",
+                            "\nSomething was not fixed; paste the diagnosis (Repair tab) so I can adjust."), style="dim"))
+        self.info(t("Resultado do reparo", "Repair result"), Group(*lines), "green" if not left else "yellow")
+        self.msg = t("reparo concluído", "repair finished") if not left else \
+            t(f"{len(left)} item(ns) ainda com problema", f"{len(left)} item(s) still with a problem")
 
     def fixable(self):
         return [c for c in (self.checks or []) if c.fix and c.status in ("warn", "fail")]
@@ -901,8 +977,8 @@ class App:
         rows = []
         for label, name, args, kind in LAB_SCRIPTS:
             path = "sh" if name == "@sh" else find(name)
-            t = Text("  " + label)
-            tag = Text("" if path else " não encontrado", style="dim red")
+            tx = Text("  " + label)
+            tag = Text("" if path else t(" não encontrado", " not found"), style="dim red")
             argv = None
             if name == "@sh":
                 argv = ["sh", "-c", args[0]]
@@ -911,12 +987,14 @@ class App:
                     argv = [sys.executable, path, *args]
                 else:
                     argv = [path, *args] if os.access(path, os.X_OK) else ["bash", path, *args]
-            rows.append(Row(fit(t, tag, console.width - 1), ("run", argv, name),
+            rows.append(Row(fit(tx, tag, console.width - 1), ("run", argv, name),
                             [Text(label, style="bold"), Text(f"{name} {' '.join(args)}".strip(), style="dim"),
-                             Text("→ executa e volta para cá" if path else f"coloque '{name}' na mesma pasta do appctl", style="dim")]))
+                             Text(t("→ executa e volta para cá", "→ runs it and comes back here") if path else
+                                  t(f"coloque '{name}' na mesma pasta do appctl", f"put '{name}' in the same folder as appctl"),
+                                  style="dim")]))
         for label, desc, script in LAB_ROOT:
             rows.append(Row(Text("  " + label), ("root", label, script), [Text(label, style="bold"), Text(desc, style="dim"),
-                                                                           Text("→ envia o comando como root", style="dim")]))
+                                                                           Text(t("→ envia o comando como root", "→ sends the command as root"), style="dim")]))
         return rows
 
     def rows_lab(self):
@@ -930,10 +1008,10 @@ class App:
             try:
                 subprocess.run(argv)
             except KeyboardInterrupt:
-                console.print("\n[yellow]interrompido[/]")
+                console.print(t("\n[yellow]interrompido[/]", "\n[yellow]interrupted[/]"))
             except OSError as e:
-                console.print(f"[red]erro: {e}[/]")
-            console.print("\n[dim]→ qualquer tecla para voltar ao appctl[/]")
+                console.print(t(f"[red]erro: {e}[/]", f"[red]error: {e}[/]"))
+            console.print(t("\n[dim]→ qualquer tecla para voltar ao appctl[/]", "\n[dim]→ press any key to return to appctl[/]"))
         finally:
             self.term.raw_again()
             try:
@@ -948,27 +1026,33 @@ class App:
         if data[0] == "run":
             _, argv, name = data
             if not argv:
-                self.msg = f"{name} não encontrado (deixe na mesma pasta do appctl ou no PATH)"
+                self.msg = t(f"{name} não encontrado (deixe na mesma pasta do appctl ou no PATH)",
+                             f"{name} not found (leave it in the same folder as appctl or in PATH)")
                 return
             self.run_external(argv)
         else:
             _, label, script = data
             if self.root_quiet(script, 20) is not None:
-                self.msg = f"{label}: enviado"
+                self.msg = t(f"{label}: enviado", f"{label}: sent")
 
     # ---------- ajuda ----------
     def help(self):
-        t = Table(box=None, show_header=False, pad_edge=False)
-        t.add_column(style="bold cyan", no_wrap=True)
-        t.add_column()
-        for k, d in [("↑ ↓", "mover"), ("PGUP PGDN", "página"), ("HOME END", "início / fim"),
-                     ("→", "marcar/abrir/executar o item (categoria: abre, depois marca tudo)"),
-                     ("←", "voltar à categoria / recolher"), ("-", "aplicar marcados (Apps) / corrigir tudo (Reparar)"),
-                     ("/", "buscar"), ("TAB", "próxima aba (1-5 vão direto)"), ("ESC", "limpa busca / sai"),
-                     ("u", "desfazer o último lote"), ("r", "recarregar"), ("d e x", "marcar desativar / ativar / limpar"),
-                     ("Enter Espaço", "iguais ao →"), ("q", "sair")]:
-            t.add_row(k, d)
-        self.info("Teclas", t)
+        tb = Table(box=None, show_header=False, pad_edge=False)
+        tb.add_column(style="bold cyan", no_wrap=True)
+        tb.add_column()
+        for k, d in [("↑ ↓", t("mover", "move")), ("PGUP PGDN", t("página", "page")),
+                     ("HOME END", t("início / fim", "start / end")),
+                     ("→", t("marcar/abrir/executar o item (categoria: abre, depois marca tudo)",
+                             "mark/open/run the item (category: opens, then marks all)")),
+                     ("←", t("voltar à categoria / recolher", "back to the category / collapse")),
+                     ("-", t("aplicar marcados (Apps) / corrigir tudo (Reparar)", "apply marked (Apps) / fix all (Repair)")),
+                     ("/", t("buscar", "search")), ("TAB", t("próxima aba (1-5 vão direto)", "next tab (1-5 jump straight to one)")),
+                     ("ESC", t("limpa busca / sai", "clears search / quits")),
+                     ("u", t("desfazer o último lote", "undo the last batch")), ("r", t("recarregar", "reload")),
+                     ("d e x", t("marcar desativar / ativar / limpar", "mark disable / enable / clear")),
+                     (t("Enter Espaço", "Enter Space"), t("iguais ao →", "same as →")), ("q", t("sair", "quit"))]:
+            tb.add_row(k, d)
+        self.info(t("Teclas", "Keys"), tb)
 
     # ---------- despacho de teclas ----------
     def pending_n(self):
@@ -1006,19 +1090,19 @@ class App:
                 self.checks = None
             else:
                 self.reload()
-                self.msg = "recarregado"
+                self.msg = t("recarregado", "reloaded")
             return
         if k == "u":
             return self.do_undo()
         if k == "x":
             for p in self.pkgs.values():
                 p.want = None
-            self.msg = "marcações limpas"
+            self.msg = t("marcações limpas", "marks cleared")
             return
         if k in ("-", "a"):
             if tab == "Reparar":
-                return self.run_fix(self.fixable(), "Corrigir tudo")
-            return self.apply(pending_changes(self.pkgs), "Marcados")
+                return self.run_fix(self.fixable(), t("Corrigir tudo", "Fix all"))
+            return self.apply(pending_changes(self.pkgs), t("Marcados", "Marked"))
         if tab == "Apps" and row and row.data and row.data[0] == "pkg" and k in ("d", "e"):
             self.mark(row.data[1], k == "d")
             return
@@ -1029,7 +1113,8 @@ class App:
 
     def quit(self):
         n = self.pending_n()
-        if n and not self.confirm("Sair?", Text(f"{n} marcações ainda não aplicadas serão descartadas."), presses=1):
+        if n and not self.confirm(t("Sair?", "Quit?"), Text(t(f"{n} marcações ainda não aplicadas serão descartadas.",
+                                                          f"{n} marks not yet applied will be discarded.")), presses=1):
             return
         raise QuitApp
 
@@ -1060,27 +1145,30 @@ class App:
             title, act, names = PROFILES[data]
             ch = changes_for_profile(self.pkgs, act, names)
             if not ch:
-                self.msg = "Já está assim, nada a alterar."
+                self.msg = t("Já está assim, nada a alterar.", "Already like this, nothing to change.")
                 return
             self.apply(ch, title)
         elif tab == "Backups":
-            self.apply(changes_for_snapshot(self.pkgs, data), f"Restaurar {data['id']}")
+            self.apply(changes_for_snapshot(self.pkgs, data), t(f"Restaurar {data['id']}", f"Restore {data['id']}"))
         elif tab == "Reparar":
             if isinstance(data, tuple):
-                if self.confirm("Reiniciar a SystemUI", Text("A barra de status pisca por alguns segundos."), presses=1):
+                if self.confirm(t("Reiniciar a SystemUI", "Restart SystemUI"),
+                                Text(t("A barra de status pisca por alguns segundos.", "The status bar flickers for a few seconds.")),
+                                presses=1):
                     if self.root_quiet(RESTART_UI, 20) is not None:
-                        self.msg = "SystemUI reiniciada"
+                        self.msg = t("SystemUI reiniciada", "SystemUI restarted")
             elif data.fix and data.status in ("warn", "fail"):
                 self.run_fix([data], data.title)
             else:
-                self.msg = "Nada a corrigir neste item." if data.status == "ok" else "Sem correção automática."
+                self.msg = (t("Nada a corrigir neste item.", "Nothing to fix in this item.") if data.status == "ok"
+                            else t("Sem correção automática.", "No automatic fix."))
         elif tab == "Lab":
             self.lab_run(data)
 
     def run(self):
         with Term() as term, Live(Text(""), console=console, screen=True, auto_refresh=False) as live:
             self.term, self.live = term, live
-            self.msg = "? ajuda • TAB muda de aba"
+            self.msg = t("? ajuda • TAB muda de aba", "? help • TAB switches tabs")
             while True:
                 self.draw()
                 size = console.size
@@ -1095,7 +1183,7 @@ class App:
                 except QuitApp:
                     return
                 except RootError as e:
-                    self.info("Sem root", Text("\n".join(e.attempts), style="red"), "red")
+                    self.info(t("Sem root", "No root"), Text("\n".join(e.attempts), style="red"), "red")
 
 
 # --------------------------------------------------------------------------- #
@@ -1134,33 +1222,43 @@ echo '@@WALL'; ls -l /data/system/users/0/ 2>&1 | grep -i wallpaper
 echo '@@IME'; ime list -s 2>&1
 echo '@@TOUCH'; [ -e /data/local/tmp/touch-ctl.state ] && echo hijacked; [ -e /data/data/com.termux/files/home/event_touch ] && echo legacy; true
 echo '@@DIS'; pm list packages -d 2>&1
-"""
+"""  # i18n-ok
 
 LAB_SCRIPTS = [
-    ("📡 Reiniciar o SSH (sshd)", "@sh", ["pkill -x sshd 2>/dev/null; sleep 1; sshd && echo 'sshd iniciado'; sleep 1"], "sh"),
-    ("🔋 Bateria ao vivo", "battery", ["--watch"], "py"),
-    ("📦 Swap / ZRAM (menu)", "createswap", [], "py"),
-    ("🤖 Apps e UIDs (user-list)", "user-list", [], "py"),
-    ("💡 Tela: estado", "screen-state", ["-v"], "sh"),
-    ("💡 Tela: ligar", "screen-toggle", ["--on"], "sh"),
-    ("💡 Tela: desligar", "screen-toggle", ["--off"], "sh"),
-    ("👆 Touch: painel", "touch-ctl", ["panel"], "py"),
-    ("👆 Touch: tudo (-v)", "touch-ctl", ["-v"], "py"),
+    (t("📡 Reiniciar o SSH (sshd)", "📡 Restart SSH (sshd)"), "@sh",
+     [t("pkill -x sshd 2>/dev/null; sleep 1; sshd && echo 'sshd iniciado'; sleep 1",
+        "pkill -x sshd 2>/dev/null; sleep 1; sshd && echo 'sshd started'; sleep 1")], "sh"),
+    (t("🔋 Bateria ao vivo", "🔋 Live battery"), "battery", ["--watch"], "py"),
+    (t("📦 Swap / ZRAM (menu)", "📦 Swap / ZRAM (menu)"), "createswap", [], "py"),
+    (t("🤖 Apps e UIDs (user-list)", "🤖 Apps and UIDs (user-list)"), "user-list", [], "py"),
+    (t("💡 Tela: estado", "💡 Screen: state"), "screen-state", ["-v"], "sh"),
+    (t("💡 Tela: ligar", "💡 Screen: on"), "screen-toggle", ["--on"], "sh"),
+    (t("💡 Tela: desligar", "💡 Screen: off"), "screen-toggle", ["--off"], "sh"),
+    (t("👆 Touch: painel", "👆 Touch: panel"), "touch-ctl", ["panel"], "py"),
+    (t("👆 Touch: tudo (-v)", "👆 Touch: everything (-v)"), "touch-ctl", ["-v"], "py"),
     ("👆 Touch: status", "touch-ctl", ["status"], "sh"),
-    ("👆 Touch: ATIVAR", "touch-ctl", ["on"], "sh"),
-    ("👆 Touch: DESATIVAR", "touch-ctl", ["off"], "sh"),
+    (t("👆 Touch: ATIVAR", "👆 Touch: ENABLE"), "touch-ctl", ["on"], "sh"),
+    (t("👆 Touch: DESATIVAR", "👆 Touch: DISABLE"), "touch-ctl", ["off"], "sh"),
 ]
 LAB_ROOT = [
-    ("🏠 Botão HOME", "Equivale a apertar o botão início.", "input keyevent 3"),
-    ("◀ Botão VOLTAR", "Equivale ao botão voltar.", "input keyevent 4"),
-    ("▣ Botão RECENTES", "Abre a lista de apps recentes.", "input keyevent 187"),
-    ("🔔 Abrir notificações", "Puxa a barra de notificações.", "cmd statusbar expand-notifications"),
-    ("⚡ Abrir configurações rápidas", "Puxa os atalhos rápidos (Wi-Fi, lanterna...).", "cmd statusbar expand-settings"),
-    ("▲ Fechar barras", "Recolhe a barra de notificações.", "cmd statusbar collapse"),
-    ("🔊 Volume +", "Sobe o volume.", "input keyevent 24"),
-    ("🔉 Volume -", "Baixa o volume.", "input keyevent 25"),
-    ("🌙 Apagar tela (SLEEP)", "Apaga a tela sem travar o aparelho.", "input keyevent 223"),
-    ("☀ Acender tela (WAKEUP)", "Acende a tela.", "input keyevent 224"),
+    (t("🏠 Botão HOME", "🏠 HOME button"), t("Equivale a apertar o botão início.", "Same as pressing the home button."),
+     "input keyevent 3"),
+    (t("◀ Botão VOLTAR", "◀ BACK button"), t("Equivale ao botão voltar.", "Same as the back button."), "input keyevent 4"),
+    (t("▣ Botão RECENTES", "▣ RECENTS button"), t("Abre a lista de apps recentes.", "Opens the recent apps list."),
+     "input keyevent 187"),
+    (t("🔔 Abrir notificações", "🔔 Open notifications"), t("Puxa a barra de notificações.", "Pulls down the notification bar."),
+     "cmd statusbar expand-notifications"),
+    (t("⚡ Abrir configurações rápidas", "⚡ Open quick settings"),
+     t("Puxa os atalhos rápidos (Wi-Fi, lanterna...).", "Pulls down the quick shortcuts (Wi-Fi, flashlight...)."),
+     "cmd statusbar expand-settings"),
+    (t("▲ Fechar barras", "▲ Close bars"), t("Recolhe a barra de notificações.", "Collapses the notification bar."),
+     "cmd statusbar collapse"),
+    (t("🔊 Volume +", "🔊 Volume +"), t("Sobe o volume.", "Raises the volume."), "input keyevent 24"),
+    (t("🔉 Volume -", "🔉 Volume -"), t("Baixa o volume.", "Lowers the volume."), "input keyevent 25"),
+    (t("🌙 Apagar tela (SLEEP)", "🌙 Turn screen off (SLEEP)"),
+     t("Apaga a tela sem travar o aparelho.", "Turns the screen off without locking the device."), "input keyevent 223"),
+    (t("☀ Acender tela (WAKEUP)", "☀ Turn screen on (WAKEUP)"), t("Acende a tela.", "Turns the screen on."),
+     "input keyevent 224"),
 ]
 
 
@@ -1191,41 +1289,53 @@ def diagnose():
     # SystemUI: é ela que desenha barra de status, notificações e botões de navegação
     if "com.android.systemui" in dis:
         run = first(s.get("SUIPS"), "0") == "1"
-        out.append(Check("systemui", "SystemUI (barras e notificações)", "warn",
-                         "DESATIVADA" + (" (o processo ainda roda até o boot)" if run else "") +
-                         ": sem barras, notificações, botões e wallpaper. Ok se for modo mínimo; reative para ver a tela no AnyDesk.",
-                         "pm enable --user 0 com.android.systemui", "reativa a SystemUI (volta barras, botões e wallpaper)"))
+        out.append(Check("systemui", t("SystemUI (barras e notificações)", "SystemUI (bars and notifications)"), "warn",
+                         t("DESATIVADA", "DISABLED") +
+                         (t(" (o processo ainda roda até o boot)", " (the process keeps running until reboot)") if run else "") +
+                         t(": sem barras, notificações, botões e wallpaper. Ok se for modo mínimo; reative para ver a tela no AnyDesk.",
+                           ": no bars, notifications, buttons or wallpaper. Fine in minimal mode; re-enable it to see the screen in AnyDesk."),
+                         "pm enable --user 0 com.android.systemui",
+                         t("reativa a SystemUI (volta barras, botões e wallpaper)",
+                           "re-enables SystemUI (bars, buttons and wallpaper come back)")))
     elif first(s.get("SUIPS"), "0") != "1":
-        out.append(Check("systemui", "SystemUI (barras e notificações)", "fail",
-                         "A SystemUI está ativa mas NÃO está rodando.", "", "reiniciar a SystemUI"))
+        out.append(Check("systemui", t("SystemUI (barras e notificações)", "SystemUI (bars and notifications)"), "fail",
+                         t("A SystemUI está ativa mas NÃO está rodando.", "SystemUI is enabled but NOT running."), "",
+                         t("reiniciar a SystemUI", "restart SystemUI")))
         out[-1].fix = "true"
-        out[-1].fix_desc = "reinicia a SystemUI"
+        out[-1].fix_desc = t("reinicia a SystemUI", "restarts SystemUI")
     else:
-        out.append(Check("systemui", "SystemUI (barras e notificações)", "ok", "Ativa e rodando.", "", ""))
+        out.append(Check("systemui", t("SystemUI (barras e notificações)", "SystemUI (bars and notifications)"), "ok", t("Ativa e rodando.", "Enabled and running."), "", ""))
 
     # Google Play Services: sem ele não há notificações push (FCM)
     if "com.google.android.gms" in dis:
         out.append(Check("gms", "Google Play Services (push)", "warn",
-                         "com.google.android.gms está DESATIVADO: apps não recebem notificações push (FCM) nem fazem login Google.",
+                         t("com.google.android.gms está DESATIVADO: apps não recebem notificações push (FCM) nem fazem login Google.",
+                           "com.google.android.gms is DISABLED: apps do not receive push notifications (FCM) nor sign in to Google."),
                          "pm enable --user 0 com.google.android.gms\npm enable --user 0 com.google.android.gsf >/dev/null 2>&1",
-                         "reativa o Play Services (mais RAM, mas volta o push)"))
+                         t("reativa o Play Services (mais RAM, mas volta o push)",
+                           "re-enables Play Services (more RAM, but push comes back)")))
 
     # Provisionamento: device_provisioned=0 faz o Android esconder barra e notificações
     pv = [l.strip() for l in s.get("PROV", []) if l.strip()]
     dp = pv[0] if pv else "null"
     usc = pv[1] if len(pv) > 1 else "null"
     if dp != "1":
-        out.append(Check("prov", "Configuração inicial (device_provisioned)", "fail",
-                         f"device_provisioned={dp}, user_setup_complete={usc}. Com isso o Android esconde "
-                         "a barra de notificações e os botões, como se o aparelho estivesse no assistente de configuração.",
+        out.append(Check("prov", t("Configuração inicial (device_provisioned)", "Initial setup (device_provisioned)"), "fail",
+                         t(f"device_provisioned={dp}, user_setup_complete={usc}. Com isso o Android esconde "
+                           "a barra de notificações e os botões, como se o aparelho estivesse no assistente de configuração.",
+                           f"device_provisioned={dp}, user_setup_complete={usc}. With this Android hides "
+                           "the notification bar and the buttons, as if the device were in the setup wizard."),
                          "settings put global device_provisioned 1\nsettings put secure user_setup_complete 1",
-                         "marca o aparelho como configurado (device_provisioned=1, user_setup_complete=1)"))
+                         t("marca o aparelho como configurado (device_provisioned=1, user_setup_complete=1)",
+                           "marks the device as set up (device_provisioned=1, user_setup_complete=1)")))
     elif usc != "1":
-        out.append(Check("prov", "Configuração inicial (user_setup_complete)", "warn",
-                         f"device_provisioned={dp}, mas user_setup_complete={usc}.",
-                         "settings put secure user_setup_complete 1", "marca user_setup_complete=1"))
+        out.append(Check("prov", t("Configuração inicial (user_setup_complete)", "Initial setup (user_setup_complete)"), "warn",
+                         t(f"device_provisioned={dp}, mas user_setup_complete={usc}.",
+                           f"device_provisioned={dp}, but user_setup_complete={usc}."),
+                         "settings put secure user_setup_complete 1", t("marca user_setup_complete=1", "sets user_setup_complete=1")))
     else:
-        out.append(Check("prov", "Configuração inicial", "ok", "device_provisioned=1 e user_setup_complete=1.", "", ""))
+        out.append(Check("prov", t("Configuração inicial", "Initial setup"), "ok",
+                         t("device_provisioned=1 e user_setup_complete=1.", "device_provisioned=1 and user_setup_complete=1."), "", ""))
 
     # Navegação: 0 = 3 botões, 1 = 2 botões, 2 = gestos
     nav = first(s.get("NAV"))
@@ -1233,18 +1343,21 @@ def diagnose():
     ovl = [l.strip() for l in s.get("OVL", []) if "navbar" in l.lower()]
     gest = nav == "2" or any(l.startswith("[x]") and "gestural" in l for l in ovl)
     on_ovl = [l.split()[-1].replace("com.android.internal.systemui.navbar.", "") for l in ovl if l.startswith("[x]")]
-    detail = f"navigation_mode={nav} • esconder_barra={hide} • overlay: {', '.join(on_ovl) or '-'}"
+    detail = t(f"navigation_mode={nav} • esconder_barra={hide} • overlay: {', '.join(on_ovl) or '-'}",
+               f"navigation_mode={nav} • hide_bar={hide} • overlay: {', '.join(on_ovl) or '-'}")
     if gest or nav == "1" or hide == "1":
         fix = ["settings put secure navigation_mode 0"]
         if hide != "null":
             fix.append("settings put global navigationbar_hide_bar_enabled 0")
         fix.append("cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton 2>&1 "
                    "|| cmd overlay enable com.android.internal.systemui.navbar.threebutton 2>&1")
-        out.append(Check("nav", "Botões de navegação", "warn",
-                         detail + ". Está em modo gestos/2 botões ou com a barra escondida, então os 3 botões não aparecem.",
-                         "\n".join(fix), "volta para navegação por 3 botões"))
+        out.append(Check("nav", t("Botões de navegação", "Navigation buttons"), "warn",
+                         detail + t(". Está em modo gestos/2 botões ou com a barra escondida, então os 3 botões não aparecem.",
+                                    ". It is in gesture/2-button mode or with the bar hidden, so the 3 buttons do not show up."),
+                         "\n".join(fix), t("volta para navegação por 3 botões", "goes back to 3-button navigation")))
     else:
-        out.append(Check("nav", "Botões de navegação", "ok", detail + " (3 botões).", "", ""))
+        out.append(Check("nav", t("Botões de navegação", "Navigation buttons"), "ok",
+                         detail + t(" (3 botões).", " (3 buttons)."), "", ""))
 
     # Launcher
     hl = [l.strip() for l in s.get("HOME", []) if l.strip()]
@@ -1255,26 +1368,32 @@ def diagnose():
             home = m.group(1)
             break
     if home is None or home == "android" or home in dis:
-        why = "nenhum launcher resolve a tela inicial" if home in (None, "android") else f"{home} está desativado"
-        out.append(Check("home", "Launcher (tela inicial)", "fail",
-                         f"Sem tela inicial: {why}. É o que deixa tudo preto/sem wallpaper.",
+        why = (t("nenhum launcher resolve a tela inicial", "no launcher resolves the home screen")
+               if home in (None, "android") else t(f"{home} está desativado", f"{home} is disabled"))
+        out.append(Check("home", t("Launcher (tela inicial)", "Launcher (home screen)"), "fail",
+                         t(f"Sem tela inicial: {why}. É o que deixa tudo preto/sem wallpaper.",
+                           f"No home screen: {why}. This is what leaves everything black/without wallpaper."),
                          "for p in " + " ".join(LAUNCHERS) + "; do pm enable --user 0 $p >/dev/null 2>&1; done",
-                         "reativa o launcher (One UI Home e alternativos instalados)"))
+                         t("reativa o launcher (One UI Home e alternativos instalados)",
+                           "re-enables the launcher (One UI Home and installed alternatives)")))
     else:
-        out.append(Check("home", "Launcher (tela inicial)", "ok", f"Tela inicial: {home}.", "", ""))
+        out.append(Check("home", t("Launcher (tela inicial)", "Launcher (home screen)"), "ok",
+                         t(f"Tela inicial: {home}.", f"Home screen: {home}."), "", ""))
 
     # Wallpaper
     wd = [p for p in WALLPAPER_PKGS if p in dis]
     wf = [l for l in s.get("WALL", []) if "wallpaper" in l and not l.startswith("ls:") and "No such" not in l]
     if wd:
-        out.append(Check("wall", "Wallpaper", "warn", "Pacotes de wallpaper desativados: " + ", ".join(wd),
+        out.append(Check("wall", "Wallpaper", "warn", t("Pacotes de wallpaper desativados: ", "Disabled wallpaper packages: ") + ", ".join(wd),
                          "for p in " + " ".join(wd) + "; do pm enable --user 0 $p >/dev/null 2>&1; done",
-                         "reativa os pacotes de wallpaper"))
+                         t("reativa os pacotes de wallpaper", "re-enables the wallpaper packages")))
     elif not wf:
         out.append(Check("wall", "Wallpaper", "info",
-                         "Nenhum arquivo de wallpaper em /data/system/users/0 (usa o padrão do sistema).", "", ""))
+                         t("Nenhum arquivo de wallpaper em /data/system/users/0 (usa o padrão do sistema).",
+                           "No wallpaper file in /data/system/users/0 (uses the system default)."), "", ""))
     else:
-        out.append(Check("wall", "Wallpaper", "ok", f"{len(wf)} arquivo(s) de wallpaper no sistema.", "", ""))
+        out.append(Check("wall", "Wallpaper", "ok",
+                         t(f"{len(wf)} arquivo(s) de wallpaper no sistema.", f"{len(wf)} wallpaper file(s) on the system."), "", ""))
 
     # Teclado
     imes = [l.strip() for l in s.get("IME", []) if "/" in l]
@@ -1283,42 +1402,53 @@ def diagnose():
                "for id in $(ime list -a -s 2>/dev/null); do case \"$id\" in "
                + "|".join(f"{p}/*" for p in IME_PKGS) + ") ime enable \"$id\" ;; esac; done\n"
                "f=$(ime list -s 2>/dev/null | head -n1); [ -n \"$f\" ] && ime set \"$f\" >/dev/null 2>&1; true")
-        out.append(Check("ime", "Teclado", "fail", "Nenhum teclado ativo (o Termux não é um teclado do sistema).",
-                         fix, "reativa e habilita o teclado Samsung/Gboard"))
+        out.append(Check("ime", t("Teclado", "Keyboard"), "fail",
+                         t("Nenhum teclado ativo (o Termux não é um teclado do sistema).",
+                           "No active keyboard (Termux is not a system keyboard)."),
+                         fix, t("reativa e habilita o teclado Samsung/Gboard", "re-enables the Samsung/Gboard keyboard")))
     else:
-        out.append(Check("ime", "Teclado", "ok", "Ativo: " + ", ".join(i.split("/")[0] for i in imes), "", ""))
+        out.append(Check("ime", t("Teclado", "Keyboard"), "ok",
+                         t("Ativo: ", "Active: ") + ", ".join(i.split("/")[0] for i in imes), "", ""))
 
     # Resolução / densidade
     wm = " ".join(s.get("WMS", []))
     ov = re.findall(r"Override (size|density): (\S+)", wm)
     ps = re.search(r"Physical size: (\S+)", wm)
     pd = re.search(r"Physical density: (\d+)", wm)
-    phys = f"físico {ps.group(1) if ps else '?'} @ {pd.group(1) if pd else '?'}dpi"
+    phys = t("físico ", "physical ") + f"{ps.group(1) if ps else '?'} @ {pd.group(1) if pd else '?'}dpi"
     if ov:
-        out.append(Check("wm", "Resolução / densidade", "warn",
-                         f"Valores alterados ({', '.join(f'{a}={b}' for a, b in ov)}); {phys}. Densidade/tamanho errados "
-                         "podem empurrar as barras para fora da tela.", "wm size reset\nwm density reset",
-                         "volta a resolução e a densidade originais"))
+        ovs = ', '.join(f'{a}={b}' for a, b in ov)
+        out.append(Check("wm", t("Resolução / densidade", "Resolution / density"), "warn",
+                         t(f"Valores alterados ({ovs}); {phys}. Densidade/tamanho errados "
+                           "podem empurrar as barras para fora da tela.",
+                           f"Changed values ({ovs}); {phys}. Wrong density/size "
+                           "can push the bars off the screen."), "wm size reset\nwm density reset",
+                         t("volta a resolução e a densidade originais", "restores the original resolution and density")))
     else:
-        out.append(Check("wm", "Resolução / densidade", "ok", f"Sem alterações ({phys}).", "", ""))
+        out.append(Check("wm", t("Resolução / densidade", "Resolution / density"), "ok",
+                         t(f"Sem alterações ({phys}).", f"No changes ({phys})."), "", ""))
 
     # Tela
     wake = first(s.get("WAKE"), "")
     if "Asleep" in wake or "Dozing" in wake:
-        out.append(Check("wake", "Tela", "info", "A tela está APAGADA (por isso nada aparece). Use a aba Lab > Acender tela.",
-                         "", ""))
+        out.append(Check("wake", t("Tela", "Screen"), "info",
+                         t("A tela está APAGADA (por isso nada aparece). Use a aba Lab > Acender tela.",
+                           "The screen is OFF (that is why nothing shows up). Use the Lab tab > Turn screen on."), "", ""))
     else:
-        out.append(Check("wake", "Tela", "ok", "Tela acesa." if wake else "Estado da tela não lido.", "", ""))
+        out.append(Check("wake", t("Tela", "Screen"), "ok",
+                         t("Tela acesa.", "Screen on.") if wake else t("Estado da tela não lido.", "Screen state not read."), "", ""))
 
     # Touch
     th = [l.strip() for l in s.get("TOUCH", []) if l.strip()]
     legacy = os.path.exists(os.path.expanduser("~/event_touch"))
     if "hijacked" in th or "legacy" in th or legacy:
         out.append(Check("touch", "Touchscreen", "info",
-                         "Touch DESATIVADO por touch-ctl/desativar-touch (provavelmente de propósito, por causa da tela). "
-                         "Para religar: aba Lab > Touch: ATIVAR.", "", ""))
+                         t("Touch DESATIVADO por touch-ctl/desativar-touch (provavelmente de propósito, por causa da tela). "
+                           "Para religar: aba Lab > Touch: ATIVAR.",
+                           "Touch DISABLED by touch-ctl/desativar-touch (probably on purpose, because of the screen). "
+                           "To turn it back on: Lab tab > Touch: ENABLE."), "", ""))
     else:
-        out.append(Check("touch", "Touchscreen", "ok", "Touch ativo.", "", ""))
+        out.append(Check("touch", "Touchscreen", "ok", t("Touch ativo.", "Touch active."), "", ""))
     return out
 
 
@@ -1349,53 +1479,55 @@ def resolve_pkg(pkgs, name):
     if len(hits) == 1:
         return hits[0], None
     if not hits:
-        return None, f"'{name}' não está instalado"
-    return None, f"'{name}' é ambíguo: " + ", ".join(p.name for p in hits[:5])
+        return None, t(f"'{name}' não está instalado", f"'{name}' is not installed")
+    return None, t(f"'{name}' é ambíguo: ", f"'{name}' is ambiguous: ") + ", ".join(p.name for p in hits[:5])
 
 
 def print_plan(changes, warns, danger):
-    t = Table(box=box.SIMPLE, header_style="bold")
-    t.add_column("Pacote", overflow="fold")
-    t.add_column("Ação", no_wrap=True)
-    t.add_column("Risco", no_wrap=True)
+    tb = Table(box=box.SIMPLE, header_style="bold")
+    tb.add_column(t("Pacote", "Package"), overflow="fold")
+    tb.add_column(t("Ação", "Action"), no_wrap=True)
+    tb.add_column(t("Risco", "Risk"), no_wrap=True)
     for p, a in changes:
         tag, st = RISK_TAG[p.risk] if a == "off" else ("—", "dim")
-        t.add_row(p.name, Text("DESATIVAR" if a == "off" else "ativar", style="red" if a == "off" else "green"), Text(tag, style=st))
-    console.print(t)
+        tb.add_row(p.name, Text(t("DESATIVAR", "DISABLE") if a == "off" else t("ativar", "enable"),
+                                style="red" if a == "off" else "green"), Text(tag, style=st))
+    console.print(tb)
     for w in warns:
         console.print(f"[yellow]⚠ {w}[/]")
     if danger:
-        console.print("[bold red]🚨 PERIGO: pode quebrar a interface/teclado: " + ", ".join(danger) + "[/]")
+        console.print(t("[bold red]🚨 PERIGO: pode quebrar a interface/teclado: ",
+                        "[bold red]🚨 DANGER: may break the interface/keyboard: ") + ", ".join(danger) + "[/]")
 
 
 def cli_apply(pkgs, imes, changes, label, yes=False, dry=False, force=False):
     if not changes:
-        console.print("[green]Nada a fazer: já está assim.[/]")
+        console.print(t("[green]Nada a fazer: já está assim.[/]", "[green]Nothing to do: already like this.[/]"))
         return EXIT_OK
     errors, warns, danger = check_plan(pkgs, imes, changes)
     if errors:
         for e in errors:
             console.print(f"[red]✖ {e}[/]")
         return EXIT_REFUSED
-    console.print(f"[bold cyan]{label}[/]: {len(changes)} mudanças")
+    console.print(t(f"[bold cyan]{label}[/]: {len(changes)} mudanças", f"[bold cyan]{label}[/]: {len(changes)} changes"))
     print_plan(changes, warns, danger)
     if dry:
-        console.print("[cyan]Simulação (--dry-run): nada foi alterado.[/]")
+        console.print(t("[cyan]Simulação (--dry-run): nada foi alterado.[/]", "[cyan]Dry run (--dry-run): nothing was changed.[/]"))
         return EXIT_OK
     tty_ok = sys.stdin.isatty()
     if danger and not force:
         if not tty_ok:
-            console.print("[red]Itens perigosos exigem terminal ou --force.[/]")
+            console.print(t("[red]Itens perigosos exigem terminal ou --force.[/]", "[red]Dangerous items require a terminal or --force.[/]"))
             return EXIT_REFUSED
-        if ask("Digite SIM (maiúsculo) para continuar: ") != "SIM":
-            console.print("Cancelado.")
+        if ask(t("Digite SIM (maiúsculo) para continuar: ", "Type YES (uppercase) to continue: ")) != t("SIM", "YES"):
+            console.print(t("Cancelado.", "Cancelled."))
             return EXIT_CANCEL
     elif not yes and not (danger and force):
         if not tty_ok:
-            console.print("[red]Sem terminal: confirme com -y.[/]")
+            console.print(t("[red]Sem terminal: confirme com -y.[/]", "[red]No terminal: confirm with -y.[/]"))
             return EXIT_USAGE
-        if ask("Aplicar? [s/N] ").lower() not in ("s", "sim", "y", "yes"):
-            console.print("Cancelado.")
+        if ask(t("Aplicar? [s/N] ", "Apply? [y/N] ")).lower() not in ("s", "sim", "y", "yes"):
+            console.print(t("Cancelado.", "Cancelled."))
             return EXIT_CANCEL
     sid = save_snapshot(pkgs, label, changes)
     out = run_root(build_apply_script(changes), timeout=240)
@@ -1407,12 +1539,14 @@ def cli_apply(pkgs, imes, changes, label, yes=False, dry=False, force=False):
     for p, a in changes:
         q = new.get(p.name)
         if q is None or q.disabled != (a == "off"):
-            bad.append((p.name, res.get(p.name, (False, "sem resposta"))[1]))
-    console.print(f"[green]✔ {len(changes) - len(bad)} aplicados[/]  [dim]backup: {sid} (appctl --restore {sid})[/]")
+            bad.append((p.name, res.get(p.name, (False, t("sem resposta", "no response")))[1]))
+    console.print(t(f"[green]✔ {len(changes) - len(bad)} aplicados[/]  [dim]backup: {sid} (appctl --restore {sid})[/]",
+                    f"[green]✔ {len(changes) - len(bad)} applied[/]  [dim]backup: {sid} (appctl --restore {sid})[/]"))
     for n, m in bad:
         console.print(f"[red]✖ {n}: {m[:90]}[/]")
     if any(p.name == "com.android.systemui" for p, a in changes):
-        console.print("[yellow]SystemUI mudou: se as barras não voltarem em ~10 s, reinicie o aparelho.[/]")
+        console.print(t("[yellow]SystemUI mudou: se as barras não voltarem em ~10 s, reinicie o aparelho.[/]",
+                        "[yellow]SystemUI changed: if the bars do not come back within ~10 s, restart the device.[/]"))
     return EXIT_FAIL if bad else EXIT_OK
 
 
@@ -1427,45 +1561,48 @@ def cmd_list(pkgs, show_all, as_json, text):
                            "system": p.system, "uid": p.uid, "description": p.desc} for p in items],
                          ensure_ascii=False, indent=1))
         return EXIT_OK
-    t = Table(box=box.SIMPLE, header_style="bold")
-    t.add_column("")
-    t.add_column("Categoria", no_wrap=True)
-    t.add_column("Pacote", overflow="fold")
-    t.add_column("Risco", no_wrap=True)
+    tb = Table(box=box.SIMPLE, header_style="bold")
+    tb.add_column("")
+    tb.add_column(t("Categoria", "Category"), no_wrap=True)
+    tb.add_column(t("Pacote", "Package"), overflow="fold")
+    tb.add_column(t("Risco", "Risk"), no_wrap=True)
     for p in items:
         tag, st = RISK_TAG[p.risk]
-        t.add_row(Text("○" if p.disabled else "●", style="red" if p.disabled else "green"), p.cat, p.name, Text(tag, style=st))
-    console.print(t)
+        tb.add_row(Text("○" if p.disabled else "●", style="red" if p.disabled else "green"), cat_label(p.cat), p.name,
+                   Text(tag, style=st))
+    console.print(tb)
     off = sum(p.disabled for p in items)
-    console.print(f"[dim]{len(items)} pacotes • {off} desativados • ○ desativado  ● ativo[/]")
+    console.print(t(f"[dim]{len(items)} pacotes • {off} desativados • ○ desativado  ● ativo[/]",
+                    f"[dim]{len(items)} packages • {off} disabled • ○ disabled  ● active[/]"))
     return EXIT_OK
 
 
 def cmd_profiles(pkgs):
-    t = Table(box=box.SIMPLE, header_style="bold")
-    t.add_column("Perfil", style="cyan", no_wrap=True)
-    t.add_column("O que faz", overflow="fold")
-    t.add_column("Pacotes", justify="right")
-    t.add_column("A mudar", justify="right")
+    tb = Table(box=box.SIMPLE, header_style="bold")
+    tb.add_column(t("Perfil", "Profile"), style="cyan", no_wrap=True)
+    tb.add_column(t("O que faz", "What it does"), overflow="fold")
+    tb.add_column(t("Pacotes", "Packages"), justify="right")
+    tb.add_column(t("A mudar", "To change"), justify="right")
     for key, (title, act, names) in PROFILES.items():
         n = str(len(changes_for_profile(pkgs, act, names))) if pkgs else "?"
-        t.add_row(key, title, str(len(names)), n)
-    console.print(t)
+        tb.add_row(key, title, str(len(names)), n)
+    console.print(tb)
     al = ", ".join(f"{a}→{b}" for a, b in ALIASES.items())
-    console.print(f"[dim]apelidos: {al}[/]")
+    console.print(t(f"[dim]apelidos: {al}[/]", f"[dim]aliases: {al}[/]"))
 
 
 def cmd_backups():
     snaps = list_snapshots()
     if not snaps:
-        console.print("[dim]Nenhum backup ainda (é criado antes de cada lote).[/]")
+        console.print(t("[dim]Nenhum backup ainda (é criado antes de cada lote).[/]",
+                        "[dim]No backups yet (one is created before each batch).[/]"))
         return EXIT_OK
-    t = Table(box=box.SIMPLE, header_style="bold")
-    for c in ("ID", "Quando", "Rótulo", "Desativados"):
-        t.add_column(c, overflow="fold")
+    tb = Table(box=box.SIMPLE, header_style="bold")
+    for c in ("ID", t("Quando", "When"), t("Rótulo", "Label"), t("Desativados", "Disabled")):
+        tb.add_column(c, overflow="fold")
     for s in snaps:
-        t.add_row(s["id"], s["time"], s["label"], str(len(s["disabled"])))
-    console.print(t)
+        tb.add_row(s["id"], s["time"], s["label"], str(len(s["disabled"])))
+    console.print(tb)
     return EXIT_OK
 
 
@@ -1475,7 +1612,7 @@ def print_checks(checks):
         console.print(f"[{st}]{icon}[/] [bold]{c.title}[/]")
         console.print(f"   [dim]{c.detail}[/]")
         if c.fix and c.status in ("warn", "fail"):
-            console.print(f"   [yellow]→ corrige: {c.fix_desc}[/]")
+            console.print(t(f"   [yellow]→ corrige: {c.fix_desc}[/]", f"   [yellow]→ fixes: {c.fix_desc}[/]"))
 
 
 def cmd_repair(yes, dry):
@@ -1484,30 +1621,32 @@ def cmd_repair(yes, dry):
     todo = [c for c in checks if c.fix and c.status in ("warn", "fail")]
     if not todo:
         bad = [c for c in checks if c.status in ("warn", "fail")]
-        console.print("\n[green]Nada a corrigir automaticamente.[/]" if not bad else
-                      "\n[yellow]Há problemas sem correção automática (veja acima).[/]")
+        console.print(t("\n[green]Nada a corrigir automaticamente.[/]", "\n[green]Nothing to fix automatically.[/]") if not bad else
+                      t("\n[yellow]Há problemas sem correção automática (veja acima).[/]",
+                        "\n[yellow]There are problems with no automatic fix (see above).[/]"))
         return EXIT_FAIL if bad else EXIT_OK
     if dry:
-        console.print("\n[cyan]Simulação: nada foi alterado.[/]")
+        console.print(t("\n[cyan]Simulação: nada foi alterado.[/]", "\n[cyan]Dry run: nothing was changed.[/]"))
         return EXIT_FAIL
     if not yes:
         if not sys.stdin.isatty():
-            console.print("\n[red]Sem terminal: use -y para corrigir.[/]")
+            console.print(t("\n[red]Sem terminal: use -y para corrigir.[/]", "\n[red]No terminal: use -y to fix.[/]"))
             return EXIT_USAGE
-        if ask(f"\nCorrigir {len(todo)} item(ns) e reiniciar a SystemUI? [s/N] ").lower() not in ("s", "sim", "y", "yes"):
-            console.print("Cancelado.")
+        if ask(t(f"\nCorrigir {len(todo)} item(ns) e reiniciar a SystemUI? [s/N] ",
+                 f"\nFix {len(todo)} item(s) and restart SystemUI? [y/N] ")).lower() not in ("s", "sim", "y", "yes"):
+            console.print(t("Cancelado.", "Cancelled."))
             return EXIT_CANCEL
     try:
         pkgs, _ = collect()
-        save_snapshot(pkgs, "Reparar interface")
+        save_snapshot(pkgs, t("Reparar interface", "Repair interface"))
     except (RootError, OSError):
         pass
     run_root("\n".join(dict.fromkeys(c.fix for c in todo)) + "\n" + RESTART_UI, timeout=90)
     time.sleep(2.5)
-    console.print("\n[bold]Depois do reparo:[/]")
+    console.print(t("\n[bold]Depois do reparo:[/]", "\n[bold]After the repair:[/]"))
     after = diagnose()
     print_checks(after)
-    return EXIT_FAIL if any(c.status in ("warn", "fail") for c in after if c.key in {t.key for t in todo}) else EXIT_OK
+    return EXIT_FAIL if any(c.status in ("warn", "fail") for c in after if c.key in {x.key for x in todo}) else EXIT_OK
 
 
 # --------------------------------------------------------------------------- #
@@ -1517,29 +1656,45 @@ def cmd_repair(yes, dry):
 def build_parser():
     p = argparse.ArgumentParser(
         prog="appctl", allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Central de apps e interface do Unisoc Lab. Sem argumentos abre a TUI (setas do Termux).",
-        epilog="""exemplos:
+        description=t("Central de apps e interface do Unisoc Lab. Sem argumentos abre a TUI (setas do Termux).",
+                      "Apps and interface hub for Unisoc Lab. With no arguments it opens the TUI (Termux arrow keys)."),
+        epilog=t("""exemplos:
   appctl                         TUI: ↑↓ move, → marca, - aplica, TAB troca de aba, ? ajuda
   appctl --repair                diagnostica barras/launcher/wallpaper e corrige
   appctl --profile minimo -n     mostra o que o modo headless faria
   appctl --profile ui            volta SystemUI, launcher, wallpaper e teclado
   appctl --disable youtube       desativa por trecho do nome (se for único)
   appctl --restore last          desfaz o último lote
-perfis: veja appctl --profiles""")
-    p.add_argument("--list", action="store_true", help="lista o catálogo e o estado (use --all para tudo)")
-    p.add_argument("--all", action="store_true", help="com --list: inclui pacotes fora do catálogo")
-    p.add_argument("--json", action="store_true", help="com --list: saída JSON")
-    p.add_argument("--filter", metavar="TEXTO", help="com --list: filtra por nome/descrição")
-    p.add_argument("--profiles", action="store_true", help="lista os perfis")
-    p.add_argument("--profile", metavar="NOME", help="aplica um perfil")
-    p.add_argument("--disable", nargs="+", metavar="PKG", help="desativa pacotes")
-    p.add_argument("--enable", nargs="+", metavar="PKG", help="reativa pacotes")
-    p.add_argument("--backups", action="store_true", help="lista os backups")
-    p.add_argument("--restore", metavar="ID", help="volta ao estado de um backup ('last' = o último)")
-    p.add_argument("--repair", action="store_true", help="diagnostica e corrige a interface")
-    p.add_argument("-n", "--dry-run", action="store_true", help="só mostra o plano")
-    p.add_argument("-y", "--yes", action="store_true", help="não pergunta")
-    p.add_argument("--force", action="store_true", help="permite itens PERIGOSOS sem digitar SIM")
+perfis: veja appctl --profiles""", """examples:
+  appctl                         TUI: ↑↓ move, → mark, - apply, TAB switches tab, ? help
+  appctl --repair                diagnoses bars/launcher/wallpaper and fixes them
+  appctl --profile minimo -n     shows what headless mode would do
+  appctl --profile ui            brings back SystemUI, launcher, wallpaper and keyboard
+  appctl --disable youtube       disables by part of the name (if unique)
+  appctl --restore last          undoes the last batch
+profiles: see appctl --profiles
+language: --lang en|pt (or HL_LANG=en|pt); default pt"""))
+    p.add_argument("--list", action="store_true", help=t("lista o catálogo e o estado (use --all para tudo)",
+                                                          "lists the catalog and state (use --all for everything)"))
+    p.add_argument("--all", action="store_true", help=t("com --list: inclui pacotes fora do catálogo",
+                                                         "with --list: includes packages outside the catalog"))
+    p.add_argument("--json", action="store_true", help=t("com --list: saída JSON", "with --list: JSON output"))
+    p.add_argument("--filter", metavar=t("TEXTO", "TEXT"), help=t("com --list: filtra por nome/descrição",
+                                                                   "with --list: filters by name/description"))
+    p.add_argument("--profiles", action="store_true", help=t("lista os perfis", "lists the profiles"))
+    p.add_argument("--profile", metavar=t("NOME", "NAME"), help=t("aplica um perfil", "applies a profile"))
+    p.add_argument("--disable", nargs="+", metavar="PKG", help=t("desativa pacotes", "disables packages"))
+    p.add_argument("--enable", nargs="+", metavar="PKG", help=t("reativa pacotes", "re-enables packages"))
+    p.add_argument("--backups", action="store_true", help=t("lista os backups", "lists the backups"))
+    p.add_argument("--restore", metavar="ID", help=t("volta ao estado de um backup ('last' = o último)",
+                                                      "goes back to the state of a backup ('last' = the latest)"))
+    p.add_argument("--repair", action="store_true", help=t("diagnostica e corrige a interface", "diagnoses and fixes the interface"))
+    p.add_argument("-n", "--dry-run", action="store_true", help=t("só mostra o plano", "only shows the plan"))
+    p.add_argument("-y", "--yes", action="store_true", help=t("não pergunta", "does not ask"))
+    p.add_argument("--force", action="store_true", help=t("permite itens PERIGOSOS sem digitar SIM",
+                                                           "allows DANGEROUS items without typing YES"))
+    p.add_argument("--lang", metavar="pt|en", help=t("idioma das mensagens (padrão: pt; ou HL_LANG)",
+                                                      "message language (default: pt; or HL_LANG)"))
     return p
 
 
@@ -1550,7 +1705,8 @@ def main(argv=None):
                  args.restore, args.repair])
     if prog in ALIASES and not acted:
         args.profile = ALIASES[prog]
-        console.print(f"[dim]{prog} agora é o perfil '{args.profile}' do appctl.[/]")
+        console.print(t(f"[dim]{prog} agora é o perfil '{args.profile}' do appctl.[/]",
+                        f"[dim]{prog} is now the appctl profile '{args.profile}'.[/]"))
         acted = True
     try:
         if args.backups:
@@ -1576,18 +1732,21 @@ def main(argv=None):
         if args.profile:
             key, prof = find_profile(args.profile)
             if not key:
-                console.print(f"[red]perfil desconhecido: {args.profile}[/] (veja --profiles)")
+                console.print(t(f"[red]perfil desconhecido: {args.profile}[/] (veja --profiles)",
+                                f"[red]unknown profile: {args.profile}[/] (see --profiles)"))
                 return EXIT_USAGE
             title, act, names = prof
             return cli_apply(pkgs, imes, changes_for_profile(pkgs, act, names), title, args.yes, args.dry_run, args.force)
         if args.restore:
             snaps = list_snapshots()
-            snap = snaps[0] if args.restore in ("last", "ultimo", "último") and snaps else \
+            last_ids = ("last", "ultimo", "último")  # i18n-ok
+            snap = snaps[0] if args.restore in last_ids and snaps else \
                 next((s for s in snaps if s["id"] == args.restore), None)
             if not snap:
-                console.print(f"[red]backup não encontrado: {args.restore}[/] (veja --backups)")
+                console.print(t(f"[red]backup não encontrado: {args.restore}[/] (veja --backups)",
+                                f"[red]backup not found: {args.restore}[/] (see --backups)"))
                 return EXIT_USAGE
-            return cli_apply(pkgs, imes, changes_for_snapshot(pkgs, snap), f"Restaurar {snap['id']}",
+            return cli_apply(pkgs, imes, changes_for_snapshot(pkgs, snap), t(f"Restaurar {snap['id']}", f"Restore {snap['id']}"),
                              args.yes, args.dry_run, args.force)
         changes = []
         for names, act in ((args.disable, "off"), (args.enable, "on")):
@@ -1600,11 +1759,11 @@ def main(argv=None):
                     changes.append((p, act))
         return cli_apply(pkgs, imes, changes, "Manual", args.yes, args.dry_run, args.force)
     except RootError as e:
-        console.print("[bold red]Sem acesso root.[/] " + "; ".join(e.attempts))
-        console.print("Abra o Magisk > Superuser e libere o Termux.")
+        console.print(t("[bold red]Sem acesso root.[/] ", "[bold red]No root access.[/] ") + "; ".join(e.attempts))
+        console.print(t("Abra o Magisk > Superuser e libere o Termux.", "Open Magisk > Superuser and grant access to Termux."))
         return EXIT_ROOT
     except KeyboardInterrupt:
-        console.print("\n[yellow]interrompido[/]")
+        console.print(t("\n[yellow]interrompido[/]", "\n[yellow]interrupted[/]"))
         return EXIT_CANCEL
 
 
