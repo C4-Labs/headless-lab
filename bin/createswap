@@ -32,6 +32,29 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+# ---- i18n: pt (padrão) / en ---------------------------------------------------
+# Idioma: --lang en|pt (em qualquer posição), ou HL_LANG=en|pt. Padrão: pt.
+def _pick_lang():
+    a = sys.argv
+    v = None
+    for i, x in enumerate(a[1:], 1):
+        if x == "--lang" and i + 1 < len(a):
+            v = a[i + 1]; del a[i:i + 2]; break
+        if x.startswith("--lang="):
+            v = x.split("=", 1)[1]; del a[i]; break
+    if v is None:
+        v = os.environ.get("HL_LANG", "")
+    return "en" if v.strip().lower().startswith("en") else "pt"
+
+LANG_ = _pick_lang()
+os.environ["HL_LANG"] = LANG_      # repassa ao reexecutar como root / subprocessos
+
+
+def t(pt, en):
+    """Texto bilíngue: devolve `en` só com --lang en / HL_LANG=en."""
+    return en if LANG_ == "en" else pt
+# -------------------------------------------------------------------------------
+
 try:
     from rich import box
     from rich.console import Console, Group
@@ -41,7 +64,8 @@ try:
     from rich.table import Table
     from rich.text import Text
 except ImportError:
-    sys.exit("Biblioteca 'rich' não encontrada. Instale com: pip install rich")
+    sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
+               "Library 'rich' not found. Install it with: pip install rich"))
 
 # --------------------------------------------------------------------------- #
 # Configuração
@@ -70,7 +94,7 @@ BOOT_KILL = "/data/local/tmp/createswap.disable"
 
 ELEV_GUARD = "CREATESWAP_ELEVATED"
 ENV_PASS = ("PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "PREFIX", "HOME", "TMPDIR",
-            "TERM", "COLORTERM", "LANG", "COLUMNS", "LINES")
+            "TERM", "COLORTERM", "LANG", "COLUMNS", "LINES", "HL_LANG")
 
 SWAP_MAGIC = b"SWAPSPACE2"
 MIB = 1 << 20
@@ -102,7 +126,8 @@ def write_text(path, value):
         with open(path, "w") as fh:
             fh.write(str(value))
     except OSError as exc:
-        raise StepError(f"escrever '{value}' em {path}: {exc.strerror} (errno {exc.errno})")
+        raise StepError(t(f"escrever '{value}' em {path}: {exc.strerror} (errno {exc.errno})",
+                          f"write '{value}' to {path}: {exc.strerror} (errno {exc.errno})"))
 
 
 def run_cmd(argv, timeout=900):
@@ -111,11 +136,12 @@ def run_cmd(argv, timeout=900):
         proc = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                               stdin=subprocess.DEVNULL, timeout=timeout)
     except FileNotFoundError:
-        raise StepError(f"comando não encontrado: {argv[0]}")
+        raise StepError(t(f"comando não encontrado: {argv[0]}", f"command not found: {argv[0]}"))
     except subprocess.TimeoutExpired:
-        raise StepError(f"tempo esgotado ({timeout}s): {shlex.join(argv)}")
+        raise StepError(t(f"tempo esgotado ({timeout}s): {shlex.join(argv)}",
+                          f"timed out ({timeout}s): {shlex.join(argv)}"))
     if proc.returncode != 0:
-        msg = (proc.stderr or proc.stdout or "").strip() or f"código de saída {proc.returncode}"
+        msg = (proc.stderr or proc.stdout or "").strip() or t(f"código de saída {proc.returncode}", f"exit code {proc.returncode}")
         raise StepError(f"{shlex.join(argv)}\n{msg}")
     return proc.stdout
 
@@ -132,7 +158,8 @@ def tool(name):
     toybox = "/system/bin/toybox"
     if os.access(toybox, os.X_OK):
         return [toybox, name]
-    raise StepError(f"ferramenta '{name}' não encontrada (pkg install util-linux no Termux)")
+    raise StepError(t(f"ferramenta '{name}' não encontrada (pkg install util-linux no Termux)",
+                      f"tool '{name}' not found (pkg install util-linux in Termux)"))
 
 
 def swapon(path, prio):
@@ -392,20 +419,23 @@ def parse_size(text, default_unit, ram_bytes, allow_percent):
     """Converte '50%', '512M', '2G', '1.5g' ou '1024' (unidade padrão) em bytes (múltiplo de 1MiB)."""
     match = _SIZE_RE.match(text or "")
     if not match:
-        raise ValueError(f"tamanho inválido: '{text}' (exemplos: 512M, 2G, 50%)")
+        raise ValueError(t(f"tamanho inválido: '{text}' (exemplos: 512M, 2G, 50%)",
+                           f"invalid size: '{text}' (examples: 512M, 2G, 50%)"))
     num = float(match.group(1).replace(",", "."))
     unit = (match.group(2) or default_unit).lower()
     if unit == "%":
         if not allow_percent:
-            raise ValueError("percentual só vale para o ZRAM (use 512M, 2G...)")
+            raise ValueError(t("percentual só vale para o ZRAM (use 512M, 2G...)",
+                               "percentage only applies to ZRAM (use 512M, 2G...)"))
         size = ram_bytes * num / 100
     elif unit in _UNITS:
         size = num * _UNITS[unit]
     else:
-        raise ValueError(f"unidade desconhecida: '{match.group(2)}' (use K, M, G ou %)")
+        raise ValueError(t(f"unidade desconhecida: '{match.group(2)}' (use K, M, G ou %)",
+                       f"unknown unit: '{match.group(2)}' (use K, M, G or %)"))
     size = int(size) // MIB * MIB
     if size <= 0:
-        raise ValueError("o tamanho precisa ser maior que zero")
+        raise ValueError(t("o tamanho precisa ser maior que zero", "the size must be greater than zero"))
     return size
 
 
@@ -426,14 +456,19 @@ def guard_swapoff(s, used_kb):
     fica quase sempre baixo, mesmo com folga.
     """
     if not s.mem_total_kb:
-        return False, "não consegui ler /proc/meminfo; abortando por segurança"
+        return False, t("não consegui ler /proc/meminfo; abortando por segurança",
+                        "could not read /proc/meminfo; aborting for safety")
     if s.avail_pct < MIN_AVAIL_PCT:
-        return False, (f"RAM disponível em {s.avail_pct:.1f}% (mínimo {MIN_AVAIL_PCT}%). "
-                       "Feche apps pesados e tente de novo; swapoff agora poderia travar o sistema (OOM).")
+        return False, t(f"RAM disponível em {s.avail_pct:.1f}% (mínimo {MIN_AVAIL_PCT}%). "
+                        "Feche apps pesados e tente de novo; swapoff agora poderia travar o sistema (OOM).",
+                        f"Available RAM is at {s.avail_pct:.1f}% (minimum {MIN_AVAIL_PCT}%). "
+                        "Close heavy apps and try again; swapoff now could freeze the system (OOM).")
     after = (s.mem_avail_kb - used_kb) * 100 / s.mem_total_kb
     if after < MIN_AFTER_PCT:
-        return False, (f"trazer {fmt_kb(used_kb)} de swap de volta para a RAM deixaria só {after:.1f}% "
-                       f"disponível (mínimo {MIN_AFTER_PCT}%). Feche apps pesados e tente de novo.")
+        return False, t(f"trazer {fmt_kb(used_kb)} de swap de volta para a RAM deixaria só {after:.1f}% "
+                        f"disponível (mínimo {MIN_AFTER_PCT}%). Feche apps pesados e tente de novo.",
+                        f"bringing {fmt_kb(used_kb)} of swap back into RAM would leave only {after:.1f}% "
+                        f"available (minimum {MIN_AFTER_PCT}%). Close heavy apps and try again.")
     return True, ""
 
 
@@ -482,14 +517,14 @@ def check_swapoff_now(s, dev, plan, what):
     """Valida no momento do plano; se não passar, o plano inteiro é recusado."""
     ok, msg = guard_swapoff(s, dev.used_kb if dev else 0)
     if not ok:
-        plan.errors.append(f"swapoff do {what} bloqueado: {msg}")
+        plan.errors.append(t(f"swapoff do {what} bloqueado: {msg}", f"swapoff of {what} blocked: {msg}"))
     return ok
 
 
 def run_plan(plan, args):
     """Mostra o plano, confirma e executa. Retorna o código de saída."""
     for err in plan.errors:
-        console.print(Panel(Text(err, style="red"), title="[bold red]Bloqueado[/bold red]",
+        console.print(Panel(Text(err, style="red"), title=t("[bold red]Bloqueado[/bold red]", "[bold red]Blocked[/bold red]"),
                             border_style="red", expand=False))
     if plan.errors:
         return 1
@@ -498,14 +533,16 @@ def run_plan(plan, args):
     if not plan.steps:
         for warn in plan.warnings:
             console.print(Text(f"🚨 {warn}", style="yellow"))
-        console.print(Text("Nada a fazer: já está como você pediu. ✅", style="green"))
+        console.print(Text(t("Nada a fazer: já está como você pediu. ✅", "Nothing to do: already as you asked. ✅"),
+                           style="green"))
         return 0
 
-    table = Table(title="[bold cyan]Plano de execução[/bold cyan]", box=box.ROUNDED,
+    table = Table(title=t("[bold cyan]Plano de execução[/bold cyan]", "[bold cyan]Execution plan[/bold cyan]"),
+                  box=box.ROUNDED,
                   border_style="bright_black", show_lines=False)
     table.add_column("#", style="dim", justify="right", no_wrap=True)
-    table.add_column("Ação", style="magenta")
-    table.add_column("Detalhe", overflow="fold")
+    table.add_column(t("Ação", "Action"), style="magenta")
+    table.add_column(t("Detalhe", "Detail"), overflow="fold")
     for i, step in enumerate(plan.steps, 1):
         table.add_row(str(i), step.desc, step.detail)
     console.print(table)
@@ -513,15 +550,19 @@ def run_plan(plan, args):
         console.print(Text(f"🚨 {warn}", style="yellow"))
 
     if args.dry_run:
-        console.print(Text("\n--dry-run: nada foi alterado.", style="bold cyan"))
+        console.print(Text(t("\n--dry-run: nada foi alterado.", "\n--dry-run: nothing was changed."),
+                           style="bold cyan"))
         return 0
     if not (args.yes or args.boot):
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            console.print("[red]Sem terminal interativo: use --yes para confirmar.[/red]")
+            console.print(t("[red]Sem terminal interativo: use --yes para confirmar.[/red]",
+                            "[red]No interactive terminal: use --yes to confirm.[/red]"))
             return 1
-        answer = Prompt.ask("\nExecutar este plano? [s/N]", default="n", show_default=False)
+        answer = Prompt.ask(t("\nExecutar este plano? [s/N]", "\nRun this plan? [y/N]"),
+                            default="n", show_default=False)
         if answer.strip().lower() not in ("s", "sim", "y", "yes"):
-            console.print("[yellow]Cancelado. Nada foi alterado.[/yellow]")
+            console.print(t("[yellow]Cancelado. Nada foi alterado.[/yellow]",
+                            "[yellow]Cancelled. Nothing was changed.[/yellow]"))
             return 0
 
     done = []
@@ -531,15 +572,16 @@ def run_plan(plan, args):
             step.run()
         except (StepError, OSError, KeyboardInterrupt) as exc:
             if isinstance(exc, KeyboardInterrupt):
-                reason = "interrompido pelo usuário"
+                reason = t("interrompido pelo usuário", "interrupted by the user")
             elif isinstance(exc, OSError):
                 reason = f"{exc.filename or ''} {exc.strerror} (errno {exc.errno})".strip()
             else:
                 reason = str(exc)
             body = Text()
-            body.append(f"Passo {i}: {step.desc}\n\n", style="bold")
+            body.append(t(f"Passo {i}: {step.desc}\n\n", f"Step {i}: {step.desc}\n\n"), style="bold")
             body.append(reason, style="red")
-            console.print(Panel(body, title="[bold red]Falhou[/bold red]", border_style="red", expand=False))
+            console.print(Panel(body, title=t("[bold red]Falhou[/bold red]", "[bold red]Failed[/bold red]"),
+                                border_style="red", expand=False))
             rollback(done)
             return 1
         done.append(step)
@@ -552,14 +594,17 @@ def rollback(done):
     undoable = [s for s in reversed(done) if s.undo]
     if not undoable:
         return
-    console.print(Text("Desfazendo alterações para não deixar o sistema pela metade...", style="yellow"))
+    console.print(Text(t("Desfazendo alterações para não deixar o sistema pela metade...",
+                         "Undoing changes so the system is not left half-done..."), style="yellow"))
     for step in undoable:
         try:
             step.undo()
-            console.print(Text(f"    restaurado: {step.desc}", style="yellow"))
+            console.print(Text(t(f"    restaurado: {step.desc}", f"    restored: {step.desc}"), style="yellow"))
         except StepError as exc:
-            console.print(Text(f"    não consegui desfazer '{step.desc}': {exc}", style="red"))
-            console.print(Text("    Se a RAM ficar apertada, reinicie o aparelho: o Android recria o ZRAM padrão.",
+            console.print(Text(t(f"    não consegui desfazer '{step.desc}': {exc}",
+                                 f"    could not undo '{step.desc}': {exc}"), style="red"))
+            console.print(Text(t("    Se a RAM ficar apertada, reinicie o aparelho: o Android recria o ZRAM padrão.",
+                                 "    If RAM gets tight, reboot the device: Android recreates the default ZRAM."),
                                style="red"))
 
 
@@ -570,12 +615,13 @@ def rollback(done):
 def plan_swappiness(s, value):
     p = Plan()
     if not 0 <= value <= 100:
-        p.errors.append("--swappiness deve estar entre 0 e 100")
+        p.errors.append(t("--swappiness deve estar entre 0 e 100", "--swappiness must be between 0 and 100"))
         return p
     if value > 80:
-        p.warnings.append(f"swappiness {value} é agressivo e sobrecarrega o Unisoc; recomendado: {SWAPPINESS_DEFAULT}")
+        p.warnings.append(t(f"swappiness {value} é agressivo e sobrecarrega o Unisoc; recomendado: {SWAPPINESS_DEFAULT}",
+                            f"swappiness {value} is aggressive and overloads the Unisoc; recommended: {SWAPPINESS_DEFAULT}"))
     if s.swappiness != value:
-        p.add("Ajustar vm.swappiness", f"{s.swappiness} → {value}",
+        p.add(t("Ajustar vm.swappiness", "Set vm.swappiness"), f"{s.swappiness} → {value}",
               lambda: write_text(f"{PROC}/sys/vm/swappiness", value))
     return p
 
@@ -608,7 +654,8 @@ def plan_zram(s, args):
     p = Plan()
     z = s.zram
     if not z.present:
-        p.errors.append("ZRAM ausente (/sys/block/zram0 não existe): o kernel não tem zram ou o módulo não está carregado.")
+        p.errors.append(t("ZRAM ausente (/sys/block/zram0 não existe): o kernel não tem zram ou o módulo não está carregado.",
+                          "ZRAM missing (/sys/block/zram0 does not exist): the kernel has no zram or the module is not loaded."))
         return p
     try:
         target = parse_size(args.setup_zram or "50%", "mb", s.mem_total_kb * 1024, True)
@@ -617,18 +664,24 @@ def plan_zram(s, args):
         return p
     lo, hi = ZRAM_MIN_MB * MIB, int(s.mem_total_kb * 1024 * ZRAM_MAX_FRAC)
     if target < lo or target > hi:
-        p.errors.append(f"ZRAM de {fmt_bytes(target)} fora do limite ({fmt_bytes(lo)} a {fmt_bytes(hi)} = "
-                        f"{ZRAM_MAX_FRAC * 100:.0f}% da RAM).")
+        p.errors.append(t(f"ZRAM de {fmt_bytes(target)} fora do limite ({fmt_bytes(lo)} a {fmt_bytes(hi)} = "
+                          f"{ZRAM_MAX_FRAC * 100:.0f}% da RAM).",
+                          f"ZRAM of {fmt_bytes(target)} is out of range ({fmt_bytes(lo)} to {fmt_bytes(hi)} = "
+                          f"{ZRAM_MAX_FRAC * 100:.0f}% of RAM)."))
         return p
     if target > s.mem_total_kb * 1024:
-        p.warnings.append("ZRAM maior que a RAM: só compensa se os dados comprimirem bem; "
-                          "se não, o sistema pode ficar sem memória.")
+        p.warnings.append(t("ZRAM maior que a RAM: só compensa se os dados comprimirem bem; "
+                            "se não, o sistema pode ficar sem memória.",
+                            "ZRAM larger than RAM: only worth it if the data compresses well; "
+                            "otherwise the system may run out of memory."))
     algo = args.zram_algo
     if algo and z.algos and algo not in z.algos:
-        p.errors.append(f"algoritmo '{algo}' não suportado por este kernel. Disponíveis: {', '.join(z.algos)}")
+        p.errors.append(t(f"algoritmo '{algo}' não suportado por este kernel. Disponíveis: {', '.join(z.algos)}",
+                          f"algorithm '{algo}' is not supported by this kernel. Available: {', '.join(z.algos)}"))
         return p
     if algo and not z.algos:
-        p.warnings.append("não consegui listar os algoritmos do kernel; tentando mesmo assim.")
+        p.warnings.append(t("não consegui listar os algoritmos do kernel; tentando mesmo assim.",
+                            "could not list the kernel's algorithms; trying anyway."))
 
     base = f"{SYS}/block/zram0"
     dev = z.dev
@@ -639,29 +692,34 @@ def plan_zram(s, args):
         if z.active and not check_swapoff_now(s, z.swap, p, "ZRAM"):
             return p
         if z.active:
-            p.add("Desativar ZRAM atual", f"swapoff {dev} (em uso: {fmt_kb(z.swap.used_kb)})",
+            p.add(t("Desativar ZRAM atual", "Disable current ZRAM"),
+                  t(f"swapoff {dev} (em uso: {fmt_kb(z.swap.used_kb)})", f"swapoff {dev} (in use: {fmt_kb(z.swap.used_kb)})"),
                   swapoff_step(dev), undo=lambda: (swapon(dev, ZRAM_PRIO) if not find_swap(read_swaps(), dev) else None))
         prev = z
-        p.add("Resetar ZRAM", f"echo 1 > {base}/reset",
+        p.add(t("Resetar ZRAM", "Reset ZRAM"), f"echo 1 > {base}/reset",
               lambda: write_text(f"{base}/reset", 1), undo=lambda: restore_zram(prev))
         if algo and algo != z.algo:
-            p.add("Definir algoritmo", f"{z.algo or '?'} → {algo}",
+            p.add(t("Definir algoritmo", "Set algorithm"), f"{z.algo or '?'} → {algo}",
                   lambda: write_text(f"{base}/comp_algorithm", algo))
-        p.add("Definir tamanho", f"{fmt_bytes(z.disksize)} → {fmt_bytes(target)} ({pct:.0f}% da RAM)",
+        p.add(t("Definir tamanho", "Set size"),
+              t(f"{fmt_bytes(z.disksize)} → {fmt_bytes(target)} ({pct:.0f}% da RAM)",
+                f"{fmt_bytes(z.disksize)} → {fmt_bytes(target)} ({pct:.0f}% of RAM)"),
               lambda: write_text(f"{base}/disksize", target))
-        p.add("Formatar como swap", f"mkswap {dev}", lambda: mkswap(dev))
-        p.add("Ativar ZRAM", f"swapon -p {ZRAM_PRIO} {dev}", lambda: swapon(dev, ZRAM_PRIO))
+        p.add(t("Formatar como swap", "Format as swap"), f"mkswap {dev}", lambda: mkswap(dev))
+        p.add(t("Ativar ZRAM", "Enable ZRAM"), f"swapon -p {ZRAM_PRIO} {dev}", lambda: swapon(dev, ZRAM_PRIO))
     elif not z.active:
-        p.add("Formatar como swap", f"mkswap {dev}", lambda: mkswap(dev))
-        p.add("Ativar ZRAM", f"swapon -p {ZRAM_PRIO} {dev}", lambda: swapon(dev, ZRAM_PRIO))
+        p.add(t("Formatar como swap", "Format as swap"), f"mkswap {dev}", lambda: mkswap(dev))
+        p.add(t("Ativar ZRAM", "Enable ZRAM"), f"swapon -p {ZRAM_PRIO} {dev}", lambda: swapon(dev, ZRAM_PRIO))
     elif z.swap.prio != ZRAM_PRIO:
         if not check_swapoff_now(s, z.swap, p, "ZRAM"):
             return p
-        p.add("Reativar ZRAM com nova prioridade", f"prioridade {z.swap.prio} → {ZRAM_PRIO}",
+        p.add(t("Reativar ZRAM com nova prioridade", "Re-enable ZRAM with new priority"),
+              t(f"prioridade {z.swap.prio} → {ZRAM_PRIO}", f"priority {z.swap.prio} → {ZRAM_PRIO}"),
               lambda: (swapoff_step(dev)(), swapon(dev, ZRAM_PRIO)),
               undo=lambda: (swapon(dev, ZRAM_PRIO) if not find_swap(read_swaps(), dev) else None))
     else:
-        p.notes.append(f"ZRAM já está com {fmt_bytes(target)}, algoritmo {z.algo}, prioridade {ZRAM_PRIO}.")
+        p.notes.append(t(f"ZRAM já está com {fmt_bytes(target)}, algoritmo {z.algo}, prioridade {ZRAM_PRIO}.",
+                         f"ZRAM is already at {fmt_bytes(target)}, algorithm {z.algo}, priority {ZRAM_PRIO}."))
     return p
 
 
@@ -683,7 +741,8 @@ def write_full(path, size, label):
                 prog.advance(task)
         os.fsync(fd)
     except OSError as exc:
-        raise StepError(f"gravar {path}: {exc.strerror} (errno {exc.errno})")
+        raise StepError(t(f"gravar {path}: {exc.strerror} (errno {exc.errno})",
+                          f"write {path}: {exc.strerror} (errno {exc.errno})"))
     finally:
         os.close(fd)
 
@@ -693,7 +752,8 @@ def alloc_swapfile(path, size, state):
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     except OSError as exc:
-        raise StepError(f"criar {path}: {exc.strerror} (errno {exc.errno})")
+        raise StepError(t(f"criar {path}: {exc.strerror} (errno {exc.errno})",
+                          f"create {path}: {exc.strerror} (errno {exc.errno})"))
     try:
         os.posix_fallocate(fd, 0, size)
         os.fsync(fd)
@@ -703,8 +763,9 @@ def alloc_swapfile(path, size, state):
         pass
     finally:
         os.close(fd)
-    console.print(Text("    fallocate indisponível; gravando zeros (mais lento)...", style="dim"))
-    write_full(path, size, "gravando")
+    console.print(Text(t("    fallocate indisponível; gravando zeros (mais lento)...",
+                         "    fallocate unavailable; writing zeros (slower)..."), style="dim"))
+    write_full(path, size, t("gravando", "writing"))
     state["method"] = "write"
 
 
@@ -715,7 +776,8 @@ def remove_quiet(*paths):
         except FileNotFoundError:
             pass
         except OSError as exc:
-            raise StepError(f"remover {path}: {exc.strerror} (errno {exc.errno})")
+            raise StepError(t(f"remover {path}: {exc.strerror} (errno {exc.errno})",
+                              f"remove {path}: {exc.strerror} (errno {exc.errno})"))
 
 
 def activate_swapfile(path, size, state):
@@ -724,15 +786,19 @@ def activate_swapfile(path, size, state):
         swapon(path, SWAPFILE_PRIO)
     except StepError as exc:
         if "Invalid argument" in str(exc) and state.get("method") == "fallocate":
-            console.print(Text("    kernel recusou o arquivo (Invalid argument); regravando sem buracos...", style="yellow"))
-            write_full(path, size, "regravando")
+            console.print(Text(t("    kernel recusou o arquivo (Invalid argument); regravando sem buracos...",
+                                 "    kernel rejected the file (Invalid argument); rewriting without holes..."),
+                               style="yellow"))
+            write_full(path, size, t("regravando", "rewriting"))
             os.chmod(path, 0o600)
             mkswap(path)
             try:
                 swapon(path, SWAPFILE_PRIO)
             except StepError as exc2:
-                raise StepError(f"{exc2}\n\nDica: kernels antigos não aceitam swapfile em f2fs. "
-                                "Se for o caso, use só o ZRAM (--setup-zram).")
+                raise StepError(t(f"{exc2}\n\nDica: kernels antigos não aceitam swapfile em f2fs. "
+                                  "Se for o caso, use só o ZRAM (--setup-zram).",
+                                  f"{exc2}\n\nTip: old kernels do not accept a swapfile on f2fs. "
+                                  "If that is the case, use only ZRAM (--setup-zram)."))
             return
         raise
 
@@ -761,19 +827,24 @@ def plan_swapfile(s, args):
     if sf.exists and not args.recreate and not broken:
         # Idempotente: não recria, só garante formato e ativação.
         if want and want != sf.size:
-            p.warnings.append(f"{path} já existe com {fmt_bytes(sf.size)} (pedido: {fmt_bytes(want)}). "
-                              "Mantido. Use --recreate para refazer com o novo tamanho.")
+            p.warnings.append(t(f"{path} já existe com {fmt_bytes(sf.size)} (pedido: {fmt_bytes(want)}). "
+                                "Mantido. Use --recreate para refazer com o novo tamanho.",
+                                f"{path} already exists with {fmt_bytes(sf.size)} (requested: {fmt_bytes(want)}). "
+                                "Kept as is. Use --recreate to rebuild it with the new size."))
         if not sf.valid and not sf.active:
-            p.add("Formatar swapfile", f"mkswap {path}", lambda: mkswap(path))
+            p.add(t("Formatar swapfile", "Format swapfile"), f"mkswap {path}", lambda: mkswap(path))
         if not sf.active:
-            p.add("Ativar swapfile", f"swapon -p {SWAPFILE_PRIO} {path}", lambda: swapon(path, SWAPFILE_PRIO))
+            p.add(t("Ativar swapfile", "Enable swapfile"), f"swapon -p {SWAPFILE_PRIO} {path}",
+                  lambda: swapon(path, SWAPFILE_PRIO))
         elif sf.swap.prio != SWAPFILE_PRIO:
             if not check_swapoff_now(s, sf.swap, p, "swapfile"):
                 return p
-            p.add("Reativar swapfile com nova prioridade", f"prioridade {sf.swap.prio} → {SWAPFILE_PRIO}",
+            p.add(t("Reativar swapfile com nova prioridade", "Re-enable swapfile with new priority"),
+                  t(f"prioridade {sf.swap.prio} → {SWAPFILE_PRIO}", f"priority {sf.swap.prio} → {SWAPFILE_PRIO}"),
                   lambda: (swapoff_step(path)(), swapon(path, SWAPFILE_PRIO)))
         else:
-            p.notes.append(f"swapfile {path} ({fmt_bytes(sf.size)}) já ativo com prioridade {SWAPFILE_PRIO}.")
+            p.notes.append(t(f"swapfile {path} ({fmt_bytes(sf.size)}) já ativo com prioridade {SWAPFILE_PRIO}.",
+                             f"swapfile {path} ({fmt_bytes(sf.size)}) already active with priority {SWAPFILE_PRIO}."))
         return p
 
     # Criar (ou recriar)
@@ -781,30 +852,37 @@ def plan_swapfile(s, args):
     free = s.disk_free + (sf.size if sf.exists else 0)
     limit = min(int(free * MAX_FREE_FRACTION), SWAP_MAX_MB * MIB) // MIB * MIB
     if want < SWAP_MIN_MB * MIB:
-        p.errors.append(f"swapfile mínimo: {SWAP_MIN_MB} MB.")
+        p.errors.append(t(f"swapfile mínimo: {SWAP_MIN_MB} MB.", f"minimum swapfile: {SWAP_MIN_MB} MB."))
         return p
     if want > limit:
-        p.errors.append(f"swapfile de {fmt_bytes(want)} passa do limite: máximo {fmt_bytes(limit)} "
-                        f"(40% dos {fmt_bytes(free)} livres em {DATA_DIR}, teto de {SWAP_MAX_MB} MB).")
+        p.errors.append(t(f"swapfile de {fmt_bytes(want)} passa do limite: máximo {fmt_bytes(limit)} "
+                          f"(40% dos {fmt_bytes(free)} livres em {DATA_DIR}, teto de {SWAP_MAX_MB} MB).",
+                          f"swapfile of {fmt_bytes(want)} exceeds the limit: maximum {fmt_bytes(limit)} "
+                          f"(40% of the {fmt_bytes(free)} free in {DATA_DIR}, cap of {SWAP_MAX_MB} MB)."))
         return p
     if s.fstype == "f2fs":
-        p.warnings.append("/data é f2fs: em kernels antigos o swapon em arquivo pode falhar com 'Invalid argument'. "
-                          "Se falhar, o arquivo é removido e nada fica pela metade.")
+        p.warnings.append(t("/data é f2fs: em kernels antigos o swapon em arquivo pode falhar com 'Invalid argument'. "
+                            "Se falhar, o arquivo é removido e nada fica pela metade.",
+                            "/data is f2fs: on old kernels swapon on a file may fail with 'Invalid argument'. "
+                            "If it fails, the file is removed and nothing is left half-done."))
 
     if sf.exists:
         if sf.active:
             if not check_swapoff_now(s, sf.swap, p, "swapfile"):
                 return p
-            p.add("Desativar swapfile atual", f"swapoff {path} (em uso: {fmt_kb(sf.swap.used_kb)})", swapoff_step(path))
-        p.add("Remover swapfile antigo", f"rm {path}", lambda: remove_quiet(path))
+            p.add(t("Desativar swapfile atual", "Disable current swapfile"),
+                  t(f"swapoff {path} (em uso: {fmt_kb(sf.swap.used_kb)})", f"swapoff {path} (in use: {fmt_kb(sf.swap.used_kb)})"),
+                  swapoff_step(path))
+        p.add(t("Remover swapfile antigo", "Remove old swapfile"), f"rm {path}", lambda: remove_quiet(path))
     state = {}
-    p.add("Alocar espaço", f"{fmt_bytes(want)} em {tmp}",
+    p.add(t("Alocar espaço", "Allocate space"), t(f"{fmt_bytes(want)} em {tmp}", f"{fmt_bytes(want)} at {tmp}"),
           lambda: (remove_quiet(tmp), alloc_swapfile(tmp, want, state)),
           undo=lambda: cleanup_swapfile(tmp, path))
-    p.add("Ajustar permissões", "chmod 600", lambda: os.chmod(tmp, 0o600))
-    p.add("Formatar como swap", f"mkswap {tmp}", lambda: mkswap(tmp))
-    p.add("Mover para o destino", f"{tmp} → {path}", lambda: os.replace(tmp, path))
-    p.add("Ativar swapfile", f"swapon -p {SWAPFILE_PRIO} {path}", lambda: activate_swapfile(path, want, state))
+    p.add(t("Ajustar permissões", "Set permissions"), "chmod 600", lambda: os.chmod(tmp, 0o600))
+    p.add(t("Formatar como swap", "Format as swap"), f"mkswap {tmp}", lambda: mkswap(tmp))
+    p.add(t("Mover para o destino", "Move to destination"), f"{tmp} → {path}", lambda: os.replace(tmp, path))
+    p.add(t("Ativar swapfile", "Enable swapfile"), f"swapon -p {SWAPFILE_PRIO} {path}",
+          lambda: activate_swapfile(path, want, state))
     return p
 
 
@@ -820,27 +898,33 @@ def plan_clear(s, args):
         if sf.active:
             if not check_swapoff_now(s, sf.swap, p, "swapfile"):
                 return p
-            p.add("Desativar swapfile", f"swapoff {path} (em uso: {fmt_kb(sf.swap.used_kb)})", swapoff_step(path))
+            p.add(t("Desativar swapfile", "Disable swapfile"),
+                  t(f"swapoff {path} (em uso: {fmt_kb(sf.swap.used_kb)})", f"swapoff {path} (in use: {fmt_kb(sf.swap.used_kb)})"),
+                  swapoff_step(path))
         if sf.exists or os.path.exists(path + ".tmp"):
-            p.add("Remover swapfile", f"rm {path}", lambda: remove_quiet(path, path + ".tmp"))
+            p.add(t("Remover swapfile", "Remove swapfile"), f"rm {path}", lambda: remove_quiet(path, path + ".tmp"))
         else:
-            p.notes.append("Nenhum swapfile para remover.")
+            p.notes.append(t("Nenhum swapfile para remover.", "No swapfile to remove."))
     if scope in ("zram", "all"):
         z = s.zram
         if not z.present:
-            p.errors.append("ZRAM ausente: nada para desativar.")
+            p.errors.append(t("ZRAM ausente: nada para desativar.", "ZRAM missing: nothing to disable."))
             return p
         if z.active:
             if not check_swapoff_now(s, z.swap, p, "ZRAM"):
                 return p
-            p.add("Desativar ZRAM", f"swapoff {z.dev} (em uso: {fmt_kb(z.swap.used_kb)})", swapoff_step(z.dev))
+            p.add(t("Desativar ZRAM", "Disable ZRAM"),
+                  t(f"swapoff {z.dev} (em uso: {fmt_kb(z.swap.used_kb)})", f"swapoff {z.dev} (in use: {fmt_kb(z.swap.used_kb)})"),
+                  swapoff_step(z.dev))
         if z.disksize:
-            p.add("Liberar memória do ZRAM", f"echo 1 > {SYS}/block/zram0/reset",
+            p.add(t("Liberar memória do ZRAM", "Free ZRAM memory"), f"echo 1 > {SYS}/block/zram0/reset",
                   lambda: write_text(f"{SYS}/block/zram0/reset", 1))
-            p.warnings.append("Sem ZRAM o Android fecha apps mais cedo. Ele volta sozinho no próximo boot "
-                              "(ou rode --setup-zram).")
+            p.warnings.append(t("Sem ZRAM o Android fecha apps mais cedo. Ele volta sozinho no próximo boot "
+                                "(ou rode --setup-zram).",
+                                "Without ZRAM Android closes apps sooner. It comes back by itself on the next boot "
+                                "(or run --setup-zram)."))
         else:
-            p.notes.append("ZRAM já está desativado.")
+            p.notes.append(t("ZRAM já está desativado.", "ZRAM is already disabled."))
     return p
 
 
@@ -849,16 +933,12 @@ def plan_clear(s, args):
 # --------------------------------------------------------------------------- #
 
 _HOOK_TEMPLATE = r'''#!/system/bin/sh
-# createswap - restauração de swap/ZRAM no boot (gerado por: createswap --install-boot)
-# Desativar sem remover:  touch @@KILL@@
-# Remover:                createswap --uninstall-boot   (ou apague este arquivo)
-# Seguro contra bootloop: roda em segundo plano, espera o boot terminar,
-# registra tudo em @@LOG@@ e SEMPRE sai com código 0.
+@@HEAD@@
 LOG=@@LOG@@
 (
   sleep 20
   if [ -e @@KILL@@ ]; then
-    echo "$(date '+%F %T') desativado por @@KILL@@" >> "$LOG"
+    echo "$(date '+%F %T') @@M_OFF@@ @@KILL@@" >> "$LOG"
     exit 0
   fi
   if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 102400 ]; then : > "$LOG"; fi
@@ -877,9 +957,9 @@ LOG=@@LOG@@
       export PATH=@@PREFIX@@/bin:/system/bin:/system/xbin
       export LD_LIBRARY_PATH=@@PREFIX@@/lib
       @@CMD@@
-      echo "createswap terminou (código $?)"
+      echo "@@M_END@@ $?)"
     else
-      echo "ERRO: sistema não pronto ou arquivos ausentes (boot_completed='$BOOT')"
+      echo "@@M_ERR@@ (boot_completed='$BOOT')"
     fi
   } >> "$LOG" 2>&1
   exit 0
@@ -908,8 +988,23 @@ def render_hook(boot_args):
     py, script = sys.executable, os.path.realpath(__file__)
     prefix = os.environ.get("PREFIX") or sys.prefix
     home = os.environ.get("HOME") or os.path.join(os.path.dirname(prefix), "home")
-    cmd = shlex.join([py, script, "--boot", "--yes", *boot_args])
+    cmd = shlex.join([py, script, *(["--lang", "en"] if LANG_ == "en" else []), "--boot", "--yes", *boot_args])
     text = _HOOK_TEMPLATE
+    head = t("""# createswap - restauração de swap/ZRAM no boot (gerado por: createswap --install-boot)
+# Desativar sem remover:  touch @@KILL@@
+# Remover:                createswap --uninstall-boot   (ou apague este arquivo)
+# Seguro contra bootloop: roda em segundo plano, espera o boot terminar,
+# registra tudo em @@LOG@@ e SEMPRE sai com código 0.""",
+             """# createswap - swap/ZRAM restore at boot (generated by: createswap --install-boot)
+# Disable without removing:  touch @@KILL@@
+# Remove:                    createswap --uninstall-boot   (or delete this file)
+# Bootloop-safe: runs in the background, waits for boot to finish,
+# logs everything to @@LOG@@ and ALWAYS exits with code 0.""")
+    text = text.replace("@@HEAD@@", head)
+    text = text.replace("@@M_OFF@@", t("desativado por", "disabled by"))
+    text = text.replace("@@M_END@@", t("createswap terminou (código", "createswap finished (code"))
+    text = text.replace("@@M_ERR@@", t("ERRO: sistema não pronto ou arquivos ausentes",
+                                       "ERROR: system not ready or files missing"))
     for key, val in {"KILL": shlex.quote(BOOT_KILL), "LOG": shlex.quote(BOOT_LOG), "PY": shlex.quote(py),
                      "SCRIPT": shlex.quote(script), "PREFIX": shlex.quote(prefix),
                      "HOME": shlex.quote(home), "CMD": cmd}.items():
@@ -927,31 +1022,38 @@ def install_hook(content):
         os.chmod(tmp, 0o755)
         os.replace(tmp, BOOT_HOOK)
     except OSError as exc:
-        raise StepError(f"gravar {BOOT_HOOK}: {exc.strerror} (errno {exc.errno})")
+        raise StepError(t(f"gravar {BOOT_HOOK}: {exc.strerror} (errno {exc.errno})",
+                          f"write {BOOT_HOOK}: {exc.strerror} (errno {exc.errno})"))
 
 
 def plan_install_boot(s, args):
     p = Plan()
     boot_args = boot_args_from(args)
     if not any(a in boot_args for a in ("--setup-zram", "--setup-swap")):
-        p.errors.append("--install-boot precisa de --setup-zram e/ou --setup-swap para saber o que restaurar. "
-                        "Ex.: createswap --setup-zram 50% --setup-swap 1G --install-boot")
+        p.errors.append(t("--install-boot precisa de --setup-zram e/ou --setup-swap para saber o que restaurar. "
+                          "Ex.: createswap --setup-zram 50% --setup-swap 1G --install-boot",
+                          "--install-boot needs --setup-zram and/or --setup-swap to know what to restore. "
+                          "E.g.: createswap --setup-zram 50% --setup-swap 1G --install-boot"))
         return p
     if not os.path.isdir(os.path.dirname(os.path.dirname(BOOT_HOOK))):
-        p.errors.append("/data/adb não encontrado: o Magisk não parece estar instalado.")
+        p.errors.append(t("/data/adb não encontrado: o Magisk não parece estar instalado.",
+                          "/data/adb not found: Magisk does not seem to be installed."))
         return p
     content = render_hook(boot_args)
-    p.add("Instalar hook de boot", f"{BOOT_HOOK}\nrepete: {' '.join(boot_args)}", lambda: install_hook(content))
-    p.notes.append(f"Log do boot: {BOOT_LOG}  •  desativar sem remover: touch {BOOT_KILL}")
+    p.add(t("Instalar hook de boot", "Install boot hook"),
+          t(f"{BOOT_HOOK}\nrepete: {' '.join(boot_args)}", f"{BOOT_HOOK}\nrepeats: {' '.join(boot_args)}"),
+          lambda: install_hook(content))
+    p.notes.append(t(f"Log do boot: {BOOT_LOG}  •  desativar sem remover: touch {BOOT_KILL}",
+                     f"Boot log: {BOOT_LOG}  •  disable without removing: touch {BOOT_KILL}"))
     return p
 
 
 def plan_uninstall_boot():
     p = Plan()
     if os.path.exists(BOOT_HOOK):
-        p.add("Remover hook de boot", BOOT_HOOK, lambda: remove_quiet(BOOT_HOOK))
+        p.add(t("Remover hook de boot", "Remove boot hook"), BOOT_HOOK, lambda: remove_quiet(BOOT_HOOK))
     else:
-        p.notes.append("Hook de boot não está instalado.")
+        p.notes.append(t("Hook de boot não está instalado.", "Boot hook is not installed."))
     return p
 
 
@@ -982,20 +1084,25 @@ def build_alerts(s):
     cpu_stress = ((s.cpu_busy or 0) >= 70 or (s.load1 or 0) / s.cores >= 1.5
                   or (s.psi_cpu or 0) >= 20 or (s.psi_mem or 0) >= 10)
     if swap_pct >= 80 and cpu_stress:
-        alerts.append("🚨 Swap quase cheio e CPU sob estresse: o sistema pode ficar lento ou fechar apps.")
+        alerts.append(t("🚨 Swap quase cheio e CPU sob estresse: o sistema pode ficar lento ou fechar apps.",
+                        "🚨 Swap almost full and CPU under stress: the system may slow down or close apps."))
     elif swap_pct >= 80:
-        alerts.append(f"🚨 Swap em {swap_pct:.0f}%: pouca margem de memória.")
+        alerts.append(t(f"🚨 Swap em {swap_pct:.0f}%: pouca margem de memória.",
+                        f"🚨 Swap at {swap_pct:.0f}%: little memory headroom."))
     if s.mem_total_kb and s.avail_pct < MIN_AVAIL_PCT:
-        alerts.append(f"🚨 RAM disponível em {s.avail_pct:.1f}%: mudanças com swapoff ficam bloqueadas até liberar memória.")
+        alerts.append(t(f"🚨 RAM disponível em {s.avail_pct:.1f}%: mudanças com swapoff ficam bloqueadas até liberar memória.",
+                        f"🚨 Available RAM at {s.avail_pct:.1f}%: changes involving swapoff are blocked until memory is freed."))
     z, sf = s.zram, s.swapfile
     if not z.present:
-        alerts.append("🚨 ZRAM ausente neste kernel.")
+        alerts.append(t("🚨 ZRAM ausente neste kernel.", "🚨 ZRAM missing on this kernel."))
     elif not z.active:
-        alerts.append("💡 ZRAM inativo: rode --setup-zram 50% para ativar.")
+        alerts.append(t("💡 ZRAM inativo: rode --setup-zram 50% para ativar.", "💡 ZRAM inactive: run --setup-zram 50% to enable it."))
     if z.active and sf and sf.active and sf.swap.prio >= z.swap.prio:
-        alerts.append("💡 O swapfile tem prioridade igual ou maior que o ZRAM: o flash será usado antes da RAM comprimida.")
+        alerts.append(t("💡 O swapfile tem prioridade igual ou maior que o ZRAM: o flash será usado antes da RAM comprimida.",
+                        "💡 The swapfile has equal or higher priority than ZRAM: flash will be used before compressed RAM."))
     if s.swappiness is not None and s.swappiness > 80:
-        alerts.append(f"💡 swappiness {s.swappiness} está agressivo; o recomendado é {SWAPPINESS_DEFAULT}.")
+        alerts.append(t(f"💡 swappiness {s.swappiness} está agressivo; o recomendado é {SWAPPINESS_DEFAULT}.",
+                        f"💡 swappiness {s.swappiness} is aggressive; the recommended value is {SWAPPINESS_DEFAULT}."))
     return alerts
 
 
@@ -1005,11 +1112,11 @@ def build_dashboard(s, root):
     bar_w = max(6, min(30, width - 24 - 6))
 
     def mk(title, color):
-        t = Table(title=f"[bold {color}]{title}[/bold {color}]", box=box.ROUNDED, border_style="bright_black",
-                  show_header=False, width=width)
-        t.add_column(style="magenta", no_wrap=True, width=17)
-        t.add_column(overflow="fold")
-        return t
+        tbl = Table(title=f"[bold {color}]{title}[/bold {color}]", box=box.ROUNDED, border_style="bright_black",
+                    show_header=False, width=width)
+        tbl.add_column(style="magenta", no_wrap=True, width=17)
+        tbl.add_column(overflow="fold")
+        return tbl
 
     def val(text, style="green"):
         return Text(text, style=style)
@@ -1018,96 +1125,101 @@ def build_dashboard(s, root):
         return Text("N/A", style="dim")
 
     # --- RAM ---
-    ram = mk("🧠 Memória RAM", "cyan")
+    ram = mk(t("🧠 Memória RAM", "🧠 RAM Memory"), "cyan")
     total, avail = s.mem_total_kb, s.mem_avail_kb
     if total:
         used_pct = (total - avail) * 100 / total
         ram.add_row("Total", val(fmt_kb(total)))
-        ram.add_row("Em uso", make_bar(used_pct, bar_w))
-        ram.add_row("Disponível", val(f"{fmt_kb(avail)} ({s.avail_pct:.0f}%)",
+        ram.add_row(t("Em uso", "In use"), make_bar(used_pct, bar_w))
+        ram.add_row(t("Disponível", "Available"), val(f"{fmt_kb(avail)} ({s.avail_pct:.0f}%)",
                                       "green" if s.avail_pct >= MIN_AVAIL_PCT else "bold red"))
-        ram.add_row("Livre / cache", val(f"{fmt_kb(s.mem.get('MemFree', 0))} / "
+        ram.add_row(t("Livre / cache", "Free / cache"), val(f"{fmt_kb(s.mem.get('MemFree', 0))} / "
                                          f"{fmt_kb(s.mem.get('Cached', 0) + s.mem.get('Buffers', 0))}"))
     else:
-        ram.add_row("Estado", Text("não consegui ler /proc/meminfo", style="red"))
+        ram.add_row(t("Estado", "Status"), Text(t("não consegui ler /proc/meminfo", "could not read /proc/meminfo"), style="red"))
 
     # --- ZRAM ---
     z = s.zram
     zt = mk("📦 ZRAM", "green")
     if not z.present:
-        zt.add_row("Estado", Text("❌ Ausente neste kernel", style="red"))
+        zt.add_row(t("Estado", "Status"), Text(t("❌ Ausente neste kernel", "❌ Missing on this kernel"), style="red"))
     else:
-        zt.add_row("Estado", Text("✅ Ativo", style="bold green") if z.active
-                   else Text("❌ Inativo", style="bold red"))
-        zt.add_row("Dispositivo", val(z.dev or "?"))
-        zt.add_row("Algoritmo", val(z.algo or "?"))
+        zt.add_row(t("Estado", "Status"), Text(t("✅ Ativo", "✅ Active"), style="bold green") if z.active
+                   else Text(t("❌ Inativo", "❌ Inactive"), style="bold red"))
+        zt.add_row(t("Dispositivo", "Device"), val(z.dev or "?"))
+        zt.add_row(t("Algoritmo", "Algorithm"), val(z.algo or "?"))
         if z.algos:
-            zt.add_row("Suportados", Text(", ".join(z.algos), style="dim"))
-        zt.add_row("Tamanho", val(fmt_bytes(z.disksize)) if z.disksize else Text("0 (não configurado)", style="yellow"))
+            zt.add_row(t("Suportados", "Supported"), Text(", ".join(z.algos), style="dim"))
+        zt.add_row(t("Tamanho", "Size"), val(fmt_bytes(z.disksize)) if z.disksize
+                   else Text(t("0 (não configurado)", "0 (not configured)"), style="yellow"))
         if z.swap:
             pct = z.swap.used_kb * 100 / z.swap.size_kb if z.swap.size_kb else 0
-            zt.add_row("Uso", make_bar(pct, bar_w))
-            zt.add_row("Prioridade", val(str(z.swap.prio), "green" if z.swap.prio >= ZRAM_PRIO else "yellow"))
+            zt.add_row(t("Uso", "Usage"), make_bar(pct, bar_w))
+            zt.add_row(t("Prioridade", "Priority"),
+                       val(str(z.swap.prio), "green" if z.swap.prio >= ZRAM_PRIO else "yellow"))
         if z.orig and z.compr:
-            zt.add_row("Dados → comprim.", val(f"{fmt_bytes(z.orig)} → {fmt_bytes(z.compr)} ({z.orig / z.compr:.1f}x)"))
+            zt.add_row(t("Dados → comprim.", "Data → compr."), val(f"{fmt_bytes(z.orig)} → {fmt_bytes(z.compr)} ({z.orig / z.compr:.1f}x)"))
         if z.mem_used:
-            zt.add_row("RAM consumida", val(fmt_bytes(z.mem_used)))
+            zt.add_row(t("RAM consumida", "RAM used"), val(fmt_bytes(z.mem_used)))
 
     # --- Swapfile ---
     sf = s.swapfile
     st = mk("💾 Swapfile", "yellow")
-    st.add_row("Arquivo", val(sf.path))
+    st.add_row(t("Arquivo", "File"), val(sf.path))
     if not sf.exists:
-        st.add_row("Estado", Text("❌ Não existe", style="dim"))
+        st.add_row(t("Estado", "Status"), Text(t("❌ Não existe", "❌ Does not exist"), style="dim"))
     else:
-        st.add_row("Estado", Text("✅ Ativo", style="bold green") if sf.active
-                   else Text("Existe, inativo", style="yellow"))
-        st.add_row("Tamanho", val(fmt_bytes(sf.size)))
-        st.add_row("Formato", val("swap válido", "green") if sf.valid else val("sem assinatura de swap", "yellow"))
+        st.add_row(t("Estado", "Status"), Text(t("✅ Ativo", "✅ Active"), style="bold green") if sf.active
+                   else Text(t("Existe, inativo", "Exists, inactive"), style="yellow"))
+        st.add_row(t("Tamanho", "Size"), val(fmt_bytes(sf.size)))
+        st.add_row(t("Formato", "Format"), val(t("swap válido", "valid swap"), "green") if sf.valid
+                   else val(t("sem assinatura de swap", "no swap signature"), "yellow"))
         if sf.swap:
             pct = sf.swap.used_kb * 100 / sf.swap.size_kb if sf.swap.size_kb else 0
-            st.add_row("Uso", make_bar(pct, bar_w))
-            st.add_row("Prioridade", val(str(sf.swap.prio)))
+            st.add_row(t("Uso", "Usage"), make_bar(pct, bar_w))
+            st.add_row(t("Prioridade", "Priority"), val(str(sf.swap.prio)))
 
     # --- Sistema ---
-    sy = mk("🔧 Sistema", "magenta")
+    sy = mk(t("🔧 Sistema", "🔧 System"), "magenta")
     if s.swappiness is not None:
         sy.add_row("swappiness", val(str(s.swappiness), "green" if s.swappiness <= 80 else "yellow"))
     else:
         sy.add_row("swappiness", na())
     if s.disk_total:
         free_pct = s.disk_free * 100 / s.disk_total
-        sy.add_row(f"{DATA_DIR} livre", val(f"{fmt_bytes(s.disk_free)} ({free_pct:.0f}%)"
+        sy.add_row(t(f"{DATA_DIR} livre", f"{DATA_DIR} free"), val(f"{fmt_bytes(s.disk_free)} ({free_pct:.0f}%)"
                                             + (f" • {s.fstype}" if s.fstype else "")))
-        sy.add_row("Swapfile máx.", val(fmt_bytes(min(int(s.disk_free * MAX_FREE_FRACTION),
-                                                      SWAP_MAX_MB * MIB) // MIB * MIB) + " (40% livre)"))
+        sy.add_row(t("Swapfile máx.", "Swapfile max."), val(fmt_bytes(min(int(s.disk_free * MAX_FREE_FRACTION),
+                                                      SWAP_MAX_MB * MIB) // MIB * MIB) + t(" (40% livre)", " (40% free)")))
     if s.cpu_busy is not None or s.load1 is not None:
         bits = []
         if s.cpu_busy is not None:
-            bits.append(f"{s.cpu_busy:.0f}% ocupada")
+            bits.append(t(f"{s.cpu_busy:.0f}% ocupada", f"{s.cpu_busy:.0f}% busy"))
         if s.load1 is not None:
-            bits.append(f"load {s.load1:.2f} ({s.cores} núcleos)")
+            bits.append(t(f"load {s.load1:.2f} ({s.cores} núcleos)", f"load {s.load1:.2f} ({s.cores} cores)"))
         stressed = (s.cpu_busy or 0) >= 70 or (s.load1 or 0) / s.cores >= 1.5
         sy.add_row("CPU", val(" • ".join(bits), "bold red" if stressed else "green"))
     if s.psi_mem is not None:
-        sy.add_row("Pressão memória", val(f"{s.psi_mem:.1f}% (avg10)", "green" if s.psi_mem < 10 else "bold red"))
+        sy.add_row(t("Pressão memória", "Memory pressure"), val(f"{s.psi_mem:.1f}% (avg10)", "green" if s.psi_mem < 10 else "bold red"))
     sy.add_row("Boot hook", na() if s.boot_hook is None
-               else val("✅ instalado", "green") if s.boot_hook else val("não instalado", "dim"))
+               else val(t("✅ instalado", "✅ installed"), "green") if s.boot_hook
+               else val(t("não instalado", "not installed"), "dim"))
     sy.add_row("Kernel", val(s.kernel, "dim"))
 
     parts = [ram, zt, st, sy]
     if not root:
-        parts.append(Text("sem root: alguns dados podem estar incompletos", style="yellow"))
+        parts.append(Text(t("sem root: alguns dados podem estar incompletos", "no root: some data may be incomplete"),
+                          style="yellow"))
     alerts = build_alerts(s)
     if alerts:
-        parts.append(Panel(Text("\n".join(alerts), style="bold red"), title="Alertas",
+        parts.append(Panel(Text("\n".join(alerts), style="bold red"), title=t("Alertas", "Alerts"),
                            border_style="red", expand=False))
     parts.append(Text(f"{time.strftime('%H:%M:%S')}", style="dim"))
     return Group(*parts)
 
 
 def show_dashboard(args, root):
-    with console.status("[cyan]Lendo memória...[/cyan]", spinner="dots"):
+    with console.status(t("[cyan]Lendo memória...[/cyan]", "[cyan]Reading memory...[/cyan]"), spinner="dots"):
         s = snapshot(args.swap_path, deep=True)
     console.print(build_dashboard(s, root))
 
@@ -1125,27 +1237,29 @@ def _probe(argv):
         proc = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=40)
         return proc.returncode == 0 and proc.stdout.strip() == "0", (proc.stderr or "").strip()
     except FileNotFoundError:
-        return False, "não instalado"
+        return False, t("não instalado", "not installed")
     except subprocess.TimeoutExpired:
-        return False, "tempo esgotado (autorizou no Magisk?)"
+        return False, t("tempo esgotado (autorizou no Magisk?)", "timed out (did you grant it in Magisk?)")
 
 
 def reexec_as_root(argv):
     """Reinicia o script como root (sudo, depois su -c). Só retorna se falhar."""
     reasons = []
     if os.environ.get(ELEV_GUARD):
-        return ["já reiniciado uma vez e continua sem root; abortando para evitar loop"]
+        return [t("já reiniciado uma vez e continua sem root; abortando para evitar loop",
+                  "already restarted once and still without root; aborting to avoid a loop")]
     script = os.path.realpath(__file__)
-    inner = [sys.executable, script, *argv]
+    inner = [sys.executable, script, *(["--lang", "en"] if LANG_ == "en" else []), *argv]
     env = {k: os.environ[k] for k in ENV_PASS if k in os.environ}
     env.setdefault("COLUMNS", str(shutil.get_terminal_size().columns))
     env[ELEV_GUARD] = "1"
     for method in ("sudo", "su"):
         probe = ["sudo", "id", "-u"] if method == "sudo" else ["su", "-c", "id -u"]
-        with console.status(f"[cyan]Pedindo root via {method}...[/cyan]", spinner="dots"):
+        with console.status(t(f"[cyan]Pedindo root via {method}...[/cyan]", f"[cyan]Requesting root via {method}...[/cyan]"),
+                          spinner="dots"):
             ok, why = _probe(probe)
         if not ok:
-            reasons.append(f"{method}: {why or 'não concedeu root'}")
+            reasons.append(f"{method}: {why or t('não concedeu root', 'did not grant root')}")
             continue
         sys.stdout.flush()
         if method == "sudo":
@@ -1160,14 +1274,19 @@ def reexec_as_root(argv):
 # CLI
 # --------------------------------------------------------------------------- #
 
-HELP_DESCRIPTION = """\
+HELP_DESCRIPTION = t("""\
 createswap - Gerenciador de Memória do Unisoc Lab (Galaxy A03 Core, Android 13 Go, 2GB RAM)
 
 Sem argumentos abre o MENU interativo (painel + ações). Com flags, executa direto.
 Não precisa de 'sudo': o script se reinicia como root sozinho (sudo, depois su -c).
-"""
+""", """\
+createswap - Unisoc Lab Memory Manager (Galaxy A03 Core, Android 13 Go, 2GB RAM)
 
-HELP_EPILOG = """\
+Without arguments it opens the interactive MENU (dashboard + actions). With flags, it runs directly.
+No need for 'sudo': the script restarts itself as root (sudo, then su -c).
+""")
+
+HELP_EPILOG = t("""\
 TAMANHOS
   --setup-swap    número puro = GB   (2 = 2GB)        sufixos: 512M, 2G, 1.5G
   --setup-zram    número puro = MB   (1024 = 1GB)     sufixos: 512M, 1G, ou % da RAM (50%)
@@ -1198,7 +1317,38 @@ EXEMPLOS
 
 TAB (autocompletar)
   pip install argcomplete   e depois:   createswap --completion   (copie as linhas para o ~/.bashrc)
-"""
+""", """\
+SIZES
+  --setup-swap    plain number = GB  (2 = 2GB)        suffixes: 512M, 2G, 1.5G
+  --setup-zram    plain number = MB  (1024 = 1GB)     suffixes: 512M, 1G, or % of RAM (50%)
+
+PRIORITIES (fixed, for safety)
+  ZRAM = 100 (used first)  •  swapfile = 10 (only after ZRAM)  •  default swappiness = 60
+
+SAFETY LOCKS
+  • Plan shown and [y/N] confirmation before changing anything (use --yes to skip).
+  • --dry-run: shows the plan and changes nothing.
+  • No swapoff with less than 15% of RAM available (nor if less than 10% would remain after).
+  • Swapfile capped at 40% of the free space in /data (4GB ceiling, 128MB minimum).
+  • If the ZRAM reconfiguration fails midway, it is restored.
+  • Boot: hook with sleep 20, waits for boot to finish, log in /data/local/tmp/createswap-boot.log
+    and ALWAYS exit 0. To disable without removing: touch /data/local/tmp/createswap.disable
+
+EXAMPLES
+  createswap                                  interactive menu
+  createswap --status                         dashboard only
+  createswap --setup-zram 50%                 ZRAM with 50% of RAM
+  createswap --setup-zram 1024 --zram-algo lz4
+  createswap --setup-swap 2                   2GB swapfile (idempotent)
+  createswap --setup-zram 50% --setup-swap 1G --install-boot
+  createswap --setup-swap 2G --recreate       rebuild the swapfile with another size
+  createswap --clear                          remove only the swapfile
+  createswap --clear zram                     disable ZRAM (comes back on the next boot)
+  createswap --setup-swap 1G --dry-run        simulate
+
+TAB (autocomplete)
+  pip install argcomplete   and then:   createswap --completion   (copy the lines to ~/.bashrc)
+""")
 
 
 def algo_completer(**_):
@@ -1209,38 +1359,57 @@ def algo_completer(**_):
 def build_parser():
     p = argparse.ArgumentParser(prog="createswap", description=HELP_DESCRIPTION, epilog=HELP_EPILOG,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    g = p.add_argument_group("painel")
-    g.add_argument("--status", action="store_true", help="mostra só o painel (RAM, ZRAM, swapfile, sistema) e sai")
+    g = p.add_argument_group(t("painel", "dashboard"))
+    g.add_argument("--status", action="store_true",
+                   help=t("mostra só o painel (RAM, ZRAM, swapfile, sistema) e sai",
+                          "shows only the dashboard (RAM, ZRAM, swapfile, system) and exits"))
     g = p.add_argument_group("ZRAM")
-    g.add_argument("--setup-zram", nargs="?", const="50%", metavar="TAMANHO",
-                   help="configura o ZRAM com prioridade 100. TAMANHO: 50%% da RAM, 1024 (MB), 1G... "
-                        "Sem valor = 50%%")
+    g.add_argument("--setup-zram", nargs="?", const="50%", metavar=t("TAMANHO", "SIZE"),
+                   help=t("configura o ZRAM com prioridade 100. TAMANHO: 50%% da RAM, 1024 (MB), 1G... "
+                          "Sem valor = 50%%",
+                          "configures ZRAM with priority 100. SIZE: 50%% of RAM, 1024 (MB), 1G... "
+                          "No value = 50%%"))
     g.add_argument("--zram-algo", metavar="ALGO",
-                   help="algoritmo de compressão (lz4, lzo, lzo-rle, zstd...) se o kernel suportar; "
-                        "use junto com --setup-zram").completer = algo_completer
+                   help=t("algoritmo de compressão (lz4, lzo, lzo-rle, zstd...) se o kernel suportar; "
+                          "use junto com --setup-zram",
+                          "compression algorithm (lz4, lzo, lzo-rle, zstd...) if the kernel supports it; "
+                          "use together with --setup-zram")).completer = algo_completer
     g = p.add_argument_group("swapfile")
-    g.add_argument("--setup-swap", nargs="?", const="", metavar="TAMANHO",
-                   help="cria/ativa o swapfile com prioridade 10. TAMANHO: 2 (GB), 512M, 1.5G. "
-                        f"Sem valor: reativa o existente ou cria {SWAP_DEFAULT}. Se o arquivo já existe, não recria")
+    g.add_argument("--setup-swap", nargs="?", const="", metavar=t("TAMANHO", "SIZE"),
+                   help=t("cria/ativa o swapfile com prioridade 10. TAMANHO: 2 (GB), 512M, 1.5G. "
+                          f"Sem valor: reativa o existente ou cria {SWAP_DEFAULT}. Se o arquivo já existe, não recria",
+                          "creates/enables the swapfile with priority 10. SIZE: 2 (GB), 512M, 1.5G. "
+                          f"No value: re-enables the existing one or creates {SWAP_DEFAULT}. If the file already exists, it is not recreated"))
     g.add_argument("--recreate", action="store_true",
-                   help="com --setup-swap: apaga e recria o swapfile existente com o novo tamanho")
-    g.add_argument("--swap-path", default=SWAP_PATH_DEFAULT, metavar="ARQ",
-                   help=f"caminho do swapfile (padrão: {SWAP_PATH_DEFAULT})")
-    g = p.add_argument_group("sistema")
+                   help=t("com --setup-swap: apaga e recria o swapfile existente com o novo tamanho",
+                          "with --setup-swap: deletes and recreates the existing swapfile with the new size"))
+    g.add_argument("--swap-path", default=SWAP_PATH_DEFAULT, metavar=t("ARQ", "FILE"),
+                   help=t(f"caminho do swapfile (padrão: {SWAP_PATH_DEFAULT})",
+                          f"swapfile path (default: {SWAP_PATH_DEFAULT})"))
+    g = p.add_argument_group(t("sistema", "system"))
     g.add_argument("--swappiness", type=int, metavar="N",
-                   help=f"vm.swappiness 0-100 (padrão nos setups: {SWAPPINESS_DEFAULT}; evite 100)")
-    g.add_argument("--clear", nargs="?", const="swap", choices=["swap", "zram", "all"], metavar="ALVO",
-                   help="desativa e remove. ALVO: swap (padrão), zram ou all. "
-                        "Desativar o ZRAM faz o Android fechar apps mais cedo até o próximo boot")
+                   help=t(f"vm.swappiness 0-100 (padrão nos setups: {SWAPPINESS_DEFAULT}; evite 100)",
+                          f"vm.swappiness 0-100 (default in setups: {SWAPPINESS_DEFAULT}; avoid 100)"))
+    g.add_argument("--clear", nargs="?", const="swap", choices=["swap", "zram", "all"], metavar=t("ALVO", "TARGET"),
+                   help=t("desativa e remove. ALVO: swap (padrão), zram ou all. "
+                          "Desativar o ZRAM faz o Android fechar apps mais cedo até o próximo boot",
+                          "disables and removes. TARGET: swap (default), zram or all. "
+                          "Disabling ZRAM makes Android close apps sooner until the next boot"))
     g = p.add_argument_group("boot (Magisk)")
     g.add_argument("--install-boot", action="store_true",
-                   help="aplica o --setup-zram/--setup-swap pedido AGORA e instala um hook em "
-                        "/data/adb/service.d que o repete a cada boot")
-    g.add_argument("--uninstall-boot", action="store_true", help="remove o hook de boot")
-    g = p.add_argument_group("segurança e utilidades")
-    g.add_argument("-n", "--dry-run", action="store_true", help="mostra o plano e NÃO altera nada")
-    g.add_argument("-y", "--yes", action="store_true", help="não pergunta confirmação")
-    g.add_argument("--completion", action="store_true", help="imprime as linhas para habilitar TAB no ~/.bashrc")
+                   help=t("aplica o --setup-zram/--setup-swap pedido AGORA e instala um hook em "
+                          "/data/adb/service.d que o repete a cada boot",
+                          "applies the requested --setup-zram/--setup-swap NOW and installs a hook in "
+                          "/data/adb/service.d that repeats it on every boot"))
+    g.add_argument("--uninstall-boot", action="store_true", help=t("remove o hook de boot", "removes the boot hook"))
+    g = p.add_argument_group(t("segurança e utilidades", "safety and utilities"))
+    g.add_argument("-n", "--dry-run", action="store_true",
+                   help=t("mostra o plano e NÃO altera nada", "shows the plan and changes NOTHING"))
+    g.add_argument("-y", "--yes", action="store_true", help=t("não pergunta confirmação", "does not ask for confirmation"))
+    g.add_argument("--completion", action="store_true",
+                   help=t("imprime as linhas para habilitar TAB no ~/.bashrc", "prints the lines to enable TAB in ~/.bashrc"))
+    g.add_argument("--lang", metavar="pt|en",
+                   help=t("idioma da interface (padrão: pt; ou HL_LANG=en)", "interface language (default: pt; or HL_LANG=en)"))
     p.add_argument("--boot", action="store_true", help=argparse.SUPPRESS)  # uso interno do hook
     return p
 
@@ -1255,21 +1424,23 @@ def build_plan(args, root):
     s = snapshot(args.swap_path)
     plan = Plan()
     if not root and not args.dry_run:
-        plan.errors.append("alterar swap/ZRAM exige root, e não consegui obtê-lo (sudo/su).")
+        plan.errors.append(t("alterar swap/ZRAM exige root, e não consegui obtê-lo (sudo/su).",
+                             "changing swap/ZRAM requires root, and I could not obtain it (sudo/su)."))
         return plan
     if not root:
-        plan.warnings.append("sem root: o plano abaixo pode estar incompleto.")
+        plan.warnings.append(t("sem root: o plano abaixo pode estar incompleto.", "no root: the plan below may be incomplete."))
     if args.clear in ("swap", "all") and args.setup_swap is not None:
-        plan.errors.append("--clear (swap) e --setup-swap juntos: escolha um (use --recreate para refazer).")
+        plan.errors.append(t("--clear (swap) e --setup-swap juntos: escolha um (use --recreate para refazer).",
+                             "--clear (swap) and --setup-swap together: pick one (use --recreate to rebuild)."))
         return plan
     if args.clear in ("zram", "all") and args.setup_zram is not None:
-        plan.errors.append("--clear (zram) e --setup-zram juntos: escolha um.")
+        plan.errors.append(t("--clear (zram) e --setup-zram juntos: escolha um.", "--clear (zram) and --setup-zram together: pick one."))
         return plan
     if args.zram_algo and args.setup_zram is None:
-        plan.errors.append("--zram-algo precisa de --setup-zram.")
+        plan.errors.append(t("--zram-algo precisa de --setup-zram.", "--zram-algo needs --setup-zram."))
         return plan
     if args.recreate and args.setup_swap is None:
-        plan.errors.append("--recreate precisa de --setup-swap.")
+        plan.errors.append(t("--recreate precisa de --setup-swap.", "--recreate needs --setup-swap."))
         return plan
 
     if args.clear:
@@ -1303,15 +1474,15 @@ def execute(args, root, show=True):
 # --------------------------------------------------------------------------- #
 
 MENU = [
-    ("1", "Atualizar painel"),
-    ("2", "Configurar ZRAM (tamanho / algoritmo)"),
-    ("3", "Criar / ativar swapfile"),
-    ("4", "Remover swapfile"),
-    ("5", "Desativar ZRAM"),
-    ("6", "Ajustar swappiness"),
-    ("7", "Instalar restauração no boot"),
-    ("8", "Remover restauração do boot"),
-    ("0", "Sair"),
+    ("1", t("Atualizar painel", "Refresh dashboard")),
+    ("2", t("Configurar ZRAM (tamanho / algoritmo)", "Configure ZRAM (size / algorithm)")),
+    ("3", t("Criar / ativar swapfile", "Create / enable swapfile")),
+    ("4", t("Remover swapfile", "Remove swapfile")),
+    ("5", t("Desativar ZRAM", "Disable ZRAM")),
+    ("6", t("Ajustar swappiness", "Adjust swappiness")),
+    ("7", t("Instalar restauração no boot", "Install restore at boot")),
+    ("8", t("Remover restauração do boot", "Remove restore at boot")),
+    ("0", t("Sair", "Exit")),
 ]
 
 
@@ -1331,20 +1502,22 @@ def menu(parser, base_args, root):
             lines.append(f" {key} ", style="bold cyan")
             lines.append(label + ("\n" if key != "0" else ""))
         console.print(Panel(lines, title="Menu", border_style="cyan", expand=False))
-        choice = Prompt.ask("Opção", choices=[k for k, _ in MENU], show_choices=False, default="0")
+        choice = Prompt.ask(t("Opção", "Option"), choices=[k for k, _ in MENU], show_choices=False, default="0")
         if choice == "0":
             return 0
         a = blank_args(parser, base_args)
         if choice == "1":
             continue
         if choice == "2":
-            a.setup_zram = Prompt.ask("Tamanho do ZRAM (50%, 1024 = MB, 1G)", default="50%")
-            algo = Prompt.ask("Algoritmo (vazio = manter)", default="")
+            a.setup_zram = Prompt.ask(t("Tamanho do ZRAM (50%, 1024 = MB, 1G)", "ZRAM size (50%, 1024 = MB, 1G)"), default="50%")
+            algo = Prompt.ask(t("Algoritmo (vazio = manter)", "Algorithm (empty = keep)"), default="")
             a.zram_algo = algo or None
         elif choice == "3":
-            a.setup_swap = Prompt.ask("Tamanho do swapfile (2 = GB, 512M, 1.5G; vazio = padrão/existente)", default="")
-            a.recreate = Prompt.ask("Recriar se já existir com outro tamanho? [s/N]", default="n",
-                                    show_default=False).lower() in ("s", "sim", "y")
+            a.setup_swap = Prompt.ask(t("Tamanho do swapfile (2 = GB, 512M, 1.5G; vazio = padrão/existente)",
+                                        "Swapfile size (2 = GB, 512M, 1.5G; empty = default/existing)"), default="")
+            a.recreate = Prompt.ask(t("Recriar se já existir com outro tamanho? [s/N]",
+                                      "Recreate if it already exists with another size? [y/N]"), default="n",
+                                    show_default=False).lower() in ("s", "sim", "y", "yes")
         elif choice == "4":
             a.clear = "swap"
         elif choice == "5":
@@ -1352,17 +1525,18 @@ def menu(parser, base_args, root):
         elif choice == "6":
             a.swappiness = int(Prompt.ask("swappiness (0-100)", default=str(SWAPPINESS_DEFAULT)))
         elif choice == "7":
-            zr = Prompt.ask("ZRAM no boot (vazio = não mexer; ex.: 50%)", default="")
-            sw = Prompt.ask("Swapfile no boot (vazio = não mexer; ex.: 1G)", default="")
+            zr = Prompt.ask(t("ZRAM no boot (vazio = não mexer; ex.: 50%)", "ZRAM at boot (empty = leave alone; e.g. 50%)"), default="")
+            sw = Prompt.ask(t("Swapfile no boot (vazio = não mexer; ex.: 1G)", "Swapfile at boot (empty = leave alone; e.g. 1G)"),
+                            default="")
             a.setup_zram, a.setup_swap, a.install_boot = zr or None, (sw if sw else None), True
             if zr:
-                algo = Prompt.ask("Algoritmo do ZRAM (vazio = manter)", default="")
+                algo = Prompt.ask(t("Algoritmo do ZRAM (vazio = manter)", "ZRAM algorithm (empty = keep)"), default="")
                 a.zram_algo = algo or None
         elif choice == "8":
             a.uninstall_boot = True
         console.print()
         execute(a, root, show=False)
-        Prompt.ask("\nEnter para voltar ao menu", default="", show_default=False)
+        Prompt.ask(t("\nEnter para voltar ao menu", "\nPress Enter to return to the menu"), default="", show_default=False)
 
 
 # --------------------------------------------------------------------------- #
@@ -1371,9 +1545,11 @@ def menu(parser, base_args, root):
 
 def completion_snippet():
     name = os.path.basename(sys.argv[0]) or "createswap"
-    return (f"# TAB para o {name} (requer: pip install argcomplete)\n"
-            f"eval \"$(register-python-argcomplete {name})\"\n"
-            f"# Dica: coloque o script no PATH (ex.: ~/../usr/bin) e use '{name}' sem './'")
+    return (t(f"# TAB para o {name} (requer: pip install argcomplete)\n",
+              f"# TAB for {name} (requires: pip install argcomplete)\n") +
+            f"eval \"$(register-python-argcomplete {name})\"\n" +
+            t(f"# Dica: coloque o script no PATH (ex.: ~/../usr/bin) e use '{name}' sem './'",
+              f"# Tip: put the script in PATH (e.g. ~/../usr/bin) and use '{name}' without './'"))
 
 
 def main(argv=None):
@@ -1394,14 +1570,14 @@ def main(argv=None):
     if args.boot:
         try:
             if not is_root():
-                console.print("[red]boot: sem root, nada a fazer[/red]")
+                console.print(t("[red]boot: sem root, nada a fazer[/red]", "[red]boot: no root, nothing to do[/red]"))
                 return 0
             if not action_requested(args):
-                console.print("[red]boot: nenhuma ação informada[/red]")
+                console.print(t("[red]boot: nenhuma ação informada[/red]", "[red]boot: no action given[/red]"))
                 return 0
             execute(args, True)
         except Exception as exc:  # noqa: BLE001 - o boot nunca pode falhar
-            console.print(Text(f"boot: erro inesperado: {exc}", style="red"))
+            console.print(Text(t(f"boot: erro inesperado: {exc}", f"boot: unexpected error: {exc}"), style="red"))
         return 0
 
     root = is_root()
@@ -1409,11 +1585,15 @@ def main(argv=None):
         reasons = reexec_as_root(argv)  # se der certo, não retorna
         interactive_ok = args.status or args.dry_run or not action_requested(args)
         if not interactive_ok:
-            console.print(Panel(Text("\n".join(reasons) + "\n\nAbra o Magisk > Superuser e conceda acesso ao Termux.\n"
-                                     "Teste com: su -c id", style="red"),
-                                title="[bold red]Sem root[/bold red]", border_style="red", expand=False))
+            console.print(Panel(Text("\n".join(reasons) + t("\n\nAbra o Magisk > Superuser e conceda acesso ao Termux.\n"
+                                                           "Teste com: su -c id",
+                                                           "\n\nOpen Magisk > Superuser and grant access to Termux.\n"
+                                                           "Test with: su -c id"), style="red"),
+                                title=t("[bold red]Sem root[/bold red]", "[bold red]No root[/bold red]"),
+                                border_style="red", expand=False))
             return 1
-        console.print(Text("Sem root (" + "; ".join(reasons) + "): mostrando o que dá para ler.", style="yellow"))
+        console.print(Text(t("Sem root (" + "; ".join(reasons) + "): mostrando o que dá para ler.",
+                             "No root (" + "; ".join(reasons) + "): showing what can be read."), style="yellow"))
 
     changes = any([args.setup_zram is not None, args.setup_swap is not None, args.clear,
                    args.swappiness is not None, args.install_boot, args.uninstall_boot])
@@ -1431,7 +1611,7 @@ def main(argv=None):
             console.print()
         return execute(args, root)
     except KeyboardInterrupt:
-        console.print("\n[yellow]Interrompido.[/yellow]")
+        console.print(t("\n[yellow]Interrompido.[/yellow]", "\n[yellow]Interrupted.[/yellow]"))
         return 130
 
 

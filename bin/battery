@@ -25,6 +25,29 @@ import sys
 import time
 from dataclasses import dataclass, field
 
+# ---- i18n: pt (padrão) / en ---------------------------------------------------
+# Idioma: --lang en|pt (em qualquer posição), ou HL_LANG=en|pt. Padrão: pt.
+def _pick_lang():
+    a = sys.argv
+    v = None
+    for i, x in enumerate(a[1:], 1):
+        if x == "--lang" and i + 1 < len(a):
+            v = a[i + 1]; del a[i:i + 2]; break
+        if x.startswith("--lang="):
+            v = x.split("=", 1)[1]; del a[i]; break
+    if v is None:
+        v = os.environ.get("HL_LANG", "")
+    return "en" if v.strip().lower().startswith("en") else "pt"
+
+LANG_ = _pick_lang()
+os.environ["HL_LANG"] = LANG_      # repassa ao reexecutar como root / subprocessos
+
+
+def t(pt, en):
+    """Texto bilíngue: devolve `en` só com --lang en / HL_LANG=en."""
+    return en if LANG_ == "en" else pt
+# -------------------------------------------------------------------------------
+
 try:
     from rich import box
     from rich.console import Console, Group
@@ -33,7 +56,8 @@ try:
     from rich.table import Table
     from rich.text import Text
 except ImportError:
-    sys.exit("Biblioteca 'rich' não encontrada. Instale com: pip install rich")
+    sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
+               "Library 'rich' not found. Install it with: pip install rich"))
 
 # --------------------------------------------------------------------------- #
 # Configuração
@@ -50,7 +74,7 @@ SH_BIN = "/system/bin/sh" if os.path.exists("/system/bin/sh") else "sh"
 
 # Ordem de tentativas. Já sendo root (uid 0), só a execução direta faz sentido.
 METHODS = ("direto", "sudo", "su")
-METHOD_LABELS = {"direto": "sem root", "sudo": "sudo", "su": "su -c"}
+METHOD_LABELS = {"direto": t("sem root", "no root"), "sudo": "sudo", "su": "su -c"}
 
 TEMP_ALERTA = 40.0   # °C: acima disso, alerta vermelho piscante
 TEMP_ATENCAO = 35.0  # °C: acima disso, amarelo
@@ -58,20 +82,20 @@ TEMP_FRIO = 10.0     # °C: abaixo disso, ciano
 
 # Códigos do BatteryManager (AOSP) -> (texto, estilo rich)
 STATUS = {
-    1: ("❔ Desconhecido", "white"),
-    2: ("⚡ Carregando", "bold green"),
-    3: ("🔻 Descarregando", "yellow"),
-    4: ("🔌 Não está carregando", "yellow"),
-    5: ("✅ Cheia", "bold green"),
+    1: (t("❔ Desconhecido", "❔ Unknown"), "white"),
+    2: (t("⚡ Carregando", "⚡ Charging"), "bold green"),
+    3: (t("🔻 Descarregando", "🔻 Discharging"), "yellow"),
+    4: (t("🔌 Não está carregando", "🔌 Not charging"), "yellow"),
+    5: (t("✅ Cheia", "✅ Full"), "bold green"),
 }
 HEALTH = {
-    1: ("Desconhecida", "yellow"),
-    2: ("Boa", "green"),
-    3: ("Superaquecida", "bold red"),
-    4: ("Morta", "bold red"),
-    5: ("Sobretensão", "bold red"),
-    6: ("Falha não especificada", "bold red"),
-    7: ("Fria", "cyan"),
+    1: (t("Desconhecida", "Unknown"), "yellow"),
+    2: (t("Boa", "Good"), "green"),
+    3: (t("Superaquecida", "Overheated"), "bold red"),
+    4: (t("Morta", "Dead"), "bold red"),
+    5: (t("Sobretensão", "Over voltage"), "bold red"),
+    6: (t("Falha não especificada", "Unspecified failure"), "bold red"),
+    7: (t("Fria", "Cold"), "cyan"),
 }
 STATUS_DESCARREGANDO = 3
 STATUS_CARREGANDO = 2
@@ -92,7 +116,7 @@ class BatteryError(Exception):
     """Nenhum método conseguiu ler a bateria."""
 
     def __init__(self, attempts):
-        super().__init__("Não foi possível ler a bateria")
+        super().__init__(t("Não foi possível ler a bateria", "Could not read the battery"))
         self.attempts = attempts
 
 
@@ -139,17 +163,18 @@ def _explain(returncode, out, err):
     blob = f"{out}\n{err}".lower()
     if any(s in blob for s in ("permission denial", "permission denied",
                                "not allowed", "denied", "operation not permitted")):
-        return "permissão negada"
+        return t("permissão negada", "permission denied")
     if "can't find service" in blob or "service battery" in blob:
-        return "serviço 'battery' indisponível"
+        return t("serviço 'battery' indisponível", "'battery' service unavailable")
     if "not found" in blob or "no such file" in blob:
-        return "comando não encontrado"
+        return t("comando não encontrado", "command not found")
     if returncode == 0 and not out.strip():
-        return "saída vazia"
+        return t("saída vazia", "empty output")
     first = next((ln.strip() for ln in err.splitlines() if ln.strip()), "")
     if first:
         return first[:80]
-    return f"falhou (código {returncode})" if returncode else "saída inesperada"
+    return (t(f"falhou (código {returncode})", f"failed (code {returncode})") if returncode
+            else t("saída inesperada", "unexpected output"))
 
 
 def _run_with_fallback(argv, methods, validate):
@@ -163,7 +188,7 @@ def _run_with_fallback(argv, methods, validate):
         cmd = _wrap(method, argv)
         exe = cmd[0]
         if os.sep not in exe and shutil.which(exe) is None:
-            attempts.append(Attempt(method, f"'{exe}' não está instalado"))
+            attempts.append(Attempt(method, t(f"'{exe}' não está instalado", f"'{exe}' is not installed")))
             continue
         try:
             proc = subprocess.run(
@@ -175,10 +200,10 @@ def _run_with_fallback(argv, methods, validate):
                 timeout=CMD_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
-            attempts.append(Attempt(method, "tempo esgotado (autorizou no Magisk?)"))
+            attempts.append(Attempt(method, t("tempo esgotado (autorizou no Magisk?)", "timed out (did you allow it in Magisk?)")))
             continue
         except FileNotFoundError:
-            attempts.append(Attempt(method, "comando não encontrado"))
+            attempts.append(Attempt(method, t("comando não encontrado", "command not found")))
             continue
         except OSError as exc:
             attempts.append(Attempt(method, exc.strerror or str(exc)))
@@ -343,16 +368,17 @@ def estimate_time(b):
     if not 10 <= b.current_ma <= 6000:  # descarta leituras sem sentido
         return None
     if b.status == STATUS_DESCARREGANDO:
-        label, hours = "Autonomia (est.)", b.charge_mah / b.current_ma
+        label, hours = t("Autonomia (est.)", "Runtime (est.)"), b.charge_mah / b.current_ma
     elif b.status == STATUS_CARREGANDO:
         full = b.full_mah or b.charge_mah * 100 / b.percent
-        label, hours = "Até 100% (est.)", max(full - b.charge_mah, 0) / b.current_ma
+        label, hours = t("Até 100% (est.)", "Time to 100% (est.)"), max(full - b.charge_mah, 0) / b.current_ma
     else:
         return None
     if hours > 99:
         return None
     minutes = int(hours * 60)
-    text = f"~{minutes // 60}h {minutes % 60:02d}min" if minutes >= 60 else f"~{minutes}min"
+    text = (f"~{minutes // 60}h {minutes % 60:02d}min" if minutes >= 60 else f"~{minutes}min") if LANG_ == "pt" \
+        else (f"~{minutes // 60}h {minutes % 60:02d}m" if minutes >= 60 else f"~{minutes}m")
     return label, text
 
 
@@ -383,31 +409,34 @@ def make_bar(percent, width):
 def temp_text(temp_c):
     """Temperatura colorida; acima de 40 °C vira alerta piscante."""
     if temp_c > TEMP_ALERTA:
-        return Text(f"🔥 {temp_c:.1f} °C 🔥 QUENTE!", style="bold red blink")
+        return Text(t(f"🔥 {temp_c:.1f} °C 🔥 QUENTE!", f"🔥 {temp_c:.1f} °C 🔥 HOT!"), style="bold red blink")
     if temp_c > TEMP_ATENCAO:
-        return Text(f"{temp_c:.1f} °C (morna)", style="yellow")
+        return Text(t(f"{temp_c:.1f} °C (morna)", f"{temp_c:.1f} °C (warm)"), style="yellow")
     if temp_c < TEMP_FRIO:
-        return Text(f"{temp_c:.1f} °C (fria)", style="cyan")
+        return Text(t(f"{temp_c:.1f} °C (fria)", f"{temp_c:.1f} °C (cold)"), style="cyan")
     return Text(f"{temp_c:.1f} °C", style="green")
 
 
 def yes_no(value):
     if value is None:
         return Text("N/A", style="dim")
-    return Text("Sim", style="bold green") if value else Text("Não", style="dim")
+    return Text(t("Sim", "Yes"), style="bold green") if value else Text(t("Não", "No"), style="dim")
 
 
 def build_alerts(b):
     """Lista de avisos para o painel final."""
     alerts = []
     if b.temp_c is not None and b.temp_c > TEMP_ALERTA:
-        alerts.append(f"🔥 Temperatura alta ({b.temp_c:.1f} °C). Tire da tomada e feche apps pesados.")
+        alerts.append(t(f"🔥 Temperatura alta ({b.temp_c:.1f} °C). Tire da tomada e feche apps pesados.",
+                        f"🔥 High temperature ({b.temp_c:.1f} °C). Unplug it and close heavy apps."))
     if b.health not in (None, 1, 2):
-        alerts.append(f"🚨 Saúde reportada: {HEALTH.get(b.health, ('código ' + str(b.health),))[0]}.")
+        alerts.append(t(f"🚨 Saúde reportada: {HEALTH.get(b.health, (t('código ', 'code ') + str(b.health),))[0]}.",
+                        f"🚨 Reported health: {HEALTH.get(b.health, (t('código ', 'code ') + str(b.health),))[0]}."))
     if b.percent is not None and b.percent < 20 and b.status != STATUS_CARREGANDO:
-        alerts.append(f"🚨 Bateria fraca ({b.percent}%). Conecte o carregador.")
+        alerts.append(t(f"🚨 Bateria fraca ({b.percent}%). Conecte o carregador.",
+                        f"🚨 Low battery ({b.percent}%). Plug in the charger."))
     if b.present is False:
-        alerts.append("🚨 O sistema reporta bateria ausente.")
+        alerts.append(t("🚨 O sistema reporta bateria ausente.", "🚨 The system reports no battery present."))
     return alerts
 
 
@@ -438,77 +467,79 @@ def current_text(b):
 def build_view(b, width):
     """Monta (sem imprimir) tabela, alertas e rodapé. Serve para print e --watch."""
     table = Table(
-        title="[bold cyan]🔋 Status da Bateria - Unisoc Lab[/bold cyan]",
+        title=t("[bold cyan]🔋 Status da Bateria - Unisoc Lab[/bold cyan]", "[bold cyan]🔋 Battery Status - Unisoc Lab[/bold cyan]"),
         box=box.ROUNDED,
         border_style="bright_black",
         header_style="bold white",
     )
-    table.add_column("Propriedade", style="magenta", no_wrap=True)
-    table.add_column("Valor", overflow="fold")
+    table.add_column(t("Propriedade", "Property"), style="magenta", no_wrap=True)
+    table.add_column(t("Valor", "Value"), overflow="fold")
 
     def row(label, value):
         table.add_row(label, value if value is not None else Text("N/A", style="dim"))
 
     # --- Carga ---
-    status_txt, status_style = STATUS.get(b.status, (f"Código {b.status}", "white"))
-    row("Status", Text(status_txt, style=status_style))
+    status_txt, status_style = STATUS.get(b.status, (t(f"Código {b.status}", f"Code {b.status}"), "white"))
+    row(t("Status", "Status"), Text(status_txt, style=status_style))
     if b.percent is not None:
         bar_w = max(8, min(28, width - 16 - 8 - 10))
-        row("Nível", make_bar(b.percent, bar_w))
+        row(t("Nível", "Level"), make_bar(b.percent, bar_w))
     else:
-        row("Nível", None)
+        row(t("Nível", "Level"), None)
     if b.charge_mah is not None:
-        row("Carga restante", Text(f"{b.charge_mah:.0f} mAh", style="green"))
+        row(t("Carga restante", "Charge left"), Text(f"{b.charge_mah:.0f} mAh", style="green"))
     eta = estimate_time(b)
     if eta:
         row(eta[0], Text(eta[1], style="cyan"))
 
     # --- Energia ---
     table.add_section()
-    row("Carga via AC", yes_no(b.ac))
-    row("Carga via USB", yes_no(b.usb))
+    row(t("Carga via AC", "Charging via AC"), yes_no(b.ac))
+    row(t("Carga via USB", "Charging via USB"), yes_no(b.usb))
     if b.wireless is not None:
-        row("Carga s/ fio", yes_no(b.wireless))
-    row("Voltagem", Text(f"{b.voltage_v:.3f} V", style="red" if b.voltage_v < 3.4 else "green")
+        row(t("Carga s/ fio", "Wireless charging"), yes_no(b.wireless))
+    row(t("Voltagem", "Voltage"), Text(f"{b.voltage_v:.3f} V", style="red" if b.voltage_v < 3.4 else "green")
         if b.voltage_v else None)
     if b.current_ma is not None:
-        row("Corrente", current_text(b))
+        row(t("Corrente", "Current"), current_text(b))
     if b.max_current_ma or b.max_voltage_v:
         parts = []
         if b.max_current_ma:
             parts.append(f"{b.max_current_ma:.0f} mA")
         if b.max_voltage_v:
             parts.append(f"{b.max_voltage_v:.1f} V")
-        row("Máx. carregador", Text(" / ".join(parts), style="green"))
+        row(t("Máx. carregador", "Max charger"), Text(" / ".join(parts), style="green"))
 
     # --- Saúde ---
     table.add_section()
-    row("Temperatura", temp_text(b.temp_c) if b.temp_c is not None else None)
-    health_txt, health_style = HEALTH.get(b.health, (f"Código {b.health}", "white")) \
+    row(t("Temperatura", "Temperature"), temp_text(b.temp_c) if b.temp_c is not None else None)
+    health_txt, health_style = HEALTH.get(b.health, (t(f"Código {b.health}", f"Code {b.health}"), "white")) \
         if b.health is not None else (None, None)
-    row("Saúde", Text(health_txt, style=health_style) if health_txt else None)
+    row(t("Saúde", "Health"), Text(health_txt, style=health_style) if health_txt else None)
     if b.cycles:
-        row("Ciclos", Text(str(b.cycles), style="green"))
+        row(t("Ciclos", "Cycles"), Text(str(b.cycles), style="green"))
     if b.full_mah:
         cap = f"{b.full_mah:.0f} mAh"
         style = "green"
         if b.design_mah:
             pct = b.full_mah / b.design_mah * 100
-            cap += f" ({pct:.0f}% de {b.design_mah:.0f})"
+            cap += t(f" ({pct:.0f}% de {b.design_mah:.0f})", f" ({pct:.0f}% of {b.design_mah:.0f})")
             style = "green" if pct >= 80 else "yellow" if pct >= 60 else "red"
-        row("Capacidade real", Text(cap, style=style))
-    row("Tecnologia", Text(b.technology, style="green") if b.technology else None)
+        row(t("Capacidade real", "Actual capacity"), Text(cap, style=style))
+    row(t("Tecnologia", "Technology"), Text(b.technology, style="green") if b.technology else None)
 
     parts = [table]
     alerts = build_alerts(b)
     if alerts:
         parts.append(Panel(
             Text("\n".join(alerts), style="bold red"),
-            title="Alertas", border_style="red", expand=False,
+            title=t("Alertas", "Alerts"), border_style="red", expand=False,
         ))
-    footer = f"fonte: dumpsys ({METHOD_LABELS[b.method]}) • {time.strftime('%H:%M:%S')}"
+    footer = t(f"fonte: dumpsys ({METHOD_LABELS[b.method]}) • {time.strftime('%H:%M:%S')}",
+               f"source: dumpsys ({METHOD_LABELS[b.method]}) • {time.strftime('%H:%M:%S')}")
     if not b.cycles and not b.full_mah:
-        footer += "\nciclos e capacidade real: não expostos por este aparelho"
+        footer += t("\nciclos e capacidade real: não expostos por este aparelho",
+                    "\ncycles and actual capacity: not exposed by this device")
     parts.append(Text(footer, style="dim"))
     return Group(*parts)
 
@@ -522,12 +553,14 @@ def build_error(err):
     body.add_row(grid)
     body.add_row(Text())
     body.add_row(Text(
-        "Dica: abra o Magisk > Superuser e conceda acesso ao Termux.\n"
-        "Teste com: su -c id",
+        t("Dica: abra o Magisk > Superuser e conceda acesso ao Termux.\n"
+          "Teste com: su -c id",
+          "Tip: open Magisk > Superuser and grant access to Termux.\n"
+          "Test with: su -c id"),
         style="yellow",
     ))
     return Panel(
-        body, title="[bold red]Não foi possível ler a bateria[/bold red]",
+        body, title=t("[bold red]Não foi possível ler a bateria[/bold red]", "[bold red]Could not read the battery[/bold red]"),
         border_style="red", expand=False,
     )
 
@@ -582,7 +615,7 @@ def to_dict(b):
 
 def error_dict(err):
     return {
-        "error": "Não foi possível ler a bateria",
+        "error": t("Não foi possível ler a bateria", "Could not read the battery"),
         "attempts": [{"method": a.method, "reason": a.reason} for a in err.attempts],
     }
 
@@ -593,15 +626,17 @@ def error_dict(err):
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
-        prog="battery", description="Status completo da bateria (Unisoc Lab)."
+        prog="battery", description=t("Status completo da bateria (Unisoc Lab).", "Full battery status (Unisoc Lab).")
     )
     p.add_argument("-w", "--watch", nargs="?", type=float, const=2.0, metavar="SEG",
-                   help="atualiza continuamente (padrão: a cada 2 s). Ctrl+C sai.")
+                   help=t("atualiza continuamente (padrão: a cada 2 s). Ctrl+C sai.", "refresh continuously (default: every 2 s). Ctrl+C exits."))
     p.add_argument("-j", "--json", action="store_true",
-                   help="saída em JSON (com --watch: uma linha JSON por leitura).")
+                   help=t("saída em JSON (com --watch: uma linha JSON por leitura).", "JSON output (with --watch: one JSON line per reading)."))
+    p.add_argument("--lang", choices=("pt", "en"),
+                   help=t("idioma das mensagens (padrão: pt; ou HL_LANG=en).", "message language (default: pt; or HL_LANG=en)."))
     args = p.parse_args(argv)
     if args.watch is not None and args.watch < 0.5:
-        p.error("o intervalo do --watch deve ser de pelo menos 0.5 s")
+        p.error(t("o intervalo do --watch deve ser de pelo menos 0.5 s", "the --watch interval must be at least 0.5 s"))
     return args
 
 
@@ -635,7 +670,7 @@ def run_watch(console, interval):
                     b = collect(preferred)
                     preferred = b.method
                     live.update(Group(build_view(b, console.width),
-                                      Text(f"atualiza a cada {interval:g}s • Ctrl+C sai",
+                                      Text(t(f"atualiza a cada {interval:g}s • Ctrl+C sai", f"refreshes every {interval:g}s • Ctrl+C exits"),
                                            style="dim")), refresh=True)
                 except BatteryError as err:
                     preferred = None  # na próxima volta tenta todos os métodos de novo
@@ -655,13 +690,13 @@ def main(argv=None):
     if args.watch is not None:
         return run_watch(console, args.watch)
     try:
-        with console.status("[cyan]Lendo bateria...[/cyan]", spinner="dots"):
+        with console.status(t("[cyan]Lendo bateria...[/cyan]", "[cyan]Reading battery...[/cyan]"), spinner="dots"):
             battery = collect()
     except BatteryError as err:
         console.print(build_error(err))
         return 1
     except KeyboardInterrupt:
-        console.print("[yellow]Interrompido.[/yellow]")
+        console.print(t("[yellow]Interrompido.[/yellow]", "[yellow]Interrupted.[/yellow]"))
         return 130
     console.print(build_view(battery, console.width))
     return 0

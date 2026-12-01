@@ -13,6 +13,29 @@ Códigos de saída: 0 ok · 1 falha · 2 uso · 3 sem root · 4 touch não encon
 """
 import fcntl, glob, json, os, re, select, shlex, signal, stat, struct, subprocess, sys, time
 
+# ---- i18n: pt (padrão) / en ---------------------------------------------------
+# Idioma: --lang en|pt (em qualquer posição), ou HL_LANG=en|pt. Padrão: pt.
+def _pick_lang():
+    a = sys.argv
+    v = None
+    for i, x in enumerate(a[1:], 1):
+        if x == "--lang" and i + 1 < len(a):
+            v = a[i + 1]; del a[i:i + 2]; break
+        if x.startswith("--lang="):
+            v = x.split("=", 1)[1]; del a[i]; break
+    if v is None:
+        v = os.environ.get("HL_LANG", "")
+    return "en" if v.strip().lower().startswith("en") else "pt"
+
+LANG_ = _pick_lang()
+os.environ["HL_LANG"] = LANG_      # repassa ao reexecutar como root / subprocessos
+
+
+def t(pt, en):
+    """Texto bilíngue: devolve `en` só com --lang en / HL_LANG=en."""
+    return en if LANG_ == "en" else pt
+# -------------------------------------------------------------------------------
+
 VERSION = "2.0.0"
 APP = "touch-ctl"
 WORK = os.environ.get("TOUCH_WORKDIR", "/data/local/tmp/touch-ctl")
@@ -22,11 +45,11 @@ SYS_INPUT = os.environ.get("TOUCH_SYS_INPUT", "/sys/class/input")
 DEV_INPUT = os.environ.get("TOUCH_DEV_INPUT", "/dev/input")
 PROC = os.environ.get("TOUCH_PROC", "/proc")
 UINPUT = os.environ.get("TOUCH_UINPUT", "/dev/uinput")
-LEGACY = os.environ.get("TOUCH_LEGACY", "/data/data/com.termux/files/home/event_touch")
+LEGACY = os.environ.get("TOUCH_LEGACY", "/data/data/com.termux/files/home/event_touch")  # i18n-ok
 BOOT_HOOK = os.environ.get("TOUCH_BOOT_HOOK", "/data/adb/service.d/touch-ctl-boot.sh")
 TOUCH_NAME = os.environ.get("TOUCH_NAME", "touchpanel")
 GUARD = "TOUCHCTL_ELEVATED"
-EXTRA_PATH = "/system/bin:/system/xbin:/vendor/bin:/data/data/com.termux/files/usr/bin"
+EXTRA_PATH = "/system/bin:/system/xbin:/vendor/bin:/data/data/com.termux/files/usr/bin"  # i18n-ok
 PID_FILE = os.path.join(WORK, "daemon.pid")
 LOG_FILE = os.path.join(WORK, "daemon.log")
 STATS_FILE = os.path.join(WORK, "stats.json")
@@ -46,9 +69,9 @@ class Die(Exception):
 def die(msg, code=1): raise Die(msg, code)
 
 # ---------- ioctl ----------
-def _IOC(d, t, n, s): return (d << 30) | (s << 16) | (ord(t) << 8) | n
-def _IOR(t, n, s): return _IOC(2, t, n, s)
-def _IOW(t, n, s): return _IOC(1, t, n, s)
+def _IOC(d, tc, n, s): return (d << 30) | (s << 16) | (ord(tc) << 8) | n
+def _IOR(tc, n, s): return _IOC(2, tc, n, s)
+def _IOW(tc, n, s): return _IOC(1, tc, n, s)
 EVIOCGRAB = _IOW('E', 0x90, 4)
 EVIOCGID = _IOR('E', 0x02, 8)
 def EVIOCGNAME(n): return _IOR('E', 0x06, n)
@@ -115,16 +138,16 @@ def jsave(path, obj):
 def is_root(): return os.geteuid() == 0
 def elevate(argv):
     if is_root(): return
-    if os.environ.get(GUARD): die("não consegui virar root (su/sudo).", 3)
-    keep = ("PATH", "HOME", "TERM", "COLORTERM", "LANG", "COLUMNS", "LINES", "SSH_CONNECTION", "SSH_TTY", "TOUCH_NAME", "NO_COLOR")
+    if os.environ.get(GUARD): die(t("não consegui virar root (su/sudo).", "could not become root (su/sudo)."), 3)
+    keep = ("PATH", "HOME", "TERM", "COLORTERM", "LANG", "COLUMNS", "LINES", "SSH_CONNECTION", "SSH_TTY", "TOUCH_NAME", "NO_COLOR", "HL_LANG")
     assigns = " ".join(f"{k}={shlex.quote(os.environ[k])}" for k in keep if k in os.environ)
     inner = [sys.executable, os.path.realpath(sys.argv[0])] + argv
     line = f"{GUARD}=1 {assigns} exec {shlex.join(inner)}"
     for m in ("su", "sudo"):
         if subprocess.run(["sh", "-c", f"command -v {m}"], capture_output=True).returncode: continue
         if m == "su": os.execvp("su", ["su", "-c", line])
-        os.execvp("sudo", ["sudo", "env", GUARD + "=1", *inner])
-    die("sem root: precisa de su (Magisk) ou sudo.", 3)
+        os.execvp("sudo", ["sudo", "env", GUARD + "=1", "HL_LANG=" + LANG_, *inner])
+    die(t("sem root: precisa de su (Magisk) ou sudo.", "no root: needs su (Magisk) or sudo."), 3)
 
 # ---------- descoberta do touch ----------
 TOUCH_HINT = re.compile(r"touch|tpd|tp$|fts|goodix|gt9|ilitek|himax|synaptics|focal|silead|sec_ts|mtk-tpd", re.I)
@@ -147,11 +170,12 @@ def find_touch(name=None, include_virtual=False):
     if not name:
         for d in cands:
             if TOUCH_HINT.search(d["name"]): return d
-    seen = ", ".join(f"{d['event']}={d['name']}" for d in cands) or "nenhum"
-    die(f"touchscreen '{want}' não encontrado. Dispositivos: {seen}. Use --name NOME.", 4)
-def node_path(t): return os.path.join(DEV_INPUT, t["event"])
-def node_present(t):
-    try: return stat.S_ISCHR(os.stat(node_path(t)).st_mode)
+    seen = ", ".join(f"{d['event']}={d['name']}" for d in cands) or t("nenhum", "none")
+    die(t(f"touchscreen '{want}' não encontrado. Dispositivos: {seen}. Use --name NOME.",
+          f"touchscreen '{want}' not found. Devices: {seen}. Use --name NAME."), 4)
+def node_path(tc): return os.path.join(DEV_INPUT, tc["event"])
+def node_present(tc):
+    try: return stat.S_ISCHR(os.stat(node_path(tc)).st_mode)
     except OSError: return False
 def fd_holders(path):
     """pids (e nomes) com o nó aberto; vazio = ninguém (Android não leu o nó)."""
@@ -232,17 +256,17 @@ def save_conf(c): jsave(CONF_FILE, c)
 def active_areas(c): return [a for a in c["areas"] if a.get("on", True)]
 def parse_rect(vals):
     try: x1, y1, x2, y2 = (float(v.rstrip("%")) for v in vals)
-    except Exception: die("use: X1 Y1 X2 Y2 em % (0-100). Ex.: area add 55 0 100 70", 2)
+    except Exception: die(t("use: X1 Y1 X2 Y2 em % (0-100). Ex.: area add 55 0 100 70", "use: X1 Y1 X2 Y2 in % (0-100). E.g.: area add 55 0 100 70"), 2)
     x1, x2 = sorted((x1, x2)); y1, y2 = sorted((y1, y2))
     if not (0 <= x1 and x2 <= 100 and 0 <= y1 and y2 <= 100) or x1 == x2 or y1 == y2:
-        die("os valores precisam estar entre 0 e 100 e formar um retângulo.", 2)
+        die(t("os valores precisam estar entre 0 e 100 e formar um retângulo.", "values must be between 0 and 100 and form a rectangle."), 2)
     return {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
 PRESETS = {  # aproximação da foto da tela trincada; refine com 'area learn'
-    "foto": ("Trinca da foto (direita/cima)", 52, 0, 100, 70),
-    "direita": ("Metade direita", 50, 0, 100, 100),
-    "topo": ("Faixa do topo", 0, 0, 100, 20),
-    "esquerda": ("Metade esquerda", 0, 0, 50, 100),
-    "base": ("Faixa da base", 0, 80, 100, 100),
+    "foto": (t("Trinca da foto (direita/cima)", "Photo crack (top right)"), 52, 0, 100, 70),
+    "direita": (t("Metade direita", "Right half"), 50, 0, 100, 100),
+    "topo": (t("Faixa do topo", "Top strip"), 0, 0, 100, 20),
+    "esquerda": (t("Metade esquerda", "Left half"), 0, 0, 50, 100),
+    "base": (t("Faixa da base", "Bottom strip"), 0, 80, 100, 100),
 }
 
 # ---------- motor do filtro ----------
@@ -262,8 +286,8 @@ class FilterB:
         self.R, self.mode, self.cur, self.S, self.tid, self.touch = rects, mode, 0, {}, 100, 0
         self.touched, self.passthru = set(), []
     def _s(self, n): return self.S.setdefault(n, dict(real=False, x=None, y=None, new=False, ended=False, vis=False, blk=False, ex={}, dirty=set(), tid=-1))
-    def feed(self, t, c, v):
-        if t == EV_ABS:
+    def feed(self, tc, c, v):
+        if tc == EV_ABS:
             if c == ABS_MT_SLOT: self.cur = v; return []
             if c >= 0x2f:
                 s = self._s(self.cur); self.touched.add(self.cur)
@@ -274,10 +298,10 @@ class FilterB:
                 elif c == ABS_MT_POSITION_Y: s["y"] = v; s["dirty"].add(c)
                 else: s["ex"][c] = v; s["dirty"].add(c)
                 return []
-        if t == EV_KEY and (c == BTN_TOUCH or 0x145 <= c <= 0x14f): return []
-        if t == EV_SYN and c == SYN_REPORT: return self._flush()
-        if t == EV_SYN: return []
-        self.passthru.append((t, c, v)); return []
+        if tc == EV_KEY and (c == BTN_TOUCH or 0x145 <= c <= 0x14f): return []
+        if tc == EV_SYN and c == SYN_REPORT: return self._flush()
+        if tc == EV_SYN: return []
+        self.passthru.append((tc, c, v)); return []
     def _flush(self):
         out = []
         for n in sorted(self.touched):
@@ -316,16 +340,16 @@ class FilterA:
     def __init__(self, rects, mode="strict", xc=ABS_MT_POSITION_X, yc=ABS_MT_POSITION_Y, mt=True):
         self.R, self.xc, self.yc, self.mt = rects, xc, yc, mt
         self.cur, self.done, self.last, self.passthru, self.had = [], [], [], [], False
-    def feed(self, t, c, v):
-        if t == EV_ABS and (c >= 0x30 or (not self.mt and c in (ABS_X, ABS_Y, 0x18))): self.cur.append((t, c, v)); return []
-        if t == EV_SYN and c == SYN_MT_REPORT:
+    def feed(self, tc, c, v):
+        if tc == EV_ABS and (c >= 0x30 or (not self.mt and c in (ABS_X, ABS_Y, 0x18))): self.cur.append((tc, c, v)); return []
+        if tc == EV_SYN and c == SYN_MT_REPORT:
             if self.cur: self.done.append(self.cur)
             self.cur = []; return []
-        if t == EV_KEY and c == BTN_TOUCH: return []
-        if t == EV_SYN and c == SYN_REPORT:
+        if tc == EV_KEY and c == BTN_TOUCH: return []
+        if tc == EV_SYN and c == SYN_REPORT:
             if self.cur and not self.mt: self.done.append(self.cur); self.cur = []
             return self._flush()
-        if t != EV_SYN: self.passthru.append((t, c, v))
+        if tc != EV_SYN: self.passthru.append((tc, c, v))
         return []
     def _pos(self, ev):
         d = {c: v for _, c, v in ev}; return d.get(self.xc), d.get(self.yc)
@@ -353,7 +377,7 @@ class FilterA:
 # ---------- uinput ----------
 def write_events(fd, evs):
     ts = now(); sec, usec = int(ts), int((ts % 1) * 1e6)
-    os.write(fd, b"".join(struct.pack(EVFMT, sec, usec, t, c, v) for t, c, v in evs))
+    os.write(fd, b"".join(struct.pack(EVFMT, sec, usec, tc, c, v) for tc, c, v in evs))
 
 def create_virtual(real_fd, name):
     ufd = K.open(UINPUT, os.O_WRONLY | os.O_NONBLOCK)
@@ -416,7 +440,7 @@ class Reader:
         self.fd = K.open(path, os.O_RDONLY | os.O_NONBLOCK)
         self.ax = get_abs(self.fd, ABS_MT_POSITION_X) or get_abs(self.fd, ABS_X)
         self.ay = get_abs(self.fd, ABS_MT_POSITION_Y) or get_abs(self.fd, ABS_Y)
-        if not self.ax or not self.ay: os.close(self.fd); die("esse touch não informa coordenadas (ABS_X/Y).", 1)
+        if not self.ax or not self.ay: os.close(self.fd); die(t("esse touch não informa coordenadas (ABS_X/Y).", "this touch does not report coordinates (ABS_X/Y)."), 1)
         self.xc, self.yc = ((ABS_MT_POSITION_X, ABS_MT_POSITION_Y) if get_abs(self.fd, ABS_MT_POSITION_X) else (ABS_X, ABS_Y))
         self.slot, self.pos, self.buf, self.events = 0, {}, b"", 0
     def pct(self, x, y):
@@ -430,12 +454,12 @@ class Reader:
         except (BlockingIOError, OSError): return out
         self.buf += data
         while len(self.buf) >= EVSZ:
-            _, _, t, c, v = struct.unpack(EVFMT, self.buf[:EVSZ]); self.buf = self.buf[EVSZ:]; self.events += 1
-            if t == EV_ABS and c == ABS_MT_SLOT: self.slot = v
-            elif t == EV_ABS and c == ABS_MT_TRACKING_ID and v < 0: self.pos.pop(self.slot, None)
-            elif t == EV_ABS and c in (self.xc, self.yc):
+            _, _, tc, c, v = struct.unpack(EVFMT, self.buf[:EVSZ]); self.buf = self.buf[EVSZ:]; self.events += 1
+            if tc == EV_ABS and c == ABS_MT_SLOT: self.slot = v
+            elif tc == EV_ABS and c == ABS_MT_TRACKING_ID and v < 0: self.pos.pop(self.slot, None)
+            elif tc == EV_ABS and c in (self.xc, self.yc):
                 p = list(self.pos.get(self.slot, [None, None])); p[0 if c == self.xc else 1] = v; self.pos[self.slot] = p
-            elif t == EV_SYN and c == SYN_REPORT:
+            elif tc == EV_SYN and c == SYN_REPORT:
                 for p in self.pos.values():
                     if p[0] is not None and p[1] is not None: out.append(self.pct(*p))
         return out
@@ -491,8 +515,8 @@ def daemon_main(path, mode, until, ready_fd):
         conf = load_conf(); flt = None; ufd = -1
         ax = get_abs(fd, ABS_MT_POSITION_X) or get_abs(fd, ABS_X); ay = get_abs(fd, ABS_MT_POSITION_Y) or get_abs(fd, ABS_Y)
         if mode == "filter":
-            if not os.path.exists(UINPUT): raise RuntimeError(f"{UINPUT} não existe: kernel sem uinput (use 'off' total).")
-            if not (ax and ay): raise RuntimeError("touch sem coordenadas; filtro por área impossível.")
+            if not os.path.exists(UINPUT): raise RuntimeError(t(f"{UINPUT} não existe: kernel sem uinput (use 'off' total).", f"{UINPUT} does not exist: kernel without uinput (use full 'off')."))
+            if not (ax and ay): raise RuntimeError(t("touch sem coordenadas; filtro por área impossível.", "touch without coordinates; area filter impossible."))
             R = Rects(active_areas(conf), (ax["min"], ax["max"]), (ay["min"], ay["max"]))
             absb = get_bits(fd, EV_ABS, 8)
             if ABS_MT_SLOT in absb and ABS_MT_TRACKING_ID in absb: flt = FilterB(R, conf["mode"])
@@ -504,7 +528,7 @@ def daemon_main(path, mode, until, ready_fd):
                 vnode = vnode or virtual_node(ufd)
                 if (vnode and fd_holders(vnode)) or os.environ.get("TOUCHCTL_FAKE"): break
                 time.sleep(0.1)
-            else: raise RuntimeError("o Android não abriu o touch virtual em 4 s; não vou pegar o touch real.")
+            else: raise RuntimeError(t("o Android não abriu o touch virtual em 4 s; não vou pegar o touch real.", "Android did not open the virtual touch within 4 s; not grabbing the real touch."))
             # termina contatos que estejam "apertados" para o Android não ficar com dedo preso
             try:
                 if ABS_MT_SLOT in absb:
@@ -522,8 +546,8 @@ def daemon_main(path, mode, until, ready_fd):
         jsave(PID_FILE, {"pid": os.getpid(), "mode": mode, "event": path, "start": now(), "until": until})
         ready("OK")
     except Exception as e:
-        ready(f"ERR {e}"); print(f"{time.strftime('%F %T')} erro: {e}", flush=True); return 1
-    print(f"{time.strftime('%F %T')} daemon {mode} em {path} pid {os.getpid()}", flush=True)
+        ready(f"ERR {e}"); print(t(f"{time.strftime('%F %T')} erro: {e}", f"{time.strftime('%F %T')} error: {e}"), flush=True); return 1
+    print(t(f"{time.strftime('%F %T')} daemon {mode} em {path} pid {os.getpid()}", f"{time.strftime('%F %T')} daemon {mode} on {path} pid {os.getpid()}"), flush=True)
     st = {"raw": 0, "passed": 0, "mode": mode, "pid": os.getpid(), "start": now(), "contacts": [], "last": 0, "until": until}
     held, lastw, buf = {}, 0, b""
     def pct(x, y):
@@ -539,28 +563,28 @@ def daemon_main(path, mode, until, ready_fd):
             except (BlockingIOError, OSError): continue
             if f in keys:
                 for i in range(0, len(data) - EVSZ + 1, EVSZ):
-                    _, _, t, c, v = struct.unpack(EVFMT, data[i:i + EVSZ])
-                    if t == EV_KEY and c in (114, 115): held[c] = now() if v else 0
+                    _, _, tc, c, v = struct.unpack(EVFMT, data[i:i + EVSZ])
+                    if tc == EV_KEY and c in (114, 115): held[c] = now() if v else 0
                 continue
             buf += data
             while len(buf) >= EVSZ:
-                _, _, t, c, v = struct.unpack(EVFMT, buf[:EVSZ]); buf = buf[EVSZ:]; st["raw"] += 1
+                _, _, tc, c, v = struct.unpack(EVFMT, buf[:EVSZ]); buf = buf[EVSZ:]; st["raw"] += 1
                 if flt is not None:
-                    out = flt.feed(t, c, v)
+                    out = flt.feed(tc, c, v)
                     if out:
                         try: write_events(ufd, out); st["passed"] += len(out)
                         except OSError: pass
-        t = now()
-        if held.get(114) and held.get(115) and t - max(held[114], held[115]) >= 3:
-            print("failsafe: vol+ e vol- por 3 s -> soltando o touch", flush=True); break
-        if os.path.exists(KILL_FILE): print("kill-switch presente -> saindo", flush=True); break
-        if until and t >= until: print("tempo do teste acabou -> religando", flush=True); break
-        fresh = os.path.exists(LIVE_FLAG) and t - os.path.getmtime(LIVE_FLAG) < 3
-        if t - lastw >= (0.2 if fresh else 2.0):
-            st["contacts"] = raw_contacts(); st["last"] = t
+        tc = now()
+        if held.get(114) and held.get(115) and tc - max(held[114], held[115]) >= 3:
+            print(t("failsafe: vol+ e vol- por 3 s -> soltando o touch", "failsafe: vol+ and vol- for 3 s -> releasing the touch"), flush=True); break
+        if os.path.exists(KILL_FILE): print(t("kill-switch presente -> saindo", "kill-switch present -> exiting"), flush=True); break
+        if until and tc >= until: print(t("tempo do teste acabou -> religando", "test time is up -> turning back on"), flush=True); break
+        fresh = os.path.exists(LIVE_FLAG) and tc - os.path.getmtime(LIVE_FLAG) < 3
+        if tc - lastw >= (0.2 if fresh else 2.0):
+            st["contacts"] = raw_contacts(); st["last"] = tc
             try: jsave(STATS_FILE, st)
             except OSError: pass
-            lastw = t
+            lastw = tc
     try: grab(fd, False)
     except OSError: pass
     for f in [fd, *keys]:
@@ -574,11 +598,11 @@ def daemon_main(path, mode, until, ready_fd):
     except OSError: pass
     return 0
 
-def start_daemon(t, mode, secs=0):
+def start_daemon(tc, mode, secs=0):
     os.makedirs(WORK, exist_ok=True)
     r, w = os.pipe()
     until = now() + secs if secs else 0
-    cmd = [sys.executable, os.path.realpath(sys.argv[0]), "--daemon", "--event", node_path(t), "--mode", mode, "--until", str(until), "--ready-fd", str(w)]
+    cmd = [sys.executable, os.path.realpath(sys.argv[0]), "--daemon", "--event", node_path(tc), "--mode", mode, "--until", str(until), "--ready-fd", str(w)]
     lf = open(LOG_FILE, "a")
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, start_new_session=True, pass_fds=(w,), close_fds=True)
     os.close(w)
@@ -588,7 +612,7 @@ def start_daemon(t, mode, secs=0):
     if msg != "OK":
         try: p.kill()
         except OSError: pass
-        return False, msg or "o daemon não respondeu em 8 s (veja 'touch-ctl log')"
+        return False, msg or t("o daemon não respondeu em 8 s (veja 'touch-ctl log')", "the daemon did not respond in 8 s (see 'touch-ctl log')")
     return True, ""
 
 # ---------- método antigo (nó), corrigido ----------
@@ -626,21 +650,21 @@ def make_node(path, major, minor, label=None, uid=0, gid=1004, mode=0o660):
     os.chmod(path, mode)
     if label and selinux_label(path) != label:
         set_label(path, label)
-def node_off(t):
-    path = node_path(t); mj, mn = (int(x) for x in t["dev"].split(":"))
-    sib = [d for d in list_inputs() if d["event"] != t["event"] and os.path.exists(node_path(d))]
+def node_off(tc):
+    path = node_path(tc); mj, mn = (int(x) for x in tc["dev"].split(":"))
+    sib = [d for d in list_inputs() if d["event"] != tc["event"] and os.path.exists(node_path(d))]
     label = selinux_label(path) or (selinux_label(node_path(sib[0])) if sib else None)
-    save_state(method="node", event=t["event"], devnum=t["dev"], label=label or "")
+    save_state(method="node", event=tc["event"], devnum=tc["dev"], label=label or "")
     os.unlink(path)
-def node_on(t):
-    st = read_state(); path = node_path(t)
-    mj, mn = (int(x) for x in (st.get("devnum") or t["dev"]).split(":"))
-    if node_present(t): return
-    if os.path.lexists(path): die(f"{path} existe mas não é um dispositivo de caractere; não vou mexer.")
+def node_on(tc):
+    st = read_state(); path = node_path(tc)
+    mj, mn = (int(x) for x in (st.get("devnum") or tc["dev"]).split(":"))
+    if node_present(tc): return
+    if os.path.lexists(path): die(t(f"{path} existe mas não é um dispositivo de caractere; não vou mexer.", f"{path} exists but is not a character device; leaving it alone."))
     label = st.get("label") or None
     if not label:
         for d in list_inputs():
-            if d["event"] != t["event"] and os.path.exists(node_path(d)): label = selinux_label(node_path(d)); break
+            if d["event"] != tc["event"] and os.path.exists(node_path(d)): label = selinux_label(node_path(d)); break
     try: uid, gid = (int(x) for x in st.get("owner", "0:1004").split(":"))
     except ValueError: uid, gid = 0, 1004
     try: mode = int(st.get("mode", "660"), 8)
@@ -649,73 +673,75 @@ def node_on(t):
     if os.path.exists(LEGACY):
         try: os.unlink(LEGACY)
         except OSError: pass
-def repair(t):
+def repair(tc):
     """Recria o nó do zero (rm + mknod 0666 + chmod 660) até o Android abrir."""
-    path = node_path(t); mj, mn = (int(x) for x in t["dev"].split(":"))
+    path = node_path(tc); mj, mn = (int(x) for x in tc["dev"].split(":"))
     label = read_state().get("label") or selinux_label(path)
     for i in range(2):
-        if node_present(t): os.unlink(path); time.sleep(0.5)
+        if node_present(tc): os.unlink(path); time.sleep(0.5)
         make_node(path, mj, mn, label or None)
         if fd_holders(path): return True
     return bool(fd_holders(path))
 
 # ---------- comandos ----------
-def touch_state(t):
+def touch_state(tc):
     d = daemon_info()
     if d: return ("filtrado" if d["mode"] == "filter" else "desativado"), d
-    if not node_present(t): return "sem-no", None
+    if not node_present(tc): return "sem-no", None
     return "ativo", None
 
-def cmd_off(t, method="auto", secs=0):
+def cmd_off(tc, method="auto", secs=0):
     if method in ("auto", "grab"):
         d = daemon_info()
-        if d and d["mode"] == "block" and not secs: ok("O touch já está desativado."); return 0
+        if d and d["mode"] == "block" and not secs: ok(t("O touch já está desativado.", "The touch is already disabled.")); return 0
         if d: stop_daemon()
-        good, msg = start_daemon(t, "block", secs)
+        good, msg = start_daemon(tc, "block", secs)
         if good:
-            if probe_grab(node_path(t)) is False:
-                save_state(method="grab", event=t["event"], until=int(now() + secs) if secs else 0)
-                ok(f"Touch DESATIVADO ({t['name']}, {t['event']})" + (f" por {secs} s e volta sozinho." if secs else ". Volta com: touch-ctl on"))
+            if probe_grab(node_path(tc)) is False:
+                save_state(method="grab", event=tc["event"], until=int(now() + secs) if secs else 0)
+                ok(t(f"Touch DESATIVADO ({tc['name']}, {tc['event']})" + (f" por {secs} s e volta sozinho." if secs else ". Volta com: touch-ctl on"),
+                     f"Touch DISABLED ({tc['name']}, {tc['event']})" + (f" for {secs} s and comes back on its own." if secs else ". Re-enable with: touch-ctl on")))
                 return 0
-            stop_daemon(); msg = "o grab não ficou preso (probe)"
-        if method == "grab": die(f"não consegui desativar por grab: {msg}")
-        warn(f"grab falhou ({msg}); tentando o método do nó.")
-    if secs: die("o modo de teste exige o método grab (volta sozinho); o do nó não volta sozinho.")
-    if not node_present(t): ok("Touch já desativado (nó ausente)."); return 0
-    node_off(t); ok(f"Touch DESATIVADO pelo nó ({t['event']}). Volta com: touch-ctl on")
+            stop_daemon(); msg = t("o grab não ficou preso (probe)", "the grab did not hold (probe)")
+        if method == "grab": die(t(f"não consegui desativar por grab: {msg}", f"could not disable via grab: {msg}"))
+        warn(t(f"grab falhou ({msg}); tentando o método do nó.", f"grab failed ({msg}); trying the node method."))
+    if secs: die(t("o modo de teste exige o método grab (volta sozinho); o do nó não volta sozinho.", "test mode requires the grab method (comes back on its own); the node method does not."))
+    if not node_present(tc): ok(t("Touch já desativado (nó ausente).", "Touch already disabled (node missing).")); return 0
+    node_off(tc); ok(t(f"Touch DESATIVADO pelo nó ({tc['event']}). Volta com: touch-ctl on", f"Touch DISABLED via node ({tc['event']}). Re-enable with: touch-ctl on"))
     return 0
 
-def cmd_on(t, raw=False):
+def cmd_on(tc, raw=False):
     had = stop_daemon()
-    if not node_present(t):
-        node_on(t); good = bool(fd_holders(node_path(t))) or bool(os.environ.get("TOUCHCTL_FAKE"))
+    if not node_present(tc):
+        node_on(tc); good = bool(fd_holders(node_path(tc))) or bool(os.environ.get("TOUCHCTL_FAKE"))
         if not good:
-            warn("nó recriado, mas o Android ainda não o abriu; tentando 'repair'.")
-            if not repair(t): err("o Android não reabriu o touch. Reinicie o aparelho (ou: su -c 'stop; start' derruba o SSH).")
-        else: ok(f"Nó {t['event']} recriado e aberto pelo Android.")
+            warn(t("nó recriado, mas o Android ainda não o abriu; tentando 'repair'.", "node recreated, but Android has not opened it yet; trying 'repair'."))
+            if not repair(tc): err(t("o Android não reabriu o touch. Reinicie o aparelho (ou: su -c 'stop; start' derruba o SSH).", "Android did not reopen the touch. Reboot the device (or: su -c 'stop; start' drops SSH)."))
+        else: ok(t(f"Nó {tc['event']} recriado e aberto pelo Android.", f"Node {tc['event']} recreated and opened by Android."))
     conf = load_conf()
     if not raw and conf["filter"] and active_areas(conf):
-        good, msg = start_daemon(t, "filter")
+        good, msg = start_daemon(tc, "filter")
         if good:
-            save_state(method="filter", event=t["event"]); ok(f"Touch ATIVO com {len(active_areas(conf))} área(s) bloqueada(s)."); return 0
-        warn(f"filtro por área indisponível ({msg}); ligando o touch inteiro.")
-    if probe_grab(node_path(t)) is False: die("alguém ainda segura o grab do touch (outro processo?). Veja 'touch-ctl -v'.")
-    clear_state(); ok("Touch ATIVO." + (" (daemon parado)" if had else ""))
+            save_state(method="filter", event=tc["event"]); ok(t(f"Touch ATIVO com {len(active_areas(conf))} área(s) bloqueada(s).", f"Touch ENABLED with {len(active_areas(conf))} blocked area(s).")); return 0
+        warn(t(f"filtro por área indisponível ({msg}); ligando o touch inteiro.", f"area filter unavailable ({msg}); enabling the whole touch."))
+    if probe_grab(node_path(tc)) is False: die(t("alguém ainda segura o grab do touch (outro processo?). Veja 'touch-ctl -v'.", "someone still holds the touch grab (another process?). See 'touch-ctl -v'."))
+    clear_state(); ok(t("Touch ATIVO." + (" (daemon parado)" if had else ""), "Touch ENABLED." + (" (daemon stopped)" if had else "")))
     return 0
 
-def cmd_status(t, quiet=False):
-    s, d = touch_state(t)
-    msg = {"ativo": ("ok", "Touch ATIVO"), "filtrado": ("ok", "Touch ATIVO com áreas bloqueadas"),
-           "desativado": ("warn", "Touch DESATIVADO"), "sem-no": ("warn", f"Touch DESATIVADO (nó {t['event']} ausente)")}[s]
-    if not quiet: (ok if msg[0] == "ok" else warn)(f"{msg[1]} ({t['name']}, {t['event']}, {t['dev']})")
+def cmd_status(tc, quiet=False):
+    s, d = touch_state(tc)
+    msg = {"ativo": ("ok", t("Touch ATIVO", "Touch ENABLED")), "filtrado": ("ok", t("Touch ATIVO com áreas bloqueadas", "Touch ENABLED with blocked areas")),
+           "desativado": ("warn", t("Touch DESATIVADO", "Touch DISABLED")), "sem-no": ("warn", t(f"Touch DESATIVADO (nó {tc['event']} ausente)", f"Touch DISABLED (node {tc['event']} missing)"))}[s]
+    if not quiet: (ok if msg[0] == "ok" else warn)(f"{msg[1]} ({tc['name']}, {tc['event']}, {tc['dev']})")
     if d and not quiet:
-        info(f"daemon pid {d['pid']} · modo {d['mode']} · há {int(now() - d['start'])} s" + (f" · volta em {int(d['until'] - now())} s" if d.get("until") else ""))
-    if os.path.exists(LEGACY) and not quiet: warn(f"existe o arquivo antigo {LEGACY}; 'touch-ctl on' limpa.")
+        info(t(f"daemon pid {d['pid']} · modo {d['mode']} · há {int(now() - d['start'])} s" + (f" · volta em {int(d['until'] - now())} s" if d.get("until") else ""),
+               f"daemon pid {d['pid']} · mode {d['mode']} · up {int(now() - d['start'])} s" + (f" · back on in {int(d['until'] - now())} s" if d.get("until") else "")))
+    if os.path.exists(LEGACY) and not quiet: warn(t(f"existe o arquivo antigo {LEGACY}; 'touch-ctl on' limpa.", f"legacy file {LEGACY} exists; 'touch-ctl on' cleans it."))
     return 0 if s in ("ativo", "filtrado") else 1
 
-def cmd_test(t, secs):
-    ok(f"Modo de teste: o touch fica desativado por {secs} s e volta sozinho.")
-    return cmd_off(t, "grab", secs)
+def cmd_test(tc, secs):
+    ok(t(f"Modo de teste: o touch fica desativado por {secs} s e volta sozinho.", f"Test mode: the touch stays disabled for {secs} s and comes back on its own."))
+    return cmd_off(tc, "grab", secs)
 
 # ---------- informações (-v) ----------
 def parse_power():
@@ -742,9 +768,9 @@ def power_supplies():
     return out
 KNOB = re.compile(r"suspend|sleep|charg|glove|gesture|mode|palm|sensitiv|fw|version|firmware|enable|wake|lpwg|idle|rate|proximity|status|cover|hall|flip|usb|plug|ta_", re.I)
 NOKNOB = re.compile(r"test|calib|reset|update|upgrade|flash|erase|cmd|debug|raw|diag|dump|baseline|delta|mutual|self|uevent|power|subsystem|driver|modalias", re.I)
-def driver_knobs(t, limit=40):
+def driver_knobs(tc, limit=40):
     out, seen = [], set()
-    base = os.path.join(SYS_INPUT, t["event"], "device")
+    base = os.path.join(SYS_INPUT, tc["event"], "device")
     for lvl in (base, os.path.join(base, ".."), os.path.join(base, "../..")):
         for f in sorted(glob.glob(os.path.join(lvl, "*"))):
             n = os.path.basename(f)
@@ -762,8 +788,8 @@ def irq_lines():
             try: out.append((" ".join(p[-2:]) if len(p) > 3 else ln.strip(), sum(int(x) for x in p[1:] if x.isdigit())))
             except ValueError: pass
     return out
-def collect_info(t):
-    s, d = touch_state(t); path = node_path(t)
+def collect_info(tc):
+    s, d = touch_state(tc); path = node_path(tc)
     fd = None; caps = []
     try: fd = K.open(path, os.O_RDONLY | os.O_NONBLOCK)
     except OSError: pass
@@ -776,116 +802,117 @@ def collect_info(t):
         except OSError: props = []
         os.close(fd)
     else: props = []
-    return dict(touch=t, state=s, daemon=d, caps=caps, props=props, holders=fd_holders(path) if node_present(t) else [],
-                power=parse_power(), battery=parse_battery(), supplies=power_supplies(), knobs=driver_knobs(t), irq=irq_lines(),
+    return dict(touch=tc, state=s, daemon=d, caps=caps, props=props, holders=fd_holders(path) if node_present(tc) else [],
+                power=parse_power(), battery=parse_battery(), supplies=power_supplies(), knobs=driver_knobs(tc), irq=irq_lines(),
                 uinput=os.path.exists(UINPUT), conf=load_conf(), stats=jload(STATS_FILE, {}), saved=read_state(),
                 selinux=(run("getenforce", 3).strip() or "?"), kernel=os.uname().release,
                 android=run("getprop ro.build.version.release", 3).strip(), model=run("getprop ro.product.model", 3).strip(),
                 legacy=os.path.exists(LEGACY), kill=os.path.exists(KILL_FILE), devices=list_inputs())
 
 def sections(i):
-    t, p, b = i["touch"], i["power"], i["battery"]
-    wake = {"Awake": "ACORDADA", "Asleep": "DORMINDO (sleep)", "Dozing": "DOZE", "Dreaming": "PROTETOR DE TELA"}.get(p["wake"], p["wake"] or "?")
+    tc, p, b = i["touch"], i["power"], i["battery"]
+    wake = {"Awake": t("ACORDADA", "AWAKE"), "Asleep": t("DORMINDO (sleep)", "ASLEEP (sleep)"), "Dozing": "DOZE", "Dreaming": t("PROTETOR DE TELA", "SCREENSAVER")}.get(p["wake"], p["wake"] or "?")
     chg = "?"
     if b:
-        chg = "CARREGANDO " + "/".join(n for n, k in (("AC", "ac powered"), ("USB", "usb powered"), ("sem fio", "wireless powered")) if b.get(k) == "true") if any(b.get(k) == "true" for k in ("ac powered", "usb powered", "wireless powered")) else "na bateria (sem carga)"
-    CODE = {"status": {"1": "desconhecido", "2": "carregando", "3": "descarregando", "4": "não carrega", "5": "cheia"},
-            "health": {"1": "desconhecida", "2": "boa", "3": "superaquecida", "4": "morta", "5": "sobretensão", "7": "fria"}}
+        chg = t("CARREGANDO ", "CHARGING ") + "/".join(n for n, k in (("AC", "ac powered"), ("USB", "usb powered"), (t("sem fio", "wireless"), "wireless powered")) if b.get(k) == "true") if any(b.get(k) == "true" for k in ("ac powered", "usb powered", "wireless powered")) else t("na bateria (sem carga)", "on battery (not charging)")
+    CODE = {"status": {"1": t("desconhecido", "unknown"), "2": t("carregando", "charging"), "3": t("descarregando", "discharging"), "4": t("não carrega", "not charging"), "5": t("cheia", "full")},
+            "health": {"1": t("desconhecida", "unknown"), "2": t("boa", "good"), "3": t("superaquecida", "overheated"), "4": t("morta", "dead"), "5": t("sobretensão", "over voltage"), "7": t("fria", "cold")}}
     b = {k: (CODE[k].get(v, v) if k in CODE else v) for k, v in b.items()}
     S = []
-    est = {"ativo": "ATIVO", "filtrado": "ATIVO (áreas bloqueadas)", "desativado": "DESATIVADO", "sem-no": "DESATIVADO (nó removido)"}[i["state"]]
-    S.append(("Resumo", [("Touch", est), ("Tela", f"{wake} · display {p['display'] or '?'}" + (f" · brilho {p['bright']}" if p["bright"] else "")),
-                         ("Carga", f"{chg} · {b.get('level', '?')}% · {b.get('status', '?')}" if b else chg),
-                         ("Daemon", f"pid {i['daemon']['pid']} modo {i['daemon']['mode']}" if i["daemon"] else "parado")]))
-    S.append(("Dispositivo", [("Nome", t["name"]), ("Nó", f"{node_path(t)} ({t['dev']}) " + ("presente" if node_present(t) else "AUSENTE")),
-                              ("Propriedades", ",".join(str(x) for x in i["props"]) or "-"),
-                              ("Aberto por", ", ".join(f"{n}({pid})" for pid, n in i["holders"]) or ("NINGUÉM (Android não lê o nó)" if node_present(t) else "-"))]
-                + [(f"Eixo {n}", f"{a}..{z} res {r}") for n, a, z, r in i["caps"]]))
-    S.append(("Tela e energia", [("Wakefulness", p["wake"] or "?"), ("Display", p["display"] or "?"), ("Interativo", p["interactive"] or "?"),
+    est = {"ativo": t("ATIVO", "ENABLED"), "filtrado": t("ATIVO (áreas bloqueadas)", "ENABLED (areas blocked)"), "desativado": t("DESATIVADO", "DISABLED"), "sem-no": t("DESATIVADO (nó removido)", "DISABLED (node removed)")}[i["state"]]
+    S.append((t("Resumo", "Summary"), [("Touch", est), (t("Tela", "Screen"), f"{wake} · display {p['display'] or '?'}" + (t(f" · brilho {p['bright']}", f" · brightness {p['bright']}") if p["bright"] else "")),
+                         (t("Carga", "Charge"), f"{chg} · {b.get('level', '?')}% · {b.get('status', '?')}" if b else chg),
+                         ("Daemon", t(f"pid {i['daemon']['pid']} modo {i['daemon']['mode']}", f"pid {i['daemon']['pid']} mode {i['daemon']['mode']}") if i["daemon"] else t("parado", "stopped"))]))
+    S.append((t("Dispositivo", "Device"), [(t("Nome", "Name"), tc["name"]), (t("Nó", "Node"), f"{node_path(tc)} ({tc['dev']}) " + (t("presente", "present") if node_present(tc) else t("AUSENTE", "MISSING"))),
+                              (t("Propriedades", "Properties"), ",".join(str(x) for x in i["props"]) or "-"),
+                              (t("Aberto por", "Opened by"), ", ".join(f"{n}({pid})" for pid, n in i["holders"]) or (t("NINGUÉM (Android não lê o nó)", "NOBODY (Android is not reading the node)") if node_present(tc) else "-"))]
+                + [(t(f"Eixo {n}", f"Axis {n}"), f"{a}..{z} res {r}") for n, a, z, r in i["caps"]]))
+    S.append((t("Tela e energia", "Screen and power"), [("Wakefulness", p["wake"] or "?"), ("Display", p["display"] or "?"), (t("Interativo", "Interactive"), p["interactive"] or "?"),
                                  ("Wake locks", p["wl"] or "?")]
              + [(f"backlight {n}", rd(f"{g}/{n}", 20) or "?") for g in glob.glob("/sys/class/backlight/*") + glob.glob("/sys/class/leds/lcd-backlight") for n in ("brightness", "max_brightness") if os.path.exists(f"{g}/{n}")]))
-    S.append(("Bateria e carga", [(k, v) for k, v in b.items() if k in ("ac powered", "usb powered", "wireless powered", "status", "health", "level", "voltage", "temperature", "max charging current")]
+    S.append((t("Bateria e carga", "Battery and charging"), [(k, v) for k, v in b.items() if k in ("ac powered", "usb powered", "wireless powered", "status", "health", "level", "voltage", "temperature", "max charging current")]
              + [(f"supply {e['name']}", " ".join(f"{k}={v}" for k, v in e.items() if k != "name")) for e in i["supplies"]]))
-    S.append(("Driver do touch (sysfs)", i["knobs"] or [("-", "nenhum knob legível")]))
-    S.append(("Atividade (IRQ)", [(n, f"{c} interrupções") for n, c in i["irq"]] or [("-", "sem IRQ identificado")]))
+    S.append((t("Driver do touch (sysfs)", "Touch driver (sysfs)"), i["knobs"] or [("-", t("nenhum knob legível", "no readable knob"))]))
+    S.append((t("Atividade (IRQ)", "Activity (IRQ)"), [(n, t(f"{c} interrupções", f"{c} interrupts")) for n, c in i["irq"]] or [("-", t("sem IRQ identificado", "no IRQ identified"))]))
     cf = i["conf"]
-    S.append(("Bloqueio por área", [("Filtro", "ligado" if cf["filter"] else "desligado"), ("Modo", cf["mode"]), ("uinput", "disponível" if i["uinput"] else "AUSENTE (sem filtro por área)")]
-             + [(f"Área {n + 1}", f"{a.get('name', '')} x {a['x1']:.0f}-{a['x2']:.0f}% y {a['y1']:.0f}-{a['y2']:.0f}% " + ("on" if a.get("on", True) else "off")) for n, a in enumerate(cf["areas"])]
-             + ([("Eventos", f"{i['stats'].get('raw', 0)} lidos · {i['stats'].get('passed', 0)} repassados")] if i["stats"] else [])))
-    S.append(("Sistema", [("Android", f"{i['android']} {i['model']}"), ("Kernel", i["kernel"]), ("SELinux", i["selinux"]), ("Estado salvo", " ".join(f"{k}={v}" for k, v in i["saved"].items()) or "-"),
-                          ("Kill-switch", "PRESENTE (daemon não sobe)" if i["kill"] else "ausente"), ("Arquivo antigo", LEGACY if i["legacy"] else "-")]
+    S.append((t("Bloqueio por área", "Area blocking"), [(t("Filtro", "Filter"), t("ligado", "on") if cf["filter"] else t("desligado", "off")), (t("Modo", "Mode"), cf["mode"]), ("uinput", t("disponível", "available") if i["uinput"] else t("AUSENTE (sem filtro por área)", "MISSING (no area filter)"))]
+             + [(t(f"Área {n + 1}", f"Area {n + 1}"), f"{a.get('name', '')} x {a['x1']:.0f}-{a['x2']:.0f}% y {a['y1']:.0f}-{a['y2']:.0f}% " + ("on" if a.get("on", True) else "off")) for n, a in enumerate(cf["areas"])]
+             + ([(t("Eventos", "Events"), t(f"{i['stats'].get('raw', 0)} lidos · {i['stats'].get('passed', 0)} repassados", f"{i['stats'].get('raw', 0)} read · {i['stats'].get('passed', 0)} passed through"))] if i["stats"] else [])))
+    S.append((t("Sistema", "System"), [("Android", f"{i['android']} {i['model']}"), ("Kernel", i["kernel"]), ("SELinux", i["selinux"]), (t("Estado salvo", "Saved state"), " ".join(f"{k}={v}" for k, v in i["saved"].items()) or "-"),
+                          ("Kill-switch", t("PRESENTE (daemon não sobe)", "PRESENT (daemon will not start)") if i["kill"] else t("ausente", "absent")), (t("Arquivo antigo", "Legacy file"), LEGACY if i["legacy"] else "-")]
              + [(d["event"], d["name"] + (" (virtual)" if d["virtual"] else "")) for d in i["devices"]]))
     return S
 
-def cmd_info(t, as_json=False):
-    i = collect_info(t)
+def cmd_info(tc, as_json=False):
+    i = collect_info(tc)
     if as_json:
         i = {k: v for k, v in i.items()}; print(json.dumps(i, default=str, indent=1, ensure_ascii=False)); return 0
     for title, rows in sections(i):
         print(f"\n{C_B}{C_C}{title}{C_N}")
         for k, v in rows: print(f"  {C_D}{k:<22}{C_N} {v}")
-    print(); cmd_status(t, quiet=True); return 0
+    print(); cmd_status(tc, quiet=True); return 0
 
 # ---------- aprender ----------
-def do_learn(t, secs, paint=False, tick=None):
+def do_learn(tc, secs, paint=False, tick=None):
     """Lê o touch real (sem bloquear) e devolve retângulos sugeridos. Pausa o filtro durante a leitura."""
     d = daemon_info(); prev = d["mode"] if d else None
     if d: stop_daemon()
     samples = []
     try:
-        rd_ = Reader(node_path(t)); t0 = now()
+        rd_ = Reader(node_path(tc)); t0 = now()
         try:
             while now() - t0 < secs:
                 samples += rd_.poll(0.1)
                 if tick: tick(now() - t0, rd_.contacts(), samples)
         finally: rd_.close()
     finally:
-        if prev == "filter": start_daemon(t, "filter")
+        if prev == "filter": start_daemon(tc, "filter")
     return cluster(samples), samples
 
-def cmd_learn(t, secs, paint, save):
-    print(("Esfregue o dedo na região ruim" if paint else "NÃO encoste na tela; vou ouvir os toques fantasma") + f" por {secs} s...")
-    rects, samples = do_learn(t, secs, paint)
-    if not samples: warn("nenhum toque captado. Se o ghost touch for intermitente, aumente o tempo (--time 60)."); return 1
-    ok(f"{len(samples)} amostras → {len(rects)} área(s) sugerida(s):")
+def cmd_learn(tc, secs, paint, save):
+    print(t(("Esfregue o dedo na região ruim" if paint else "NÃO encoste na tela; vou ouvir os toques fantasma") + f" por {secs} s...",
+            ("Rub your finger over the bad region" if paint else "DO NOT touch the screen; listening for phantom touches") + f" for {secs} s..."))
+    rects, samples = do_learn(tc, secs, paint)
+    if not samples: warn(t("nenhum toque captado. Se o ghost touch for intermitente, aumente o tempo (--time 60).", "no touch captured. If the ghost touch is intermittent, increase the time (--time 60).")); return 1
+    ok(t(f"{len(samples)} amostras → {len(rects)} área(s) sugerida(s):", f"{len(samples)} samples → {len(rects)} suggested area(s):"))
     for l in minimap(40, 20, rects, heat=samples): print("   " + l)
-    for r in rects: print(f"   x {r['x1']:.0f}-{r['x2']:.0f}%  y {r['y1']:.0f}-{r['y2']:.0f}%  ({r['hits']} toques)")
+    for r in rects: print(f"   x {r['x1']:.0f}-{r['x2']:.0f}%  y {r['y1']:.0f}-{r['y2']:.0f}%  " + t(f"({r['hits']} toques)", f"({r['hits']} touches)"))
     if save:
         c = load_conf()
-        for r in rects: c["areas"].append({"name": "aprendida", "x1": r["x1"], "y1": r["y1"], "x2": r["x2"], "y2": r["y2"], "on": True})
-        save_conf(c); ok("áreas salvas. Aplique com: touch-ctl on")
-    else: info("para salvar: touch-ctl area learn --save")
+        for r in rects: c["areas"].append({"name": t("aprendida", "learned"), "x1": r["x1"], "y1": r["y1"], "x2": r["x2"], "y2": r["y2"], "on": True})
+        save_conf(c); ok(t("áreas salvas. Aplique com: touch-ctl on", "areas saved. Apply with: touch-ctl on"))
+    else: info(t("para salvar: touch-ctl area learn --save", "to save: touch-ctl area learn --save"))
     return 0
 
-def cmd_area(t, a):
+def cmd_area(tc, a):
     c = load_conf(); sub = a[0] if a else "list"
     if sub == "add":
-        name = "área"; vals = []
+        name = t("área", "area"); vals = []
         i = 1
         while i < len(a):
             if a[i] == "--name": name = a[i + 1]; i += 2
             else: vals.append(a[i]); i += 1
-        c["areas"].append({"name": name, **parse_rect(vals), "on": True}); save_conf(c); ok(f"área {len(c['areas'])} adicionada. Aplique com: touch-ctl on")
+        c["areas"].append({"name": name, **parse_rect(vals), "on": True}); save_conf(c); ok(t(f"área {len(c['areas'])} adicionada. Aplique com: touch-ctl on", f"area {len(c['areas'])} added. Apply with: touch-ctl on"))
     elif sub == "preset":
         if len(a) < 2 or a[1] not in PRESETS: die("presets: " + ", ".join(PRESETS), 2)
-        n, x1, y1, x2, y2 = PRESETS[a[1]]; c["areas"].append({"name": n, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "on": True}); save_conf(c); ok(f"'{n}' adicionada.")
+        n, x1, y1, x2, y2 = PRESETS[a[1]]; c["areas"].append({"name": n, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "on": True}); save_conf(c); ok(t(f"'{n}' adicionada.", f"'{n}' added."))
     elif sub == "del":
         try: c["areas"].pop(int(a[1]) - 1)
-        except Exception: die("use: area del N", 2)
-        save_conf(c); ok("removida.")
-    elif sub == "clear": c["areas"] = []; save_conf(c); ok("todas as áreas removidas.")
-    elif sub in ("on", "off"): c["filter"] = sub == "on"; save_conf(c); ok(f"filtro por área {'LIGADO' if c['filter'] else 'DESLIGADO'} (vale no próximo 'touch-ctl on').")
+        except Exception: die(t("use: area del N", "usage: area del N"), 2)
+        save_conf(c); ok(t("removida.", "removed."))
+    elif sub == "clear": c["areas"] = []; save_conf(c); ok(t("todas as áreas removidas.", "all areas removed."))
+    elif sub in ("on", "off"): c["filter"] = sub == "on"; save_conf(c); ok(t(f"filtro por área {'LIGADO' if c['filter'] else 'DESLIGADO'} (vale no próximo 'touch-ctl on').", f"area filter {'ON' if c['filter'] else 'OFF'} (takes effect on the next 'touch-ctl on')."))
     elif sub == "mode":
         if len(a) < 2 or a[1] not in ("down", "strict"): die("area mode down|strict", 2)
-        c["mode"] = a[1]; save_conf(c); ok(f"modo {a[1]}")
+        c["mode"] = a[1]; save_conf(c); ok(t(f"modo {a[1]}", f"mode {a[1]}"))
     elif sub == "learn":
         secs = int(a[a.index("--time") + 1]) if "--time" in a else 20
-        return cmd_learn(t, secs, "--paint" in a, "--save" in a)
+        return cmd_learn(tc, secs, "--paint" in a, "--save" in a)
     elif sub == "list":
-        if not c["areas"]: info("nenhuma área. Ex.: touch-ctl area preset foto   |   touch-ctl area learn")
+        if not c["areas"]: info(t("nenhuma área. Ex.: touch-ctl area preset foto   |   touch-ctl area learn", "no areas. E.g.: touch-ctl area preset foto   |   touch-ctl area learn"))
         for n, x in enumerate(c["areas"], 1): print(f"{n}. {x.get('name', '')}: x {x['x1']:.0f}-{x['x2']:.0f}%  y {x['y1']:.0f}-{x['y2']:.0f}%  {'on' if x.get('on', True) else 'off'}")
         for l in minimap(24, 12, active_areas(c)): print("   " + l)
-        info(f"filtro {'ligado' if c['filter'] else 'desligado'} · modo {c['mode']}")
+        info(t(f"filtro {'ligado' if c['filter'] else 'desligado'} · modo {c['mode']}", f"filter {'on' if c['filter'] else 'off'} · mode {c['mode']}"))
     else: die("area: add|preset|del|clear|on|off|mode|learn|list", 2)
     return 0
 
@@ -901,38 +928,39 @@ def read_key(timeout):
     return {"[A": "UP", "[B": "DOWN", "[C": "RIGHT", "[D": "LEFT", "[H": "HOME", "[F": "END", "[5~": "PGUP", "[6~": "PGDN", "OH": "HOME", "OF": "END"}.get(seq, "")
 
 class Panel:
-    TABS = ["Painel", "Áreas", "Detalhes", "Log", "Ajuda"]
-    def __init__(self, t):
-        self.t, self.tab, self.sel, self.msg, self.scroll = t, 0, 0, "", 0
+    TAB_IDS = ["painel", "areas", "detalhes", "log", "ajuda"]   # ids internos (não traduzir)
+    TABS = [t("Painel", "Panel"), t("Áreas", "Areas"), t("Detalhes", "Details"), "Log", t("Ajuda", "Help")]
+    def __init__(self, tc):
+        self.t, self.tab, self.sel, self.msg, self.scroll = tc, 0, 0, "", 0
         self.info, self.infot, self.edit, self.resize, self.asel = None, 0, False, False, 0
         self.reader, self.conf, self.ssh = None, load_conf(), bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
         self.learn = None
-        self.actions = [("Desativar touch (30 s, volta sozinho)", "d30"), ("Desativar touch (até eu ativar)", "doff"), ("Ativar touch", "on"),
-                        ("Teste do bloqueio por área (30 s)", "atest"), ("Bloqueio por área: alternar", "atog"), ("Aprender área do ghost touch (20 s)", "learn"),
-                        ("Reparar nó /dev/input", "repair"), ("Sair", "quit")]
+        self.actions = [(t("Desativar touch (30 s, volta sozinho)", "Disable touch (30 s, comes back on its own)"), "d30"), (t("Desativar touch (até eu ativar)", "Disable touch (until I enable it)"), "doff"), (t("Ativar touch", "Enable touch"), "on"),
+                        (t("Teste do bloqueio por área (30 s)", "Area blocking test (30 s)"), "atest"), (t("Bloqueio por área: alternar", "Area blocking: toggle"), "atog"), (t("Aprender área do ghost touch (20 s)", "Learn ghost touch area (20 s)"), "learn"),
+                        (t("Reparar nó /dev/input", "Repair /dev/input node"), "repair"), (t("Sair", "Quit"), "quit")]
     def say(self, m): self.msg = m
     def call(self, fn, *a):
         buf = io.StringIO()
         try:
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf): fn(*a)
         except Die as e: buf.write(str(e))
-        except Exception as e: buf.write(f"erro: {e}")
+        except Exception as e: buf.write(t(f"erro: {e}", f"error: {e}"))
         lines = [ANSI.sub("", l) for l in buf.getvalue().splitlines() if l.strip()]
         self.say(lines[-1] if lines else "ok"); self.info = None
     def act(self, a):
-        t = self.t
-        if a == "d30": self.call(cmd_off, t, "grab", 30)
+        tc = self.t
+        if a == "d30": self.call(cmd_off, tc, "grab", 30)
         elif a == "doff":
             if not self.ssh and not self.confirm:
-                self.confirm = True; self.say("Você está na tela do celular: sem touch não dá para apertar nada! Enter de novo = confirmar"); return
-            self.confirm = False; self.call(cmd_off, t)
-        elif a == "on": self.call(cmd_on, t)
+                self.confirm = True; self.say(t("Você está na tela do celular: sem touch não dá para apertar nada! Enter de novo = confirmar", "You are on the phone screen: without touch you can't press anything! Press Enter again to confirm")); return
+            self.confirm = False; self.call(cmd_off, tc)
+        elif a == "on": self.call(cmd_on, tc)
         elif a == "atest":
-            if not active_areas(self.conf): self.say("Crie uma área primeiro (aba Áreas)."); return
-            self.call(lambda: (stop_daemon(), start_daemon(t, "filter", 30)[1] or print("Filtro por área ligado por 30 s.")))
-        elif a == "atog": self.conf["filter"] = not self.conf["filter"]; save_conf(self.conf); self.say("Filtro por área " + ("LIGADO" if self.conf["filter"] else "DESLIGADO") + " (aplique com 'Ativar touch').")
+            if not active_areas(self.conf): self.say(t("Crie uma área primeiro (aba Áreas).", "Create an area first (Areas tab).")); return
+            self.call(lambda: (stop_daemon(), start_daemon(tc, "filter", 30)[1] or print(t("Filtro por área ligado por 30 s.", "Area filter on for 30 s."))))
+        elif a == "atog": self.conf["filter"] = not self.conf["filter"]; save_conf(self.conf); self.say(t("Filtro por área " + ("LIGADO" if self.conf["filter"] else "DESLIGADO") + " (aplique com 'Ativar touch').", "Area filter " + ("ON" if self.conf["filter"] else "OFF") + " (apply with 'Enable touch')."))
         elif a == "learn": self.learn = {"t0": now(), "samples": [], "dots": []}; self.stop_reader()
-        elif a == "repair": self.call(lambda: print("nó OK" if repair(t) else "o Android não reabriu; reinicie"))
+        elif a == "repair": self.call(lambda: print(t("nó OK", "node OK") if repair(tc) else t("o Android não reabriu; reinicie", "Android did not reopen it; reboot")))
         elif a == "quit": raise SystemExit
     confirm = False
     def stop_reader(self):
@@ -959,42 +987,45 @@ class Panel:
             if el >= 20:
                 rects = cluster(self.learn["samples"]); n = len(self.learn["samples"]); self.learn = None
                 if rects:
-                    for r in rects: self.conf["areas"].append({"name": "aprendida", **{k: r[k] for k in ("x1", "y1", "x2", "y2")}, "on": True})
-                    save_conf(self.conf); self.say(f"{n} toques → {len(rects)} área(s) salvas (aba Áreas). Aplique em 'Ativar touch'.")
-                else: self.say("nenhum toque fantasma captado.")
+                    for r in rects: self.conf["areas"].append({"name": t("aprendida", "learned"), **{k: r[k] for k in ("x1", "y1", "x2", "y2")}, "on": True})
+                    save_conf(self.conf); self.say(t(f"{n} toques → {len(rects)} área(s) salvas (aba Áreas). Aplique em 'Ativar touch'.", f"{n} touches → {len(rects)} area(s) saved (Areas tab). Apply under 'Enable touch'."))
+                else: self.say(t("nenhum toque fantasma captado.", "no phantom touch captured."))
             else:
-                L.append(f"{C_B}APRENDENDO{C_N} {20 - int(el)} s  (não encoste na tela; ou esfregue na região ruim)  amostras: {len(self.learn['samples'])}")
+                L.append(t(f"{C_B}APRENDENDO{C_N} {20 - int(el)} s  (não encoste na tela; ou esfregue na região ruim)  amostras: {len(self.learn['samples'])}",
+                           f"{C_B}LEARNING{C_N} {20 - int(el)} s  (do not touch the screen; or rub the bad region)  samples: {len(self.learn['samples'])}"))
                 return L + minimap(min(30, w - 4), min(16, h - 4), self.conf["areas"], dots, heat=self.learn["samples"][-400:])
-        if self.TABS[self.tab] == "Painel":
+        if self.TAB_IDS[self.tab] == "painel":
             sec = dict((n, dict(r)) for n, r in sections(i))
-            rs = sec["Resumo"]
+            rs = sec[t("Resumo", "Summary")]
             col = C_G if i["state"] in ("ativo", "filtrado") else C_R
-            L += [f" Touch   {col}{C_B}{rs['Touch']}{C_N}", f" Tela    {rs['Tela']}", f" Carga   {rs['Carga']}", f" Daemon  {rs['Daemon']}"]
-            if i["daemon"] and i["daemon"].get("until"): L.append(f" {C_Y}volta sozinho em {max(0, int(i['daemon']['until'] - now()))} s{C_N}")
-            if node_present(self.t) and not i["holders"] and i["state"] == "ativo": L.append(f" {C_R}Android não lê o nó! Use 'Reparar'.{C_N}")
+            L += [f" Touch   {col}{C_B}{rs['Touch']}{C_N}", t(" Tela    ", " Screen  ") + rs[t("Tela", "Screen")], t(" Carga   ", " Charge  ") + rs[t("Carga", "Charge")], f" Daemon  {rs['Daemon']}"]
+            if i["daemon"] and i["daemon"].get("until"): L.append(t(f" {C_Y}volta sozinho em {max(0, int(i['daemon']['until'] - now()))} s{C_N}", f" {C_Y}comes back on its own in {max(0, int(i['daemon']['until'] - now()))} s{C_N}"))
+            if node_present(self.t) and not i["holders"] and i["state"] == "ativo": L.append(t(f" {C_R}Android não lê o nó! Use 'Reparar'.{C_N}", f" {C_R}Android is not reading the node! Use 'Repair'.{C_N}"))
             L.append("")
             mm = minimap(min(22, w // 2 - 2), min(12, max(6, h - 14)), active_areas(self.conf), dots)
             acts = [(("▶ " if n == self.sel else "  ") + (C_B if n == self.sel else "") + a[0] + C_N) for n, a in enumerate(self.actions)]
             if w >= 70:
                 for k in range(max(len(mm), len(acts))): L.append((mm[k] if k < len(mm) else " " * len(mm[0])) + "  " + (acts[k] if k < len(acts) else ""))
             else: L += acts + mm
-        elif self.TABS[self.tab] == "Áreas":
+        elif self.TAB_IDS[self.tab] == "areas":
             A = self.conf["areas"]; self.asel = min(self.asel, max(0, len(A) - 1))
-            L.append(f" Filtro {'LIGADO' if self.conf['filter'] else 'desligado'} · modo {self.conf['mode']} · uinput {'ok' if i['uinput'] else 'AUSENTE'}")
+            L.append(t(f" Filtro {'LIGADO' if self.conf['filter'] else 'desligado'} · modo {self.conf['mode']} · uinput {'ok' if i['uinput'] else 'AUSENTE'}",
+                       f" Filter {'ON' if self.conf['filter'] else 'off'} · mode {self.conf['mode']} · uinput {'ok' if i['uinput'] else 'MISSING'}"))
             for n, a in enumerate(A): L.append(("▶ " if n == self.asel else "  ") + f"{n + 1}. {a.get('name', '')} x {a['x1']:.0f}-{a['x2']:.0f}% y {a['y1']:.0f}-{a['y2']:.0f}% {'on' if a.get('on', True) else 'off'}")
-            if not A: L.append("  (vazio) n = nova área · p = preset da foto")
-            L.append(f" {'EDITANDO ' + ('(tamanho)' if self.resize else '(posição)') if self.edit else 'Enter edita · Espaço liga/desliga · n nova · p preset foto · x apaga · m modo'}")
+            if not A: L.append(t("  (vazio) n = nova área · p = preset da foto", "  (empty) n = new area · p = photo preset"))
+            L.append(t(f" {'EDITANDO ' + ('(tamanho)' if self.resize else '(posição)') if self.edit else 'Enter edita · Espaço liga/desliga · n nova · p preset foto · x apaga · m modo'}",
+                       f" {'EDITING ' + ('(size)' if self.resize else '(position)') if self.edit else 'Enter edits · Space on/off · n new · p photo preset · x delete · m mode'}"))
             L += minimap(min(30, w - 4), min(16, h - len(L) - 3), [a for a in A if a.get("on", True)], dots, sel=self.asel)
-        elif self.TABS[self.tab] == "Detalhes":
+        elif self.TAB_IDS[self.tab] == "detalhes":
             for title, rows in sections(i):
                 L.append(f"{C_B}{C_C}{title}{C_N}"); L += [f"  {C_D}{k}{C_N} {v}" for k, v in rows]
             L = L[self.scroll:]
-        elif self.TABS[self.tab] == "Log":
-            L = [" " + l for l in (rd(LOG_FILE, 200000) or "(sem log)").splitlines()[-(h - 1):]]
+        elif self.TAB_IDS[self.tab] == "log":
+            L = [" " + l for l in (rd(LOG_FILE, 200000) or t("(sem log)", "(no log)")).splitlines()[-(h - 1):]]
         else:
-            L = [" ←/→ ou TAB   trocar de aba", " ↑/↓ Enter     escolher / executar", " ESC ou q      sair", " HOME/END PGUP/PGDN  rolar Detalhes",
-                 " Espaço        liga/desliga área", " Failsafe: segure Vol+ e Vol- por 3 s para soltar o touch",
-                 " Atalho: touch-ctl on (SSH) religa tudo", "", " Desativar permanente só é seguro por SSH;", " na tela do celular use os 30 s."]
+            L = [t(" ←/→ ou TAB   trocar de aba", " ←/→ or TAB   switch tab"), t(" ↑/↓ Enter     escolher / executar", " ↑/↓ Enter     choose / run"), t(" ESC ou q      sair", " ESC or q      quit"), t(" HOME/END PGUP/PGDN  rolar Detalhes", " HOME/END PGUP/PGDN  scroll Details"),
+                 t(" Espaço        liga/desliga área", " Space         area on/off"), t(" Failsafe: segure Vol+ e Vol- por 3 s para soltar o touch", " Failsafe: hold Vol+ and Vol- for 3 s to release the touch"),
+                 t(" Atalho: touch-ctl on (SSH) religa tudo", " Shortcut: touch-ctl on (SSH) turns everything back on"), "", t(" Desativar permanente só é seguro por SSH;", " Permanent disable is only safe over SSH;"), t(" na tela do celular use os 30 s.", " on the phone's own screen use the 30 s.")]
         return L
     def draw(self):
         w, h = os.get_terminal_size(); self.refresh()
@@ -1003,17 +1034,17 @@ class Panel:
         out = ["\033[H\033[2J", f"{C_C}touch-ctl {VERSION}{C_N}  {tabs}\n", *[l + "\n" for l in body]]
         sys.stdout.write("".join(out) + f"\033[{h};1H{C_Y}{self.msg[:w - 1]}{C_N}"); sys.stdout.flush()
     def key(self, k):
-        tab = self.TABS[self.tab]
+        tab = self.TAB_IDS[self.tab]
         if k in ("UP", "DOWN", "LEFT", "RIGHT", "\t"): self.confirm = False
         if k in ("q", "ESC") and not self.edit: raise SystemExit
         if k == "ESC": self.edit = False; return
         if k in ("\t", "RIGHT") and not self.edit: self.tab = (self.tab + 1) % len(self.TABS); self.scroll = 0; return
         if k == "LEFT" and not self.edit: self.tab = (self.tab - 1) % len(self.TABS); self.scroll = 0; return
-        if tab == "Painel":
+        if tab == "painel":
             if k == "UP": self.sel = (self.sel - 1) % len(self.actions)
             elif k == "DOWN": self.sel = (self.sel + 1) % len(self.actions)
             elif k in ("\r", "\n"): self.act(self.actions[self.sel][1])
-        elif tab == "Áreas":
+        elif tab == "areas":
             A = self.conf["areas"]
             if self.edit and A:
                 a = A[self.asel]; d = {"LEFT": (-2, 0), "RIGHT": (2, 0), "UP": (0, -2), "DOWN": (0, 2)}.get(k)
@@ -1022,17 +1053,17 @@ class Panel:
                     a["x1"] += dx; a["x2"] += dx; a["y1"] += dy; a["y2"] += dy
                 elif d: a["x2"] = max(a["x1"] + 2, min(100, a["x2"] + d[0])); a["y2"] = max(a["y1"] + 2, min(100, a["y2"] + d[1]))
                 if k == "\t": self.resize = not self.resize
-                if k in ("\r", "\n"): self.edit = False; save_conf(self.conf); self.say("área salva (aplique em 'Ativar touch').")
+                if k in ("\r", "\n"): self.edit = False; save_conf(self.conf); self.say(t("área salva (aplique em 'Ativar touch').", "area saved (apply under 'Enable touch')."))
                 return
             if k == "UP": self.asel = max(0, self.asel - 1)
             elif k == "DOWN": self.asel = min(len(A) - 1, self.asel + 1)
             elif k in ("\r", "\n") and A: self.edit = True; self.resize = False
             elif k == " " and A: A[self.asel]["on"] = not A[self.asel].get("on", True); save_conf(self.conf)
-            elif k == "n": A.append({"name": "nova", "x1": 40, "y1": 40, "x2": 60, "y2": 60, "on": True}); self.asel = len(A) - 1; save_conf(self.conf)
+            elif k == "n": A.append({"name": t("nova", "new"), "x1": 40, "y1": 40, "x2": 60, "y2": 60, "on": True}); self.asel = len(A) - 1; save_conf(self.conf)
             elif k == "p": n, x1, y1, x2, y2 = PRESETS["foto"]; A.append({"name": n, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "on": True}); save_conf(self.conf)
             elif k == "x" and A: A.pop(self.asel); save_conf(self.conf)
             elif k == "m": self.conf["mode"] = "strict" if self.conf["mode"] == "down" else "down"; save_conf(self.conf)
-        elif tab == "Detalhes":
+        elif tab == "detalhes":
             self.scroll = max(0, self.scroll + {"DOWN": 1, "UP": -1, "PGDN": 10, "PGUP": -10, "HOME": -9999}.get(k, 0))
     def run(self):
         fd = sys.stdin.fileno(); old = termios.tcgetattr(fd)
@@ -1050,7 +1081,8 @@ class Panel:
             except OSError: pass
 
 # ---------- boot, log, ajuda, main ----------
-HELP = f"""{APP} {VERSION} — touchscreen on/off, bloqueio por área e painel
+HELP = t(
+f"""{APP} {VERSION} — touchscreen on/off, bloqueio por área e painel
 
   off [--method auto|grab|node]   desativa o touch (daemon; volta sozinho se ele cair)
   on [--raw]                      ativa (com áreas bloqueadas se houver; --raw = touch inteiro)
@@ -1064,30 +1096,49 @@ HELP = f"""{APP} {VERSION} — touchscreen on/off, bloqueio por área e painel
   boot on|off                     hook Magisk: religa o FILTRO no boot (nunca o bloqueio total)
   log                             log do daemon
   --name NOME                     se o touch não se chama "{TOUCH_NAME}"
+  --lang en|pt                    idioma das mensagens (padrão: pt; ou HL_LANG=en)
 Emergência: segure Vol+ e Vol- por 3 s · ou: touch /data/local/tmp/touch-ctl.disable
-"""
+""",
+f"""{APP} {VERSION} — touchscreen on/off, per-area blocking and panel
+
+  off [--method auto|grab|node]   disables the touch (daemon; it comes back by itself if it dies)
+  on [--raw]                      enables it (with blocked areas if any; --raw = whole touch)
+  toggle | status                 toggle | show (exit 0 = active)
+  -v, info [--json]               everything: screen/sleep, charge, driver, IRQ, who opens the node...
+  panel                           interactive panel (arrows/Enter/TAB/ESC)
+  test [S]                        disables for S seconds (default 15) and comes back by itself
+  repair                          recreates the /dev/input/eventN node (if Android lost the touch)
+  area add X1 Y1 X2 Y2 [--name N] | preset foto|direita|topo|esquerda|base | list | del N | clear
+       on|off | mode down|strict | learn [--time S] [--paint] [--save]
+       (presets: foto=photo, direita=right, topo=top, esquerda=left, base=bottom)
+  boot on|off                     Magisk hook: re-enables the FILTER at boot (never the full block)
+  log                             daemon log
+  --name NAME                     if the touch is not called "{TOUCH_NAME}"
+  --lang en|pt                    message language (default: pt; or HL_LANG=en)
+Emergency: hold Vol+ and Vol- for 3 s · or: touch /data/local/tmp/touch-ctl.disable
+""")
 def cmd_boot(on):
     if on:
         os.makedirs(os.path.dirname(BOOT_HOOK), exist_ok=True)
         with open(BOOT_HOOK, "w") as f:
-            f.write(f"#!/system/bin/sh\n# touch-ctl: religa o filtro de área no boot. Sempre exit 0.\n(\n  while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 3; done; sleep 20\n"
+            f.write(f"#!/system/bin/sh\n# touch-ctl: religa o filtro de área no boot. Sempre exit 0.\n(\n  while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 3; done; sleep 20\n"  # i18n-ok
                     f"  [ -e {KILL_FILE} ] && exit 0\n  {sys.executable} {os.path.realpath(sys.argv[0])} on >>/data/local/tmp/touch-ctl-boot.log 2>&1\n) &\nexit 0\n")
-        os.chmod(BOOT_HOOK, 0o755); ok(f"hook criado em {BOOT_HOOK}")
+        os.chmod(BOOT_HOOK, 0o755); ok(t(f"hook criado em {BOOT_HOOK}", f"hook created at {BOOT_HOOK}"))
     else:
-        try: os.unlink(BOOT_HOOK); ok("hook removido.")
-        except OSError: info("não havia hook.")
+        try: os.unlink(BOOT_HOOK); ok(t("hook removido.", "hook removed."))
+        except OSError: info(t("não havia hook.", "there was no hook."))
     return 0
 
 def main(argv):
     base = os.path.basename(sys.argv[0])
-    act = {"touch-off": "off", "desativar-touch": "off", "touch-on": "on", "ativar-touch": "on", "touch-status": "status"}.get(base)
+    act = {"touch-off": "off", "desativar-touch": "off", "touch-on": "on", "ativar-touch": "on", "touch-status": "status"}.get(base)  # i18n-ok
     a = list(argv); name = None; method = "auto"; raw = False
     if "--daemon" in a:
         g = lambda k: a[a.index(k) + 1]
         return daemon_main(g("--event"), g("--mode"), float(g("--until")), int(g("--ready-fd")))
     for flag in ("--name", "--method"):
         if flag in a:
-            i = a.index(flag); v = a[i + 1] if i + 1 < len(a) else die(f"{flag} precisa de valor", 2); del a[i:i + 2]
+            i = a.index(flag); v = a[i + 1] if i + 1 < len(a) else die(t(f"{flag} precisa de valor", f"{flag} needs a value"), 2); del a[i:i + 2]
             if flag == "--name": name = v
             else: method = v
     if "--raw" in a: a.remove("--raw"); raw = True
@@ -1095,22 +1146,22 @@ def main(argv):
     if not a or a[0] in ("-h", "--help", "help"): print(HELP); return 0 if a or act is None else 2
     cmd = {"-v": "info", "--verbose": "info", "painel": "panel", "ativar": "on", "desativar": "off"}.get(a[0], a[0])
     rest = a[1:]
-    if cmd not in ("off", "on", "toggle", "status", "info", "panel", "test", "repair", "area", "boot", "log"): print(HELP); die(f"comando desconhecido: {a[0]}", 2)
-    if cmd == "log": print(rd(LOG_FILE, 100000) or "(sem log)"); return 0
+    if cmd not in ("off", "on", "toggle", "status", "info", "panel", "test", "repair", "area", "boot", "log"): print(HELP); die(t(f"comando desconhecido: {a[0]}", f"unknown command: {a[0]}"), 2)
+    if cmd == "log": print(rd(LOG_FILE, 100000) or t("(sem log)", "(no log)")); return 0
     elevate(argv)
     if cmd == "boot": return cmd_boot(bool(rest) and rest[0] == "on")
-    t = find_touch(name)
-    if cmd == "status": return cmd_status(t)
-    if cmd == "info": return cmd_info(t, "--json" in rest)
-    if cmd == "off": return cmd_off(t, method)
-    if cmd == "on": return cmd_on(t, raw)
-    if cmd == "toggle": return cmd_on(t, raw) if touch_state(t)[0] in ("desativado", "sem-no") else cmd_off(t, method)
-    if cmd == "test": return cmd_test(t, int(rest[0]) if rest else 15)
-    if cmd == "repair": ok("nó OK, o Android o abriu.") if repair(t) else err("o Android não reabriu o nó; reinicie."); return 0
-    if cmd == "area": return cmd_area(t, rest)
+    tc = find_touch(name)
+    if cmd == "status": return cmd_status(tc)
+    if cmd == "info": return cmd_info(tc, "--json" in rest)
+    if cmd == "off": return cmd_off(tc, method)
+    if cmd == "on": return cmd_on(tc, raw)
+    if cmd == "toggle": return cmd_on(tc, raw) if touch_state(tc)[0] in ("desativado", "sem-no") else cmd_off(tc, method)
+    if cmd == "test": return cmd_test(tc, int(rest[0]) if rest else 15)
+    if cmd == "repair": ok(t("nó OK, o Android o abriu.", "node OK, Android opened it.")) if repair(tc) else err(t("o Android não reabriu o nó; reinicie.", "Android did not reopen the node; reboot.")); return 0
+    if cmd == "area": return cmd_area(tc, rest)
     if cmd == "panel":
-        if not sys.stdin.isatty(): die("o painel precisa de um terminal.", 2)
-        Panel(t).run(); return 0
+        if not sys.stdin.isatty(): die(t("o painel precisa de um terminal.", "the panel needs a terminal."), 2)
+        Panel(tc).run(); return 0
 
 if __name__ == "__main__":
     try: sys.exit(main(sys.argv[1:]) or 0)

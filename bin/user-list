@@ -21,11 +21,35 @@ Exemplos:
 
 import argparse
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+
+# ---- i18n: pt (padrão) / en ---------------------------------------------------
+# Idioma: --lang en|pt (em qualquer posição), ou HL_LANG=en|pt. Padrão: pt.
+def _pick_lang():
+    a = sys.argv
+    v = None
+    for i, x in enumerate(a[1:], 1):
+        if x == "--lang" and i + 1 < len(a):
+            v = a[i + 1]; del a[i:i + 2]; break
+        if x.startswith("--lang="):
+            v = x.split("=", 1)[1]; del a[i]; break
+    if v is None:
+        v = os.environ.get("HL_LANG", "")
+    return "en" if v.strip().lower().startswith("en") else "pt"
+
+LANG_ = _pick_lang()
+os.environ["HL_LANG"] = LANG_      # repassa ao reexecutar como root / subprocessos
+
+
+def t(pt, en):
+    """Texto bilíngue: devolve `en` só com --lang en / HL_LANG=en."""
+    return en if LANG_ == "en" else pt
+# -------------------------------------------------------------------------------
 
 try:
     from rich import box
@@ -34,7 +58,8 @@ try:
     from rich.table import Table
     from rich.text import Text
 except ImportError:
-    sys.exit("Biblioteca 'rich' não encontrada. Instale com: pip install rich")
+    sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
+               "Library 'rich' not found. Install it with: pip install rich"))
 
 console = Console(highlight=False)
 
@@ -86,18 +111,18 @@ def run_collect():
         attempts.append(("sem root", ["sh", "-c", SCRIPT]))
     for name, cmd in attempts:
         if shutil.which(cmd[0]) is None:
-            notes.append(f"{name}: não encontrado")
+            notes.append(t(f"{name}: não encontrado", f"{name}: not found"))
             continue
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                   stdin=subprocess.DEVNULL, timeout=60)
         except subprocess.TimeoutExpired:
-            notes.append(f"{name}: tempo esgotado (autorizou no Magisk?)")
+            notes.append(t(f"{name}: tempo esgotado (autorizou no Magisk?)", f"{name}: timed out (did you allow it in Magisk?)"))
             continue
         if proc.returncode == 0 and "package:" in proc.stdout:
             return proc.stdout, name, notes
         why = (proc.stderr or proc.stdout).strip().splitlines()
-        notes.append(f"{name}: {why[0][:70] if why else 'sem saída'}")
+        notes.append(f"{name}: {why[0][:70] if why else t('sem saída', 'no output')}")
     return None, None, notes
 
 
@@ -189,22 +214,22 @@ def render(rows, all_users, method, notes, args):
     mem = sum(u["rss_kb"] for u in all_users.values())
     summary = Text()
     summary.append(f"{total} UIDs", style="bold cyan")
-    summary.append(f"  •  {n_user} de apps seus  •  {n_sys} de sistema  •  ")
-    summary.append(f"{n_dis} desativado(s)", style="red" if n_dis else "dim")
-    summary.append(f"  •  {n_run} rodando ({fmt_mb(mem)})")
+    summary.append(t(f"  •  {n_user} de apps seus  •  {n_sys} de sistema  •  ", f"  •  {n_user} yours (apps)  •  {n_sys} system  •  "))
+    summary.append(t(f"{n_dis} desativado(s)", f"{n_dis} disabled"), style="red" if n_dis else "dim")
+    summary.append(t(f"  •  {n_run} rodando ({fmt_mb(mem)})", f"  •  {n_run} running ({fmt_mb(mem)})"))
 
-    table = Table(title="[bold cyan]👥 Usuários do Android - Unisoc Lab[/bold cyan]", box=box.ROUNDED,
+    table = Table(title=t("[bold cyan]👥 Usuários do Android - Unisoc Lab[/bold cyan]", "[bold cyan]👥 Android Users - Unisoc Lab[/bold cyan]"), box=box.ROUNDED,
                   border_style="bright_black", header_style="bold white")
-    table.add_column("Usuário", style="magenta", no_wrap=True)
+    table.add_column(t("Usuário", "User"), style="magenta", no_wrap=True)
     if wide:
         table.add_column("UID", justify="right", style="dim", no_wrap=True)
-    table.add_column("Pacote", overflow="ellipsis", no_wrap=True, max_width=pkg_w)
+    table.add_column(t("Pacote", "Package"), overflow="ellipsis", no_wrap=True, max_width=pkg_w)
     table.add_column("Proc", justify="right", no_wrap=True)
     table.add_column("RAM", justify="right", no_wrap=True)
 
     for u in rows:
         icon = "🤖" if u["system"] else "📱"
-        first = u["pkgs"][0] if u["pkgs"] else (u["top_proc"] or "(sem pacote)")
+        first = u["pkgs"][0] if u["pkgs"] else (u["top_proc"] or t("(sem pacote)", "(no package)"))
         pkg = Text(shorten(first, pkg_w - (5 if len(u["pkgs"]) > 1 else 0)))
         if len(u["pkgs"]) > 1:
             pkg.append(f" +{len(u['pkgs']) - 1}", style="dim")
@@ -221,37 +246,39 @@ def render(rows, all_users, method, notes, args):
 
     console.print(table)
     console.print(summary)
-    legend = "🤖 sistema  📱 app instalado  ✖ todos os pacotes desativados  +N = outros pacotes no mesmo UID"
+    legend = t("🤖 sistema  📱 app instalado  ✖ todos os pacotes desativados  +N = outros pacotes no mesmo UID",
+               "🤖 system  📱 installed app  ✖ all packages disabled  +N = other packages under the same UID")
     console.print(Text(legend, style="dim"))
     if method == "sem root":
-        console.print(Text("sem root: o Android pode esconder pacotes e processos de outros apps.", style="yellow"))
+        console.print(Text(t("sem root: o Android pode esconder pacotes e processos de outros apps.", "no root: Android may hide packages and processes of other apps."), style="yellow"))
     if len(rows) != total:
-        console.print(Text(f"mostrando {len(rows)} de {total} (filtros ativos)", style="dim"))
+        console.print(Text(t(f"mostrando {len(rows)} de {total} (filtros ativos)", f"showing {len(rows)} of {total} (filters active)"), style="dim"))
 
 
 def render_error(notes):
-    body = Text("\n".join(f"❌ {n}" for n in notes) or "sem detalhes")
-    body.append("\n\nAbra o Magisk > Superuser e conceda acesso ao Termux. Teste: su -c id", style="yellow")
-    console.print(Panel(body, title="[bold red]Não consegui listar os usuários[/bold red]",
+    body = Text("\n".join(f"❌ {n}" for n in notes) or t("sem detalhes", "no details"))
+    body.append(t("\n\nAbra o Magisk > Superuser e conceda acesso ao Termux. Teste: su -c id", "\n\nOpen Magisk > Superuser and grant access to Termux. Test: su -c id"), style="yellow")
+    console.print(Panel(body, title=t("[bold red]Não consegui listar os usuários[/bold red]", "[bold red]Could not list the users[/bold red]"),
                         border_style="red", expand=False))
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="user-list", description="Lista os usuários/UIDs do Android com pacotes, processos e RAM.")
-    p.add_argument("-3", "--user-apps", action="store_true", help="só apps instalados por você")
-    p.add_argument("-s", "--system-apps", action="store_true", help="só UIDs de sistema")
-    p.add_argument("-d", "--disabled", action="store_true", help="só UIDs com pacotes desativados")
-    p.add_argument("-r", "--running", action="store_true", help="só quem tem processos rodando agora")
-    p.add_argument("-f", "--filter", metavar="TEXTO", help="filtra por usuário, pacote ou processo")
-    p.add_argument("--sort", choices=["uid", "name", "mem", "procs"], default="uid", help="ordenação (padrão: uid)")
-    p.add_argument("--top", type=int, metavar="N", help="mostra só os N primeiros")
-    p.add_argument("--json", action="store_true", help="saída JSON (para scripts)")
+    p = argparse.ArgumentParser(prog="user-list", description=t("Lista os usuários/UIDs do Android com pacotes, processos e RAM.", "Lists Android users/UIDs with packages, processes and RAM."))
+    p.add_argument("-3", "--user-apps", action="store_true", help=t("só apps instalados por você", "only apps you installed"))
+    p.add_argument("-s", "--system-apps", action="store_true", help=t("só UIDs de sistema", "only system UIDs"))
+    p.add_argument("-d", "--disabled", action="store_true", help=t("só UIDs com pacotes desativados", "only UIDs with disabled packages"))
+    p.add_argument("-r", "--running", action="store_true", help=t("só quem tem processos rodando agora", "only those with running processes"))
+    p.add_argument("-f", "--filter", metavar=t("TEXTO", "TEXT"), help=t("filtra por usuário, pacote ou processo", "filter by user, package or process"))
+    p.add_argument("--sort", choices=["uid", "name", "mem", "procs"], default="uid", help=t("ordenação (padrão: uid)", "sort order (default: uid)"))
+    p.add_argument("--top", type=int, metavar="N", help=t("mostra só os N primeiros", "show only the first N"))
+    p.add_argument("--json", action="store_true", help=t("saída JSON (para scripts)", "JSON output (for scripts)"))
+    p.add_argument("--lang", choices=("pt", "en"), help=t("idioma das mensagens (padrão: pt; ou HL_LANG=en)", "message language (default: pt; or HL_LANG=en)"))
     args = p.parse_args(argv)
 
     text, method, notes = run_collect()
     if text is None:
         if args.json:
-            print(json.dumps({"error": "falha ao coletar", "attempts": notes}, ensure_ascii=False))
+            print(json.dumps({"error": t("falha ao coletar", "failed to collect"), "attempts": notes}, ensure_ascii=False))
         else:
             render_error(notes)
         return 1
@@ -263,7 +290,7 @@ def main(argv=None):
             for u in rows]}, ensure_ascii=False, indent=2))
         return 0
     if not rows:
-        console.print("[yellow]Nenhum usuário com esses filtros.[/yellow]")
+        console.print(t("[yellow]Nenhum usuário com esses filtros.[/yellow]", "[yellow]No users match these filters.[/yellow]"))
         return 0
     render(rows, users, method, notes, args)
     return 0
