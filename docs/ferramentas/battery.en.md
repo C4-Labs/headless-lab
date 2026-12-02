@@ -4,7 +4,9 @@ Battery monitor with progress bar, temperature, health, cycles, signed current,
 and live mode (`--watch`). Shows what it can **without root** and fills in the
 fields that need root.
 
-<p align="center"><img src="../img/battery.png" alt="battery" width="70%"></p>
+<div markdown="1" style="text-align:center">
+![battery](../img/battery.en.png){ width="70%" }
+</div>
 
 *Real captures from the device.*
 

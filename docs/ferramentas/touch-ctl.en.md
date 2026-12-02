@@ -15,20 +15,19 @@ Reversibly enable and disable the touchscreen. Built for devices with a cracked 
 
 ### The panel (`touch-ctl panel`)
 
-<p align="center">
-  <img src="../img/touch-ctl-painel.en.png" alt="touch-ctl panel: Panel tab with touch, screen and charge state and the menu" width="46%">
-  &nbsp;
-  <img src="../img/touch-ctl-areas.en.png" alt="touch-ctl panel: Areas tab with the proportional map" width="46%">
-</p>
+<div markdown="1" style="text-align:center">
+![touch-ctl panel: Panel tab with touch, screen and charge state and the menu](../img/touch-ctl-painel.en.png){ width="46%" }
+![touch-ctl panel: Areas tab with the proportional map](../img/touch-ctl-areas.en.png){ width="46%" }
+</div>
 
 - **Panel:** touch, screen and charge state, plus the menu (disable for 30 s, until I enable it, enable, area-blocking test, learn the *ghost touch*, repair the node).
 - **Areas:** the blocked rectangle is drawn on a map **in the touch panel's aspect ratio**. It is an **approximate** preview (a terminal character is bigger than a pixel), so the `≈ touch pixels` line shows the real values.
 
 ### Editing an area, step by step
 
-<p align="center">
-  <img src="../img/touch-ctl-areas.en.gif" alt="GIF: edit an area with the arrows, type coordinates in % and cancel with ESC" width="60%">
-</p>
+<div markdown="1" style="text-align:center">
+![GIF: edit an area with the arrows, type coordinates in % and cancel with ESC](../img/touch-ctl-areas.en.gif){ width="60%" }
+</div>
 
 1. `Enter` starts editing (arrows move; `TAB` switches between position and size).
 2. `c` opens the **x1 y1 x2 y2 in %** line (e.g. `10 20 60 80`) and the map follows as you type.
@@ -36,19 +35,18 @@ Reversibly enable and disable the touchscreen. Built for devices with a cracked 
 
 ### Details and help
 
-<p align="center">
-  <img src="../img/touch-ctl-detalhes.en.png" alt="touch-ctl panel: Details tab with summary, device, screen, power and battery" width="46%">
-  &nbsp;
-  <img src="../img/touch-ctl-ajuda.en.png" alt="touch-ctl panel: Help tab" width="46%">
-</p>
+<div markdown="1" style="text-align:center">
+![touch-ctl panel: Details tab with summary, device, screen, power and battery](../img/touch-ctl-detalhes.en.png){ width="46%" }
+![touch-ctl panel: Help tab](../img/touch-ctl-ajuda.en.png){ width="46%" }
+</div>
 
 The **Details** tab scrolls with <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>PgUp</kbd>/<kbd>PgDn</kbd> and <kbd>HOME</kbd>/<kbd>END</kbd> and shows "lines X-Y of N". It is the same information as `touch-ctl -v`.
 
 ### Command line
 
-<p align="center">
-  <img src="../img/touch-ctl-status.en.png" alt="touch-ctl status" width="60%">
-</p>
+<div markdown="1" style="text-align:center">
+![touch-ctl status](../img/touch-ctl-status.en.png){ width="60%" }
+</div>
 
 ## Basic usage
 

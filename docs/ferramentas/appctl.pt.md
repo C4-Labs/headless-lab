@@ -8,9 +8,13 @@ interface do Android (SystemUI, launcher, teclado, barra de navegação).
     Todas as operações usam `pm disable-user` / `pm enable`, que exigem root via
     `su -c` (Magisk) ou `sudo`.
 
-<p align="center"><img src="../img/appctl-apps.png" alt="Lista de apps no appctl" width="70%"></p>
+<div markdown="1" style="text-align:center">
+![Lista de apps no appctl](../img/appctl-apps.png){ width="70%" }
+</div>
 
-<p align="center"><img src="../img/appctl-demo.gif" alt="demo" width="70%"></p>
+<div markdown="1" style="text-align:center">
+![demo](../img/appctl-demo.gif){ width="70%" }
+</div>
 
 *Capturas reais do aparelho.*
 
