@@ -141,6 +141,15 @@ def jsave(path, obj):
 
 # ---------- root ----------
 def is_root(): return os.geteuid() == 0
+def _run_elevated(cmd):
+    """Reexecuta como root. Com a saída num terminal, troca o processo (painel e comandos interativos).
+    Com a saída em arquivo/pipe o root não consegue escrever no nosso arquivo (Magisk/SELinux):
+    então ele escreve num pipe e nós repassamos."""
+    if sys.stdout.isatty(): os.execvp(cmd[0], cmd)
+    sys.stdout.flush()
+    r = subprocess.run(cmd, stdout=subprocess.PIPE)
+    sys.stdout.buffer.write(r.stdout); sys.stdout.buffer.flush()
+    sys.exit(r.returncode)
 def elevate(argv):
     if is_root(): return
     if os.environ.get(GUARD): die(t("não consegui virar root (su/sudo).", "could not become root (su/sudo)."), 3)
@@ -150,8 +159,8 @@ def elevate(argv):
     line = f"{GUARD}=1 {assigns} exec {shlex.join(inner)}"
     for m in ("su", "sudo"):
         if subprocess.run(["sh", "-c", f"command -v {m}"], capture_output=True).returncode: continue
-        if m == "su": os.execvp("su", ["su", "-c", line])
-        os.execvp("sudo", ["sudo", "env", GUARD + "=1", "HL_LANG=" + LANG_, *inner])
+        if m == "su": _run_elevated(["su", "-c", line])
+        _run_elevated(["sudo", "env", GUARD + "=1", "HL_LANG=" + LANG_, *inner])
     die(t("sem root: precisa de su (Magisk) ou sudo.", "no root: needs su (Magisk) or sudo."), 3)
 
 # ---------- descoberta do touch ----------
@@ -819,7 +828,7 @@ def collect_info(tc):
     else: props = []
     return dict(touch=tc, state=s, daemon=d, caps=caps, props=props, holders=fd_holders(path) if node_present(tc) else [],
                 power=parse_power(), battery=parse_battery(), supplies=power_supplies(), knobs=driver_knobs(tc), irq=irq_lines(),
-                uinput=os.path.exists(UINPUT), conf=load_conf(), stats=jload(STATS_FILE, {}), saved=read_state(),
+                uinput=os.path.exists(UINPUT), conf=load_conf(), stats=(jload(STATS_FILE, {}) if d else {}), saved=read_state(),
                 selinux=(run("getenforce", 3).strip() or "?"), kernel=os.uname().release,
                 android=run("getprop ro.build.version.release", 3).strip(), model=run("getprop ro.product.model", 3).strip(),
                 legacy=os.path.exists(LEGACY), kill=os.path.exists(KILL_FILE), devices=list_inputs())
