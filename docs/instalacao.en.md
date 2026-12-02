@@ -50,7 +50,9 @@ cd headless-lab && ./install.sh
 
 The package contains only `bin/`, `install.sh` and `LICENSE`. There is also a `.zip`, each tool attached on its own, and a `SHA256SUMS` file (`sha256sum -c SHA256SUMS`). See them all under [Releases](https://github.com/C4-Labs/headless-lab/releases).
 
-<p align="center"><img src="img/instalar-release.en.png" alt="Installing from the release in Termux" width="70%"></p>
+<div markdown="1" style="text-align:center">
+![Installing from the release in Termux](img/instalar-release.en.png){ width="70%" }
+</div>
 
 *Simulated capture of the real installer.*
 

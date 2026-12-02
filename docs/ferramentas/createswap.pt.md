@@ -7,7 +7,9 @@ Gerenciador de **ZRAM** + **swapfile** com painel de status, simulação
     Lê `/proc/swaps`, `/sys/block/zram*`, grava em `/data/swapfile` e configura
     o ZRAM via sysfs — tudo root via `su -c` ou `sudo`.
 
-<p align="center"><img src="../img/createswap-painel.png" alt="createswap panel" width="70%"></p>
+<div markdown="1" style="text-align:center">
+![createswap panel](../img/createswap-painel.png){ width="70%" }
+</div>
 
 *Capturas reais do aparelho.*
 

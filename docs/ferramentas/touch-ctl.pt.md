@@ -15,20 +15,19 @@ Liga e desliga o touchscreen de forma **reversível**. Feito para aparelhos com 
 
 ### O painel (`touch-ctl panel`)
 
-<p align="center">
-  <img src="../img/touch-ctl-painel.png" alt="touch-ctl panel: aba Painel com estado do touch, tela, carga e menu" width="46%">
-  &nbsp;
-  <img src="../img/touch-ctl-areas.png" alt="touch-ctl panel: aba Áreas com o mapa proporcional" width="46%">
-</p>
+<div markdown="1" style="text-align:center">
+![touch-ctl panel: aba Painel com estado do touch, tela, carga e menu](../img/touch-ctl-painel.png){ width="46%" }
+![touch-ctl panel: aba Áreas com o mapa proporcional](../img/touch-ctl-areas.png){ width="46%" }
+</div>
 
 - **Painel:** estado do touch, da tela e da carga, e o menu (desativar por 30 s, até eu ativar, ativar, teste do bloqueio por área, aprender o *ghost touch*, reparar o nó).
 - **Áreas:** o retângulo bloqueado aparece num mapa **na proporção do painel do touch**. É uma prévia **aproximada** (cada caractere do terminal é maior que um pixel), por isso a linha `≈ pixels do touch` mostra os valores reais.
 
 ### Editando uma área, passo a passo
 
-<p align="center">
-  <img src="../img/touch-ctl-areas.gif" alt="GIF: editar uma área com as setas, digitar coordenadas em % e cancelar com ESC" width="60%">
-</p>
+<div markdown="1" style="text-align:center">
+![GIF: editar uma área com as setas, digitar coordenadas em % e cancelar com ESC](../img/touch-ctl-areas.gif){ width="60%" }
+</div>
 
 1. `Enter` entra no modo de edição (setas movem; `TAB` troca entre posição e tamanho).
 2. `c` abre a linha **x1 y1 x2 y2 em %** (ex.: `10 20 60 80`) e o mapa acompanha enquanto você digita.
@@ -36,19 +35,18 @@ Liga e desliga o touchscreen de forma **reversível**. Feito para aparelhos com 
 
 ### Detalhes e ajuda
 
-<p align="center">
-  <img src="../img/touch-ctl-detalhes.png" alt="touch-ctl panel: aba Detalhes com resumo, dispositivo, tela, energia e bateria" width="46%">
-  &nbsp;
-  <img src="../img/touch-ctl-ajuda.png" alt="touch-ctl panel: aba Ajuda" width="46%">
-</p>
+<div markdown="1" style="text-align:center">
+![touch-ctl panel: aba Detalhes com resumo, dispositivo, tela, energia e bateria](../img/touch-ctl-detalhes.png){ width="46%" }
+![touch-ctl panel: aba Ajuda](../img/touch-ctl-ajuda.png){ width="46%" }
+</div>
 
 A aba **Detalhes** rola com <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>PgUp</kbd>/<kbd>PgDn</kbd> e <kbd>HOME</kbd>/<kbd>END</kbd> e mostra "linhas X-Y de N". É a mesma informação do `touch-ctl -v`.
 
 ### Linha de comando
 
-<p align="center">
-  <img src="../img/touch-ctl-status.png" alt="touch-ctl status" width="60%">
-</p>
+<div markdown="1" style="text-align:center">
+![touch-ctl status](../img/touch-ctl-status.png){ width="60%" }
+</div>
 
 ## Uso básico
 
