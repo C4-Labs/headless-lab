@@ -130,9 +130,14 @@ def jload(path, default):
     except Exception: return default
 def jsave(path, obj):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f: json.dump(obj, f)
-    os.replace(tmp, path)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w") as f: json.dump(obj, f)
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
 
 # ---------- root ----------
 def is_root(): return os.geteuid() == 0
@@ -466,11 +471,21 @@ class Reader:
     def contacts(self): return [self.pct(*p) for p in self.pos.values() if p[0] is not None and p[1] is not None]
     def close(self): os.close(self.fd)
 
+CELL = 0.5      # largura/altura aproximada de uma célula de terminal
+def fit_map(maxw, maxh, aspect=720 / 1600):
+    """(w, h) do interior do mapa, na proporção do painel do touch (aprox.)."""
+    maxw, maxh = max(4, maxw), max(3, maxh)
+    ratio = aspect / CELL                      # colunas por linha
+    h = max(3, min(maxh, int(maxw / ratio)))
+    return min(maxw, max(4, int(h * ratio))), h
+
 def minimap(w, h, areas=(), dots=(), heat=None, sel=None):
     """Mini-tela em texto. dots: [(fx,fy,bloqueado)]; areas em %. Retorna lista de linhas."""
     g = [[" "] * w for _ in range(h)]
     for i, a in enumerate(areas):
-        ch = "▓" if i == sel else "▒"
+        off = not a.get("on", True)
+        if off and i != sel: continue
+        ch = "░" if off else ("▓" if i == sel else "▒")
         for y in range(h):
             for x in range(w):
                 if a["x1"] <= (x + .5) * 100 / w <= a["x2"] and a["y1"] <= (y + .5) * 100 / h <= a["y2"]: g[y][x] = ch
@@ -875,7 +890,7 @@ def cmd_learn(tc, secs, paint, save):
     rects, samples = do_learn(tc, secs, paint)
     if not samples: warn(t("nenhum toque captado. Se o ghost touch for intermitente, aumente o tempo (--time 60).", "no touch captured. If the ghost touch is intermittent, increase the time (--time 60).")); return 1
     ok(t(f"{len(samples)} amostras → {len(rects)} área(s) sugerida(s):", f"{len(samples)} samples → {len(rects)} suggested area(s):"))
-    for l in minimap(40, 20, rects, heat=samples): print("   " + l)
+    for l in minimap(*fit_map(40, 20), rects, heat=samples): print("   " + l)
     for r in rects: print(f"   x {r['x1']:.0f}-{r['x2']:.0f}%  y {r['y1']:.0f}-{r['y2']:.0f}%  " + t(f"({r['hits']} toques)", f"({r['hits']} touches)"))
     if save:
         c = load_conf()
@@ -911,13 +926,13 @@ def cmd_area(tc, a):
     elif sub == "list":
         if not c["areas"]: info(t("nenhuma área. Ex.: touch-ctl area preset foto   |   touch-ctl area learn", "no areas. E.g.: touch-ctl area preset foto   |   touch-ctl area learn"))
         for n, x in enumerate(c["areas"], 1): print(f"{n}. {x.get('name', '')}: x {x['x1']:.0f}-{x['x2']:.0f}%  y {x['y1']:.0f}-{x['y2']:.0f}%  {'on' if x.get('on', True) else 'off'}")
-        for l in minimap(24, 12, active_areas(c)): print("   " + l)
+        for l in minimap(*fit_map(24, 12), active_areas(c)): print("   " + l)
         info(t(f"filtro {'ligado' if c['filter'] else 'desligado'} · modo {c['mode']}", f"filter {'on' if c['filter'] else 'off'} · mode {c['mode']}"))
     else: die("area: add|preset|del|clear|on|off|mode|learn|list", 2)
     return 0
 
 # ---------- painel ----------
-import io, contextlib, termios, tty
+import io, contextlib, termios, tty, tempfile
 ANSI = re.compile(r"\033\[[0-9;]*m")
 def read_key(timeout):
     if not select.select([sys.stdin], [], [], timeout)[0]: return None
@@ -934,11 +949,39 @@ class Panel:
         self.t, self.tab, self.sel, self.msg, self.scroll = tc, 0, 0, "", 0
         self.info, self.infot, self.edit, self.resize, self.asel = None, 0, False, False, 0
         self.reader, self.conf, self.ssh = None, load_conf(), bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
-        self.learn = None
+        self.learn, self.inp, self.backup, self.maxscroll = None, None, None, 0
         self.actions = [(t("Desativar touch (30 s, volta sozinho)", "Disable touch (30 s, comes back on its own)"), "d30"), (t("Desativar touch (até eu ativar)", "Disable touch (until I enable it)"), "doff"), (t("Ativar touch", "Enable touch"), "on"),
                         (t("Teste do bloqueio por área (30 s)", "Area blocking test (30 s)"), "atest"), (t("Bloqueio por área: alternar", "Area blocking: toggle"), "atog"), (t("Aprender área do ghost touch (20 s)", "Learn ghost touch area (20 s)"), "learn"),
                         (t("Reparar nó /dev/input", "Repair /dev/input node"), "repair"), (t("Sair", "Quit"), "quit")]
     def say(self, m): self.msg = m
+    def aspect(self):
+        W, H = self.dims(); return W / max(1, H)
+    def dims(self):
+        """(largura, altura) do painel do touch, em unidades do driver."""
+        try:
+            d = {n: z - a + 1 for n, a, z, r in self.info["caps"]}
+            return (next(v for k, v in d.items() if k.endswith("POSITION_X") or k in ("X", "ABS_X")),
+                    next(v for k, v in d.items() if k.endswith("POSITION_Y") or k in ("Y", "ABS_Y")))
+        except Exception: return (720, 1600)
+    def save(self):
+        """Grava a config; sem permissão, grava via su. Falhou => levanta OSError (o laço mostra na barra)."""
+        try: save_conf(self.conf); return
+        except OSError as e: err = e
+        if is_root(): raise err
+        fd, tmp = tempfile.mkstemp(prefix="tc-conf-")
+        try:
+            with os.fdopen(fd, "w") as f: json.dump(self.conf, f)
+            os.chmod(tmp, 0o644)
+            q = shlex.quote
+            r = subprocess.run(["su", "-c", f"mkdir -p {q(WORK)} && cp {q(tmp)} {q(CONF_FILE)} && chmod 644 {q(CONF_FILE)}"],
+                               capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+            if r.returncode: raise OSError(t(f"não consegui gravar a config (sem permissão e o su falhou: {(r.stderr or '').strip()[:60]})",
+                                             f"could not save the config (no permission and su failed: {(r.stderr or '').strip()[:60]})"))
+        except (OSError, subprocess.SubprocessError) as e2:
+            raise OSError(str(e2)) from None
+        finally:
+            try: os.unlink(tmp)
+            except OSError: pass
     def call(self, fn, *a):
         buf = io.StringIO()
         try:
@@ -958,7 +1001,7 @@ class Panel:
         elif a == "atest":
             if not active_areas(self.conf): self.say(t("Crie uma área primeiro (aba Áreas).", "Create an area first (Areas tab).")); return
             self.call(lambda: (stop_daemon(), start_daemon(tc, "filter", 30)[1] or print(t("Filtro por área ligado por 30 s.", "Area filter on for 30 s."))))
-        elif a == "atog": self.conf["filter"] = not self.conf["filter"]; save_conf(self.conf); self.say(t("Filtro por área " + ("LIGADO" if self.conf["filter"] else "DESLIGADO") + " (aplique com 'Ativar touch').", "Area filter " + ("ON" if self.conf["filter"] else "OFF") + " (apply with 'Enable touch')."))
+        elif a == "atog": self.conf["filter"] = not self.conf["filter"]; self.save(); self.say(t("Filtro por área " + ("LIGADO" if self.conf["filter"] else "DESLIGADO") + " (aplique com 'Ativar touch').", "Area filter " + ("ON" if self.conf["filter"] else "OFF") + " (apply with 'Enable touch')."))
         elif a == "learn": self.learn = {"t0": now(), "samples": [], "dots": []}; self.stop_reader()
         elif a == "repair": self.call(lambda: print(t("nó OK", "node OK") if repair(tc) else t("o Android não reabriu; reinicie", "Android did not reopen it; reboot")))
         elif a == "quit": raise SystemExit
@@ -978,7 +1021,9 @@ class Panel:
         if self.learn is not None: self.learn["samples"] += new
         return [(x, y, False) for x, y in self.reader.contacts()]
     def refresh(self):
-        if self.info is None or now() - self.infot > 3: self.info = collect_info(self.t); self.infot = now(); self.conf = load_conf()
+        if self.info is None or now() - self.infot > 3:
+            self.info = collect_info(self.t); self.infot = now()
+            if not self.edit and self.inp is None: self.conf = load_conf()
     def body(self, w, h):
         self.refresh(); i = self.info; L = []
         dots = self.live()
@@ -988,12 +1033,12 @@ class Panel:
                 rects = cluster(self.learn["samples"]); n = len(self.learn["samples"]); self.learn = None
                 if rects:
                     for r in rects: self.conf["areas"].append({"name": t("aprendida", "learned"), **{k: r[k] for k in ("x1", "y1", "x2", "y2")}, "on": True})
-                    save_conf(self.conf); self.say(t(f"{n} toques → {len(rects)} área(s) salvas (aba Áreas). Aplique em 'Ativar touch'.", f"{n} touches → {len(rects)} area(s) saved (Areas tab). Apply under 'Enable touch'."))
+                    self.save(); self.say(t(f"{n} toques → {len(rects)} área(s) salvas (aba Áreas). Aplique em 'Ativar touch'.", f"{n} touches → {len(rects)} area(s) saved (Areas tab). Apply under 'Enable touch'."))
                 else: self.say(t("nenhum toque fantasma captado.", "no phantom touch captured."))
             else:
                 L.append(t(f"{C_B}APRENDENDO{C_N} {20 - int(el)} s  (não encoste na tela; ou esfregue na região ruim)  amostras: {len(self.learn['samples'])}",
                            f"{C_B}LEARNING{C_N} {20 - int(el)} s  (do not touch the screen; or rub the bad region)  samples: {len(self.learn['samples'])}"))
-                return L + minimap(min(30, w - 4), min(16, h - 4), self.conf["areas"], dots, heat=self.learn["samples"][-400:])
+                return L + minimap(*fit_map(min(30, w - 4), min(16, h - 4), self.aspect()), self.conf["areas"], dots, heat=self.learn["samples"][-400:])
         if self.TAB_IDS[self.tab] == "painel":
             sec = dict((n, dict(r)) for n, r in sections(i))
             rs = sec[t("Resumo", "Summary")]
@@ -1002,7 +1047,7 @@ class Panel:
             if i["daemon"] and i["daemon"].get("until"): L.append(t(f" {C_Y}volta sozinho em {max(0, int(i['daemon']['until'] - now()))} s{C_N}", f" {C_Y}comes back on its own in {max(0, int(i['daemon']['until'] - now()))} s{C_N}"))
             if node_present(self.t) and not i["holders"] and i["state"] == "ativo": L.append(t(f" {C_R}Android não lê o nó! Use 'Reparar'.{C_N}", f" {C_R}Android is not reading the node! Use 'Repair'.{C_N}"))
             L.append("")
-            mm = minimap(min(22, w // 2 - 2), min(12, max(6, h - 14)), active_areas(self.conf), dots)
+            mm = minimap(*fit_map(min(22, w // 2 - 2), min(12, max(6, h - 14)), self.aspect()), active_areas(self.conf), dots)
             acts = [(("▶ " if n == self.sel else "  ") + (C_B if n == self.sel else "") + a[0] + C_N) for n, a in enumerate(self.actions)]
             if w >= 70:
                 for k in range(max(len(mm), len(acts))): L.append((mm[k] if k < len(mm) else " " * len(mm[0])) + "  " + (acts[k] if k < len(acts) else ""))
@@ -1013,31 +1058,65 @@ class Panel:
                        f" Filter {'ON' if self.conf['filter'] else 'off'} · mode {self.conf['mode']} · uinput {'ok' if i['uinput'] else 'MISSING'}"))
             for n, a in enumerate(A): L.append(("▶ " if n == self.asel else "  ") + f"{n + 1}. {a.get('name', '')} x {a['x1']:.0f}-{a['x2']:.0f}% y {a['y1']:.0f}-{a['y2']:.0f}% {'on' if a.get('on', True) else 'off'}")
             if not A: L.append(t("  (vazio) n = nova área · p = preset da foto", "  (empty) n = new area · p = photo preset"))
-            L.append(t(f" {'EDITANDO ' + ('(tamanho)' if self.resize else '(posição)') if self.edit else 'Enter edita · Espaço liga/desliga · n nova · p preset foto · x apaga · m modo'}",
-                       f" {'EDITING ' + ('(size)' if self.resize else '(position)') if self.edit else 'Enter edits · Space on/off · n new · p photo preset · x delete · m mode'}"))
-            L += minimap(min(30, w - 4), min(16, h - len(L) - 3), [a for a in A if a.get("on", True)], dots, sel=self.asel)
+            if A:
+                W, H = self.dims(); a = A[self.asel]
+                L.append(f"{C_D}" + t(f"   ≈ pixels do touch: x {a['x1'] * W / 100:.0f}-{a['x2'] * W / 100:.0f}  y {a['y1'] * H / 100:.0f}-{a['y2'] * H / 100:.0f}",
+                                       f"   ≈ touch pixels: x {a['x1'] * W / 100:.0f}-{a['x2'] * W / 100:.0f}  y {a['y1'] * H / 100:.0f}-{a['y2'] * H / 100:.0f}") + C_N)
+            if self.edit:
+                L.append(t(f" {C_Y}EDITANDO {'(tamanho)' if self.resize else '(posição)'}{C_N} setas movem · TAB troca posição/tamanho", f" {C_Y}EDITING {'(size)' if self.resize else '(position)'}{C_N} arrows move · TAB switches position/size"))
+                L.append(t(" c digita coordenadas · Enter SALVA · ESC cancela", " c types coordinates · Enter SAVES · ESC cancels"))
+            else:
+                L.append(t(" Enter edita · c coordenadas · Espaço liga/desliga", " Enter edits · c coordinates · Space on/off"))
+                L.append(t(" n nova · p preset foto · x apaga · m modo", " n new · p photo preset · x delete · m mode"))
+            mm = minimap(*fit_map(min(30, w - 4), min(16, h - len(L) - 4), self.aspect()), A, dots, sel=self.asel)
+            L += mm
+            L.append(f"{C_D}" + t(" prévia aproximada, na proporção do painel do touch (░ = área desligada)", " approximate preview, at the touch panel's aspect ratio (░ = area off)") + C_N)
         elif self.TAB_IDS[self.tab] == "detalhes":
             for title, rows in sections(i):
                 L.append(f"{C_B}{C_C}{title}{C_N}"); L += [f"  {C_D}{k}{C_N} {v}" for k, v in rows]
-            L = L[self.scroll:]
+            page = max(3, h - 5); total = len(L); self.maxscroll = max(0, total - page)
+            self.scroll = max(0, min(self.scroll, self.maxscroll))
+            L = L[self.scroll:self.scroll + page]
+            L.append(f"{C_D}" + t(f" linhas {self.scroll + 1}-{self.scroll + len(L)} de {total} · ↑/↓ PgUp/PgDn HOME/END",
+                                   f" lines {self.scroll + 1}-{self.scroll + len(L)} of {total} · ↑/↓ PgUp/PgDn HOME/END") + C_N)
         elif self.TAB_IDS[self.tab] == "log":
             L = [" " + l for l in (rd(LOG_FILE, 200000) or t("(sem log)", "(no log)")).splitlines()[-(h - 1):]]
         else:
             L = [t(" ←/→ ou TAB   trocar de aba", " ←/→ or TAB   switch tab"), t(" ↑/↓ Enter     escolher / executar", " ↑/↓ Enter     choose / run"), t(" ESC ou q      sair", " ESC or q      quit"), t(" HOME/END PGUP/PGDN  rolar Detalhes", " HOME/END PGUP/PGDN  scroll Details"),
-                 t(" Espaço        liga/desliga área", " Space         area on/off"), t(" Failsafe: segure Vol+ e Vol- por 3 s para soltar o touch", " Failsafe: hold Vol+ and Vol- for 3 s to release the touch"),
+                 t(" Espaço        liga/desliga área", " Space         area on/off"), t(" c             digita coordenadas (aba Áreas)", " c             type coordinates (Areas tab)"), t(" Failsafe: segure Vol+ e Vol- por 3 s para soltar o touch", " Failsafe: hold Vol+ and Vol- for 3 s to release the touch"),
                  t(" Atalho: touch-ctl on (SSH) religa tudo", " Shortcut: touch-ctl on (SSH) turns everything back on"), "", t(" Desativar permanente só é seguro por SSH;", " Permanent disable is only safe over SSH;"), t(" na tela do celular use os 30 s.", " on the phone's own screen use the 30 s.")]
         return L
     def draw(self):
-        w, h = os.get_terminal_size(); self.refresh()
+        try: w, h = os.get_terminal_size()
+        except OSError: w, h = 80, 24
+        self.refresh()
         tabs = " ".join((f"{C_B}[{n}]{C_N}" if k == self.tab else f" {n} ") for k, n in enumerate(self.TABS))
         body = self.body(w, h)[: h - 3]
         out = ["\033[H\033[2J", f"{C_C}touch-ctl {VERSION}{C_N}  {tabs}\n", *[l + "\n" for l in body]]
-        sys.stdout.write("".join(out) + f"\033[{h};1H{C_Y}{self.msg[:w - 1]}{C_N}"); sys.stdout.flush()
+        last = (f"{C_C}{self.inp['label']}{C_N} {self.inp['buf']}▌" if self.inp is not None else self.msg)
+        sys.stdout.write("".join(out) + f"\033[{h};1H{C_Y}{last[:w - 1]}{C_N}"); sys.stdout.flush()
+    def key_input(self, k):
+        if k == "ESC": self.inp = None; self.say(t("cancelado.", "cancelled.")); return
+        if k in ("\r", "\n"):
+            vals = self.inp["buf"].replace(",", ".").split(); self.inp = None
+            try: r = parse_rect(vals)
+            except Die as e: self.say(str(e)); return
+            A = self.conf["areas"]
+            if not A: return
+            A[self.asel].update(r)
+            if self.edit: self.say(t("coordenadas aplicadas; Enter salva, ESC cancela.", "coordinates applied; Enter saves, ESC cancels."))
+            else: self.save(); self.say(t("área salva (aplique em 'Ativar touch').", "area saved (apply under 'Enable touch')."))
+        elif k in ("\x7f", "\x08"): self.inp["buf"] = self.inp["buf"][:-1]
+        elif len(k) == 1 and (k.isdigit() or k in " .,"): self.inp["buf"] += k
     def key(self, k):
+        if self.inp is not None: return self.key_input(k)
         tab = self.TAB_IDS[self.tab]
         if k in ("UP", "DOWN", "LEFT", "RIGHT", "\t"): self.confirm = False
         if k in ("q", "ESC") and not self.edit: raise SystemExit
-        if k == "ESC": self.edit = False; return
+        if k == "ESC":
+            if self.edit and self.backup is not None and self.conf["areas"]:
+                self.conf["areas"][self.asel].update(self.backup); self.say(t("edição cancelada.", "edit cancelled."))
+            self.edit = False; self.backup = None; return
         if k in ("\t", "RIGHT") and not self.edit: self.tab = (self.tab + 1) % len(self.TABS); self.scroll = 0; return
         if k == "LEFT" and not self.edit: self.tab = (self.tab - 1) % len(self.TABS); self.scroll = 0; return
         if tab == "painel":
@@ -1052,29 +1131,33 @@ class Panel:
                     dx = max(-a["x1"], min(100 - a["x2"], d[0])); dy = max(-a["y1"], min(100 - a["y2"], d[1]))
                     a["x1"] += dx; a["x2"] += dx; a["y1"] += dy; a["y2"] += dy
                 elif d: a["x2"] = max(a["x1"] + 2, min(100, a["x2"] + d[0])); a["y2"] = max(a["y1"] + 2, min(100, a["y2"] + d[1]))
+                if k == "c": self.inp = {"label": t("x1 y1 x2 y2 em % (ex.: 52 0 100 70):", "x1 y1 x2 y2 in % (e.g.: 52 0 100 70):"), "buf": ""}
                 if k == "\t": self.resize = not self.resize
-                if k in ("\r", "\n"): self.edit = False; save_conf(self.conf); self.say(t("área salva (aplique em 'Ativar touch').", "area saved (apply under 'Enable touch')."))
+                if k in ("\r", "\n"): self.edit = False; self.backup = None; self.save(); self.say(t("área salva (aplique em 'Ativar touch').", "area saved (apply under 'Enable touch')."))
                 return
             if k == "UP": self.asel = max(0, self.asel - 1)
             elif k == "DOWN": self.asel = min(len(A) - 1, self.asel + 1)
-            elif k in ("\r", "\n") and A: self.edit = True; self.resize = False
-            elif k == " " and A: A[self.asel]["on"] = not A[self.asel].get("on", True); save_conf(self.conf)
-            elif k == "n": A.append({"name": t("nova", "new"), "x1": 40, "y1": 40, "x2": 60, "y2": 60, "on": True}); self.asel = len(A) - 1; save_conf(self.conf)
-            elif k == "p": n, x1, y1, x2, y2 = PRESETS["foto"]; A.append({"name": n, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "on": True}); save_conf(self.conf)
-            elif k == "x" and A: A.pop(self.asel); save_conf(self.conf)
-            elif k == "m": self.conf["mode"] = "strict" if self.conf["mode"] == "down" else "down"; save_conf(self.conf)
+            elif k in ("\r", "\n") and A: self.edit = True; self.resize = False; self.backup = dict(A[self.asel])
+            elif k == "c" and A: self.inp = {"label": t("x1 y1 x2 y2 em % (ex.: 52 0 100 70):", "x1 y1 x2 y2 in % (e.g.: 52 0 100 70):"), "buf": ""}
+            elif k == " " and A: A[self.asel]["on"] = not A[self.asel].get("on", True); self.save()
+            elif k == "n": A.append({"name": t("nova", "new"), "x1": 40, "y1": 40, "x2": 60, "y2": 60, "on": True}); self.asel = len(A) - 1; self.save()
+            elif k == "p": n, x1, y1, x2, y2 = PRESETS["foto"]; A.append({"name": n, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "on": True}); self.save()
+            elif k == "x" and A: A.pop(self.asel); self.save()
+            elif k == "m": self.conf["mode"] = "strict" if self.conf["mode"] == "down" else "down"; self.save()
         elif tab == "detalhes":
-            self.scroll = max(0, self.scroll + {"DOWN": 1, "UP": -1, "PGDN": 10, "PGUP": -10, "HOME": -9999}.get(k, 0))
+            self.scroll = max(0, min(self.maxscroll, self.scroll + {"DOWN": 1, "UP": -1, "PGDN": 10, "PGUP": -10, "HOME": -9999, "END": 9999}.get(k, 0)))
     def run(self):
         fd = sys.stdin.fileno(); old = termios.tcgetattr(fd)
         try:
             tty.setcbreak(fd); sys.stdout.write("\033[?1049h\033[?25l")
             while True:
-                self.draw()
+                try: self.draw()
+                except Exception as e: self.say(t(f"erro ao desenhar: {e}", f"draw error: {e}"))
                 k = read_key(0.2)
                 if k:
                     try: self.key(k)
                     except SystemExit: break
+                    except Exception as e: self.say(t(f"erro: {e}", f"error: {e}")); self.edit = False; self.inp = None
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, old); sys.stdout.write("\033[?25h\033[?1049l"); self.stop_reader()
             try: os.unlink(LIVE_FLAG)
