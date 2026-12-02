@@ -1,4 +1,5 @@
 ---
+template: landing.html
 title: Headless Lab
 description: Toolkit to turn old rooted Android phones into headless servers.
 hide:

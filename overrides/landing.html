@@ -1,0 +1,767 @@
+{#- Página inicial do site (template próprio do mkdocs). Uma só página renderizada por idioma; sem dependências externas. -#}
+{% set lang = config.theme.language %}
+{% set pt = (lang != 'en') %}
+{% set DOCS = base_url ~ ('/' if pt else '/en/') %}
+{% set IMG = base_url ~ ('/img/' if pt else '/en/img/') %}
+{% set OTHER = (base_url ~ '/en/') if pt else (base_url ~ '/') %}
+{% macro t(a, b) -%}{{ (a if pt else b) | safe }}{%- endmacro %}
+<!doctype html>
+<html lang="{{ 'pt-BR' if pt else 'en' }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Headless Lab · {{ t('Android velho vira servidor', 'Old Android becomes a server') }}</title>
+<meta name="description" content="{{ t('Ferramentas seguras e reversíveis (Termux + Magisk) para transformar um Android antigo com root em um servidor SSH 24/7.', 'Safe, reversible tools (Termux + Magisk) that turn an old rooted Android phone into a 24/7 SSH server.') }}">
+<meta name="theme-color" content="#05080c">
+<meta property="og:title" content="Headless Lab">
+<meta property="og:description" content="{{ t('Dê uma segunda vida ao seu Android velho.', 'Give your old Android a second life.') }}">
+<meta property="og:image" content="https://c4labs.fefeh.fun/img/banner.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2305080c'/%3E%3Crect x='10' y='4' width='12' height='24' rx='3' fill='none' stroke='%233DDC84' stroke-width='2'/%3E%3Ccircle cx='16' cy='24' r='1.5' fill='%233DDC84'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#05080c;--bg2:#0a1017;--card:rgba(255,255,255,.04);--line:rgba(255,255,255,.09);--green:#3DDC84;--cyan:#39d0d8;--amber:#e3b341;--red:#ff6b6b;--text:#e6edf3;--mut:#8b98a5;--mono:ui-monospace,"JetBrains Mono","DejaVu Sans Mono",Menlo,Consolas,monospace;--sans:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--c:var(--green)}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;color-scheme:dark;-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--text);font:16px/1.6 var(--sans);overflow-x:hidden;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+img{max-width:100%;display:block}
+code,.mono{font-family:var(--mono)}
+:focus-visible{outline:2px solid var(--green);outline-offset:3px;border-radius:6px}
+.wrap{width:min(1180px,100% - 40px);margin-inline:auto}
+section{position:relative;padding:clamp(72px,11vw,140px) 0}
+.eyebrow{font:600 12px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--green);display:inline-flex;align-items:center;gap:10px}
+.eyebrow::before{content:"";width:28px;height:1px;background:var(--green)}
+h2{font-size:clamp(30px,5vw,54px);line-height:1.08;letter-spacing:-.02em;margin:16px 0 18px;font-weight:800}
+h2 em,h1 em{font-style:normal;background:linear-gradient(100deg,var(--green),var(--cyan) 55%,var(--green));background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 6s linear infinite}
+@keyframes shine{to{background-position:200% center}}
+.lead{color:var(--mut);font-size:clamp(16px,2vw,19px);max-width:62ch}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:14px 22px;border-radius:14px;font-weight:700;border:1px solid var(--line);background:var(--card);transition:.25s;cursor:pointer;color:var(--text);font-size:15px}
+.btn:hover{transform:translateY(-2px);border-color:rgba(61,220,132,.5);box-shadow:0 10px 30px -10px rgba(61,220,132,.4)}
+.btn.primary{background:linear-gradient(135deg,var(--green),#22b869);color:#04130a;border-color:transparent}
+.btn.primary:hover{box-shadow:0 14px 40px -8px rgba(61,220,132,.65)}
+.reveal{opacity:0;transform:translateY(34px);transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1);transition-delay:var(--d,0s)}
+.reveal.in{opacity:1;transform:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;position:relative;overflow:hidden;transition:.3s}
+.card::before{content:"";position:absolute;inset:0;background:radial-gradient(420px circle at var(--mx,50%) var(--my,0%),rgba(61,220,132,.13),transparent 60%);opacity:0;transition:.3s;pointer-events:none}
+.card:hover{border-color:rgba(61,220,132,.35);transform:translateY(-4px)}
+.card:hover::before{opacity:1}
+
+/* fundo */
+#bg{position:fixed;inset:0;z-index:-2;width:100%;height:100%}
+.gridfx{position:fixed;inset:0;z-index:-1;background-image:linear-gradient(rgba(61,220,132,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(61,220,132,.05) 1px,transparent 1px);background-size:56px 56px;-webkit-mask-image:radial-gradient(ellipse at 50% 20%,#000 0,transparent 70%);mask-image:radial-gradient(ellipse at 50% 20%,#000 0,transparent 70%)}
+#prog{position:fixed;top:0;left:0;height:3px;width:0;background:linear-gradient(90deg,var(--green),var(--cyan));z-index:100;box-shadow:0 0 12px var(--green)}
+
+/* nav */
+nav{position:fixed;top:0;left:0;right:0;z-index:90;transition:.35s;padding:env(safe-area-inset-top) 0 0}
+nav.solid{background:rgba(5,8,12,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:22px;height:64px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.01em}
+.logo i{width:22px;height:30px;border:2px solid var(--green);border-radius:6px;position:relative;display:block;box-shadow:0 0 14px rgba(61,220,132,.5)}
+.logo i::after{content:"";position:absolute;left:50%;bottom:3px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--green);animation:blink 2s infinite}
+@keyframes blink{50%{opacity:.2}}
+nav ul{display:flex;gap:6px;list-style:none;margin-left:auto}
+nav ul a{padding:8px 12px;border-radius:10px;color:var(--mut);font-size:14px;font-weight:600;transition:.2s}
+nav ul a:hover{color:var(--text);background:var(--card)}
+.lang{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;font:700 12px var(--mono)}
+.lang a{padding:7px 10px;color:var(--mut)}
+.lang a.on{background:var(--green);color:#04130a}
+.gh{display:flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;font-size:14px;font-weight:700}
+.gh:hover{border-color:var(--green)}
+@media(max-width:900px){nav ul{display:none}nav .wrap{justify-content:space-between}.gh span{display:none}}
+
+/* hero */
+.hero{min-height:100svh;display:flex;align-items:center;padding:110px 0 70px;overflow:hidden}
+.hero .wrap{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center}
+h1{font-size:clamp(40px,7vw,84px);line-height:1;letter-spacing:-.035em;font-weight:900;margin:22px 0}
+h1 .w{display:inline-block;opacity:0;transform:translateY(40px) rotateX(-40deg);animation:wordin .9s cubic-bezier(.2,.8,.2,1) forwards;animation-delay:calc(.15s * var(--i))}
+@keyframes wordin{to{opacity:1;transform:none}}
+.hero .lead{margin-bottom:30px}
+.cta{display:flex;flex-wrap:wrap;gap:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:30px}
+.chip{font:600 12px var(--mono);padding:6px 11px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--mut)}
+.chip b{color:var(--green);font-weight:700}
+.stage{position:relative;display:grid;place-items:center;perspective:1200px;min-height:560px}
+.glow{position:absolute;width:420px;height:420px;border-radius:50%;background:radial-gradient(circle,rgba(61,220,132,.35),rgba(57,208,216,.12) 45%,transparent 70%);filter:blur(30px);animation:pulse 5s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.15);opacity:.7}}
+.phone{position:relative;width:min(290px,72vw);aspect-ratio:9/19;border-radius:40px;background:linear-gradient(160deg,#1b232c,#0b0f14);padding:11px;border:2px solid #2b3641;box-shadow:0 40px 90px -20px rgba(0,0,0,.9),0 0 0 1px rgba(255,255,255,.04) inset,0 0 70px -10px rgba(61,220,132,.35);transform-style:preserve-3d;transition:transform .15s ease-out;will-change:transform}
+.phone::before{content:"";position:absolute;right:-5px;top:24%;width:4px;height:60px;border-radius:3px;background:#2b3641}
+.screen{position:relative;height:100%;border-radius:30px;background:#04070a;overflow:hidden;display:flex;flex-direction:column}
+.sb{display:flex;justify-content:space-between;align-items:center;padding:12px 18px 6px;font:600 10px var(--mono);color:#9fb0c0}
+.notch{position:absolute;top:8px;left:50%;width:9px;height:9px;margin-left:-4.5px;border-radius:50%;background:#10161d;box-shadow:0 0 0 2px #0b0f14}
+.termx{flex:1;padding:6px 14px 14px;font:11px/1.55 var(--mono);color:#c9d1d9;white-space:pre-wrap;word-break:break-all;overflow:hidden}
+.termx .p{color:var(--green)}.termx .g{color:var(--green)}.termx .c{color:var(--cyan)}.termx .d{color:#6e7681}.termx .y{color:var(--amber)}
+.caret{display:inline-block;width:7px;height:13px;background:var(--green);vertical-align:-2px;margin-left:1px;animation:blink 1s steps(1) infinite}
+.pbar{display:inline-block;letter-spacing:-1px}
+.float{position:absolute;font:700 12px var(--mono);padding:8px 12px;border-radius:12px;background:rgba(10,16,23,.85);border:1px solid var(--line);backdrop-filter:blur(8px);animation:fl 6s ease-in-out infinite;white-space:nowrap}
+.float b{color:var(--green)}
+@keyframes fl{50%{transform:translateY(-14px)}}
+.f1{left:-2%;top:12%}.f2{right:-4%;top:30%;animation-delay:-2s}.f3{left:-6%;bottom:22%;animation-delay:-4s}.f4{right:0;bottom:8%;animation-delay:-1s}
+.demo-note{position:absolute;bottom:-6px;font:11px var(--mono);color:var(--mut)}
+.scrollcue{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);width:24px;height:38px;border:2px solid var(--line);border-radius:14px}
+.scrollcue::after{content:"";position:absolute;left:50%;top:7px;width:4px;height:8px;margin-left:-2px;border-radius:3px;background:var(--green);animation:sc 1.8s infinite}
+@keyframes sc{0%{opacity:1;transform:none}100%{opacity:0;transform:translateY(14px)}}
+@media(max-width:900px){.hero .wrap{grid-template-columns:1fr}.stage{min-height:430px;margin-top:20px}.phone{width:min(228px,62vw)}.glow{width:300px;height:300px}.hero{padding-top:92px}.float{display:none}.scrollcue{display:none}}
+
+/* marquee */
+.marq{border-block:1px solid var(--line);background:rgba(255,255,255,.02);overflow:hidden;padding:18px 0}
+.marq div{display:flex;gap:46px;width:max-content;animation:mq 32s linear infinite;font:700 clamp(18px,3vw,28px) var(--mono);color:#3a4a58}
+.marq span b{color:var(--green)}
+@keyframes mq{to{transform:translateX(-50%)}}
+
+/* números */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:40px}
+.stat{padding:30px 22px;text-align:center}
+.stat strong{display:block;font:900 clamp(38px,6vw,64px)/1 var(--sans);letter-spacing:-.04em;background:linear-gradient(180deg,#fff,var(--green));-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat span{display:block;margin-top:10px;color:var(--mut);font-size:14px}
+@media(max-width:800px){.stats{grid-template-columns:repeat(2,1fr)}}
+
+/* regras */
+.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:44px}
+.rule{padding:34px 28px}
+.rule svg{width:46px;height:46px;stroke:var(--green);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;margin-bottom:20px}
+.rule h3{font-size:21px;margin-bottom:8px}
+.rule p{color:var(--mut);font-size:15px}
+.rule .n{position:absolute;right:20px;top:8px;font:900 90px/1 var(--sans);color:rgba(255,255,255,.04)}
+@media(max-width:900px){.rules{grid-template-columns:1fr}}
+.vs{margin-top:44px;border-radius:22px;border:1px solid var(--line);overflow:hidden}
+.vs table{width:100%;border-collapse:collapse;font-size:15px}
+.vs th,.vs td{padding:16px 20px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.vs th{font:700 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mut);background:rgba(255,255,255,.03)}
+.vs td:nth-child(2){color:#9aa7b4}.vs td:nth-child(3){color:var(--text)}.vs td:nth-child(3) code{color:var(--green)}
+.vs tr:last-child td{border-bottom:0}
+@media(max-width:700px){.vs th:nth-child(2),.vs td:nth-child(2){display:none}}
+
+/* showcase */
+.showcase{display:grid;grid-template-columns:1fr minmax(340px,480px);gap:60px;margin-top:30px}
+.steps{display:flex;flex-direction:column}
+.step{min-height:78vh;display:flex;flex-direction:column;justify-content:center;opacity:.28;transition:opacity .5s;padding:20px 0}
+.step.on{opacity:1}
+.tag{align-self:flex-start;font:700 11px var(--mono);letter-spacing:.12em;padding:6px 11px;border-radius:99px;background:rgba(61,220,132,.1);color:var(--green);border:1px solid rgba(61,220,132,.25);margin-bottom:16px;text-transform:uppercase}
+.step h3{font-size:clamp(26px,3.6vw,40px);line-height:1.1;letter-spacing:-.02em;margin-bottom:12px}
+.step h3 code{color:var(--green);font-size:.8em}
+.step p{color:var(--mut);max-width:50ch;margin-bottom:18px}
+.snip{display:flex;align-items:center;gap:12px;max-width:100%;align-self:flex-start;background:#0a1017;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:13px var(--mono);overflow:auto}
+.snip::before{content:"$";color:var(--green)}
+.snip button,.cp{margin-left:auto;background:var(--card);border:1px solid var(--line);color:var(--mut);border-radius:8px;padding:5px 10px;font:600 11px var(--mono);cursor:pointer;transition:.2s;white-space:nowrap}
+.snip button:hover,.cp:hover{color:var(--green);border-color:var(--green)}
+.step .mob{display:none;margin-top:22px}
+.dev{position:sticky;top:13vh;height:min(74vh,640px);align-self:start}
+.dev .halo{position:absolute;inset:-6%;border-radius:40px;background:radial-gradient(circle at 50% 50%,color-mix(in srgb,var(--c) 38%,transparent),transparent 65%);filter:blur(34px);transition:background .6s}
+.dev .frame{position:absolute;inset:0;border-radius:26px;border:1px solid var(--line);background:linear-gradient(160deg,rgba(255,255,255,.05),rgba(255,255,255,.01));overflow:hidden;display:grid;place-items:center;padding:16px}
+.dev .frame img,.dev .frame .cmdcard{position:absolute;max-width:calc(100% - 32px);max-height:calc(100% - 32px);object-fit:contain;border-radius:12px;opacity:0;transform:scale(.94) translateY(16px);transition:.6s cubic-bezier(.2,.8,.2,1)}
+.dev .frame .on{opacity:1;transform:none}
+.badge{position:absolute;right:14px;bottom:12px;font:600 10.5px var(--mono);padding:5px 9px;border-radius:99px;background:rgba(0,0,0,.6);border:1px solid var(--line);color:var(--mut);z-index:3;backdrop-filter:blur(6px)}
+.badge.real{color:var(--green);border-color:rgba(61,220,132,.4)}
+.dots{position:absolute;left:-26px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:10px}
+.dots i{width:7px;height:7px;border-radius:50%;background:#2c3945;transition:.3s}
+.dots i.on{background:var(--green);box-shadow:0 0 10px var(--green);transform:scale(1.5)}
+.cmdcard{width:min(420px,100%);background:#070b10;border:1px solid var(--line);padding:20px;font:13px/1.9 var(--mono);color:#c9d1d9}
+.cmdcard .d{color:#6e7681}.cmdcard .g{color:var(--green)}
+@media(max-width:980px){.showcase{grid-template-columns:1fr;gap:0}.dev,.dots{display:none}.step{min-height:0;opacity:1;padding:34px 0;border-bottom:1px solid var(--line)}.step .mob{display:block}.step .mob img,.step .mob .cmdcard{border-radius:14px;border:1px solid var(--line);width:100%;max-width:520px}}
+
+/* touch demo */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+@media(max-width:900px){.split{grid-template-columns:1fr;gap:40px}}
+.tstage{display:grid;place-items:center;position:relative}
+.tphone{width:min(280px,78vw);aspect-ratio:9/18.5;border-radius:36px;padding:10px;background:linear-gradient(160deg,#1b232c,#0b0f14);border:2px solid #2b3641;box-shadow:0 30px 80px -20px #000}
+.tscreen{position:relative;height:100%;border-radius:27px;overflow:hidden;background:linear-gradient(160deg,#0e1a24,#07101a);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.icons{position:absolute;inset:0;padding:34px 14px 14px;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(6,1fr);gap:12px 10px}
+.icons i{border-radius:14px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.06);transition:.2s;align-self:center;aspect-ratio:1}
+.icons i.hit{background:rgba(255,107,107,.45);border-color:var(--red);transform:scale(.88)}
+.crack{position:absolute;right:0;top:0;width:48%;height:70%;pointer-events:none}
+.crack path{stroke:rgba(255,255,255,.35);fill:none;stroke-width:1;stroke-linecap:round}
+.zone{position:absolute;right:0;top:0;width:48%;height:70%;border:1.5px dashed var(--red);background:repeating-linear-gradient(45deg,rgba(255,107,107,.1) 0 6px,transparent 6px 12px);opacity:0;transition:.4s;pointer-events:none;border-radius:0 26px 0 0}
+.on .zone,.zone.show{opacity:1}
+.rip{position:absolute;width:14px;height:14px;margin:-7px;border-radius:50%;border:2px solid var(--c2,var(--green));animation:rip .9s ease-out forwards;pointer-events:none;font:700 12px/10px var(--sans);text-align:center;color:var(--c2)}
+@keyframes rip{to{transform:scale(4.5);opacity:0}}
+.tctl{display:flex;flex-direction:column;gap:18px}
+.sw{display:flex;align-items:center;gap:14px;padding:16px 18px;border:1px solid var(--line);border-radius:16px;background:var(--card);cursor:pointer;user-select:none}
+.sw .tg{width:50px;height:28px;border-radius:99px;background:#26323d;position:relative;transition:.3s;flex:none}
+.sw .tg::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.3s}
+.sw.on .tg{background:var(--green)}.sw.on .tg::after{transform:translateX(22px)}
+.sw b{display:block}.sw small{color:var(--mut)}
+.meters{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.meter{padding:14px;border-radius:14px;border:1px solid var(--line);background:var(--card);text-align:center}
+.meter strong{display:block;font:800 30px/1 var(--sans)}
+.meter span{font-size:12px;color:var(--mut)}
+.m1 strong{color:var(--green)}.m2 strong{color:var(--red)}.m3 strong{color:var(--cyan)}
+.gifbox{margin-top:50px;border:1px solid var(--line);border-radius:20px;overflow:hidden;background:#0a1017}
+.gifbox img{width:100%;max-width:760px;margin:auto}
+.gifbox p{padding:12px 16px;color:var(--mut);font-size:13px;border-top:1px solid var(--line);text-align:center}
+.pts{list-style:none;display:grid;gap:12px;margin-top:22px}
+.pts li{display:flex;gap:12px;color:var(--mut);font-size:15px}
+.pts li::before{content:"✔";color:var(--green);font-weight:900}
+.pts b{color:var(--text)}
+
+/* memória */
+.mem{margin-top:44px;padding:34px;display:grid;gap:26px}
+.layer{display:grid;grid-template-columns:150px 1fr 70px;gap:16px;align-items:center}
+.layer h4{font-size:15px}.layer h4 small{display:block;color:var(--mut);font:500 11px var(--mono)}
+.track{height:30px;border-radius:10px;background:#0a1017;border:1px solid var(--line);overflow:hidden;position:relative}
+.fill{height:100%;width:0;border-radius:9px;transition:width .25s linear;background:linear-gradient(90deg,var(--green),#7bf0b0);box-shadow:0 0 20px -2px var(--green);position:relative;overflow:hidden}
+.fill::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(115deg,transparent 0 10px,rgba(255,255,255,.18) 10px 20px);animation:mv 1s linear infinite}
+@keyframes mv{to{background-position:28px 0}}
+.l2 .fill{background:linear-gradient(90deg,var(--cyan),#8ff0f5);box-shadow:0 0 20px -2px var(--cyan)}
+.l3 .fill{background:linear-gradient(90deg,var(--amber),#f6d77e);box-shadow:0 0 20px -2px var(--amber)}
+.layer output{font:700 15px var(--mono);text-align:right}
+.range{display:grid;gap:10px}
+.range label{font:600 13px var(--mono);color:var(--mut);display:flex;justify-content:space-between}
+input[type=range]{width:100%;appearance:none;-webkit-appearance:none;height:8px;border-radius:99px;background:linear-gradient(90deg,var(--green),var(--cyan),var(--amber));outline-offset:6px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;background:#fff;border:4px solid var(--green);box-shadow:0 0 18px var(--green);cursor:grab}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:4px solid var(--green);cursor:grab}
+.status{font:600 14px var(--mono);padding:14px 16px;border-radius:12px;background:#0a1017;border:1px solid var(--line);min-height:52px;color:var(--text)}
+.guards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.guards div{padding:14px;border-radius:14px;border:1px dashed var(--line);font-size:13px;color:var(--mut)}
+.guards b{display:block;color:var(--green);font:800 22px var(--sans)}
+@media(max-width:700px){.layer{grid-template-columns:1fr 60px}.layer h4{grid-column:1/-1}.guards{grid-template-columns:1fr}.mem{padding:22px}}
+
+/* fluxo */
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:44px}
+.node{padding:14px 18px;border-radius:14px;border:1px solid var(--line);background:var(--card);font-weight:700;font-size:14px;transition:.35s;position:relative}
+.node small{display:block;font:500 11px var(--mono);color:var(--mut);margin-top:2px}
+.node.hot{border-color:var(--green);background:rgba(61,220,132,.12);box-shadow:0 0 30px -4px rgba(61,220,132,.6);transform:translateY(-4px)}
+.node.q{border-style:dashed}
+.arr{color:#3a4a58;font:700 18px var(--mono)}
+.arr.hot{color:var(--green)}
+.outs{display:flex;gap:10px;align-items:center}
+.node.ok.hot{border-color:var(--green)}
+.node.bad.hot{border-color:var(--red);background:rgba(255,107,107,.12);box-shadow:0 0 30px -4px rgba(255,107,107,.6)}
+.tools4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:40px}
+.tools4 .card{padding:22px}.tools4 b{display:block;font-family:var(--mono);color:var(--green);margin-bottom:8px}.tools4 p{color:var(--mut);font-size:14px}
+@media(max-width:900px){.tools4{grid-template-columns:1fr 1fr}}
+@media(max-width:700px){.flow{flex-direction:column;align-items:stretch;text-align:center}.arr{transform:rotate(90deg);align-self:center;line-height:1}.outs{flex-direction:column;align-items:stretch}}
+@media(max-width:560px){.tools4{grid-template-columns:1fr}}
+
+/* instalar */
+.tabs{display:flex;gap:8px;margin:34px 0 14px;flex-wrap:wrap}
+.tabs button{padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--mut);font:700 13px var(--mono);cursor:pointer;transition:.2s}
+.tabs button.on{background:var(--green);color:#04130a;border-color:var(--green)}
+.term{background:#070b10;border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 30px 70px -30px #000}
+.term .bar{display:flex;align-items:center;gap:7px;padding:12px 16px;background:#0e141b;border-bottom:1px solid var(--line);font:600 12px var(--mono);color:var(--mut)}
+.term .bar i{width:11px;height:11px;border-radius:50%;background:#ff5f56}.term .bar i:nth-child(2){background:#ffbd2e}.term .bar i:nth-child(3){background:#27c93f}
+.term .bar .cp{margin-left:auto}
+.term pre{padding:20px;font:13.5px/1.9 var(--mono);overflow:auto;color:#c9d1d9}
+.term pre .p{color:var(--green)}.term pre .d{color:#6e7681}
+.term pre span.ln{display:block;opacity:0;transform:translateX(-12px)}
+.term.go pre span.ln{animation:lnin .5s forwards;animation-delay:calc(var(--i) * .22s)}
+@keyframes lnin{to{opacity:1;transform:none}}
+.panel{display:none}.panel.on{display:block}
+.after{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.note{margin-top:20px;color:var(--mut);font-size:14px}
+.note code{color:var(--green)}
+
+/* testado */
+.dev-card{display:grid;grid-template-columns:auto 1fr;gap:40px;align-items:center;padding:34px;margin-top:44px}
+.mini{width:120px;aspect-ratio:9/19;border-radius:22px;border:2px solid #2b3641;background:linear-gradient(160deg,#1b232c,#0b0f14);padding:6px;position:relative}
+.mini::after{content:"";position:absolute;inset:6px;border-radius:16px;background:radial-gradient(circle at 50% 30%,rgba(61,220,132,.35),transparent 60%),#04070a}
+.specs{display:grid;grid-template-columns:repeat(2,1fr);gap:12px 30px}
+.specs div{border-bottom:1px solid var(--line);padding-bottom:10px}
+.specs small{display:block;color:var(--mut);font:600 11px var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.specs b{font-size:17px}
+@media(max-width:700px){.dev-card{grid-template-columns:1fr;justify-items:center;gap:24px;padding:24px}.specs{grid-template-columns:1fr;width:100%}}
+
+/* docs */
+.docs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:44px}
+.docs a{padding:26px}
+.docs h3{font-size:19px;display:flex;justify-content:space-between;align-items:center}
+.docs h3::after{content:"→";color:var(--green);transition:.3s}
+.docs a:hover h3::after{transform:translateX(6px)}
+.docs p{color:var(--mut);font-size:14px;margin-top:6px}
+@media(max-width:900px){.docs{grid-template-columns:1fr 1fr}}@media(max-width:560px){.docs{grid-template-columns:1fr}}
+.warn{margin-top:60px;padding:22px 26px;border-radius:18px;border:1px solid rgba(227,179,65,.35);background:rgba(227,179,65,.06);color:#d9c58a;font-size:15px}
+.warn b{color:var(--amber)}
+footer{border-top:1px solid var(--line);padding:46px 0 60px;color:var(--mut);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:20px;justify-content:space-between;align-items:center}
+footer nav{position:static;display:flex;gap:18px;background:none;border:0}
+
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}h1 .w{opacity:1;transform:none}.term pre span.ln{opacity:1;transform:none}html{scroll-behavior:auto}}
+</style>
+<noscript><style>.reveal,h1 .w,.term pre span.ln{opacity:1!important;transform:none!important}.step{opacity:1}</style></noscript>
+</head>
+<body>
+<div id="prog"></div>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="gridfx" aria-hidden="true"></div>
+
+<nav id="nav">
+  <div class="wrap">
+    <a class="logo" href="#top"><i></i>Headless Lab</a>
+    <ul>
+      <li><a href="#ferramentas">{{ t('Ferramentas', 'Tools') }}</a></li>
+      <li><a href="#touch">touch-ctl</a></li>
+      <li><a href="#memoria">{{ t('Memória', 'Memory') }}</a></li>
+      <li><a href="#seguranca">{{ t('Segurança', 'Safety') }}</a></li>
+      <li><a href="#instalar">{{ t('Instalar', 'Install') }}</a></li>
+      <li><a href="{{ DOCS }}instalacao/">Docs</a></li>
+    </ul>
+    <div class="lang" role="group" aria-label="Language"><a href="{{ base_url }}/" class="{{ 'on' if pt }}" hreflang="pt-BR">PT</a><a href="{{ base_url }}/en/" class="{{ 'on' if not pt }}" hreflang="en">EN</a></div>
+    <a class="gh" href="https://github.com/C4-Labs/headless-lab" rel="noopener"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>GitHub</span></a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <span class="eyebrow">{{ t('Android com root · Termux · Magisk', 'Rooted Android · Termux · Magisk') }}</span>
+      <h1 aria-label="{{ t('Dê uma segunda vida ao seu Android velho.', 'Give your old Android a second life.') }}">
+        {% if pt %}<span class="w" style="--i:1">Dê</span> <span class="w" style="--i:2">uma</span> <span class="w" style="--i:3">segunda</span> <span class="w" style="--i:4">vida</span> <span class="w" style="--i:5">ao</span> <span class="w" style="--i:6">seu</span> <em class="w" style="--i:7">Android&nbsp;velho.</em>
+        {% else %}<span class="w" style="--i:1">Give</span> <span class="w" style="--i:2">your</span> <span class="w" style="--i:3">old</span> <em class="w" style="--i:4">Android</em> <span class="w" style="--i:5">a</span> <span class="w" style="--i:6">second</span> <span class="w" style="--i:7">life.</span>{% endif %}
+      </h1>
+      <p class="lead reveal in">{{ t('Sete ferramentas <b>seguras e reversíveis</b> que transformam aquele celular da gaveta em um servidor SSH 24/7: menos RAM gasta com interface, swap sob controle, bateria monitorada e o <i>ghost touch</i> de uma tela trincada desligado.', 'Seven <b>safe, reversible</b> tools that turn that phone in the drawer into a 24/7 SSH server: less RAM spent on the interface, swap under control, battery monitored and the <i>ghost touch</i> of a cracked screen switched off.') }}</p>
+      <div class="cta">
+        <a class="btn primary" href="#instalar">{{ t('Instalar agora', 'Install now') }} <span>↓</span></a>
+        <a class="btn" href="#ferramentas">{{ t('Ver as ferramentas', 'See the tools') }}</a>
+        <a class="btn" href="{{ DOCS }}instalacao/">{{ t('Documentação', 'Documentation') }}</a>
+      </div>
+      <div class="chips"><span class="chip"><b>Python</b> + Bash</span><span class="chip"><b>MIT</b></span><span class="chip">ARM 32-bit ok</span><span class="chip">PT · EN</span></div>
+    </div>
+    <div class="stage" id="stage">
+      <div class="glow"></div>
+      <div class="float f1">appctl <b>✔</b></div>
+      <div class="float f2">ZRAM <b>100</b> · swap <b>10</b></div>
+      <div class="float f3">touch-ctl <b>area</b></div>
+      <div class="float f4">exit <b>0</b></div>
+      <div class="phone" id="phone" aria-hidden="true">
+        <div class="screen">
+          <span class="notch"></span>
+          <div class="sb"><span id="clock">02:17</span><span>5G&nbsp;▮▮▮&nbsp;▰▰▰▱</span></div>
+          <div class="termx" id="termx"></div>
+        </div>
+      </div>
+      <span class="demo-note">{{ t('demo ilustrativa', 'illustrative demo') }}</span>
+    </div>
+  </div>
+  <div class="scrollcue" aria-hidden="true"></div>
+</header>
+
+<div class="marq" aria-hidden="true"><div>
+  {% for i in range(2) %}<span><b>$</b> appctl</span><span><b>$</b> createswap</span><span><b>$</b> battery</span><span><b>$</b> touch-ctl</span><span><b>$</b> screen-state</span><span><b>$</b> screen-toggle</span><span><b>$</b> user-list</span>{% endfor %}
+</div></div>
+
+<section id="numeros">
+  <div class="wrap">
+    <span class="eyebrow reveal">{{ t('Em números', 'By the numbers') }}</span>
+    <h2 class="reveal">{{ t('Pouco hardware, <em>muito servidor</em>.', 'Little hardware, <em>plenty of server</em>.') }}</h2>
+    <p class="lead reveal">{{ t('O projeto nasceu para manter um <b>Galaxy A03 Core</b> vivo como servidor. Se roda em 2 GB de RAM e ARM de 32 bits, roda em muita coisa por aí.', 'The project was born to keep a <b>Galaxy A03 Core</b> alive as a server. If it runs on 2 GB of RAM and 32-bit ARM, it runs on plenty of other things.') }}</p>
+    <div class="stats">
+      <div class="card stat reveal"><strong data-count="7">0</strong><span>{{ t('ferramentas', 'tools') }}</span></div>
+      <div class="card stat reveal" style="--d:.08s"><strong><span data-count="2" style="display:inline;color:inherit;margin:0;font:inherit">0</span> GB</strong><span>{{ t('de RAM bastam', 'of RAM is enough') }}</span></div>
+      <div class="card stat reveal" style="--d:.16s"><strong>24/7</strong><span>{{ t('servidor SSH', 'SSH server') }}</span></div>
+      <div class="card stat reveal" style="--d:.24s"><strong data-count="0">0</strong><span>{{ t('apps desinstalados (só desativados)', 'apps uninstalled (only disabled)') }}</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="regras">
+  <div class="wrap">
+    <span class="eyebrow reveal">{{ t('Filosofia', 'Philosophy') }}</span>
+    <h2 class="reveal">{{ t('Três regras. <em>Nenhuma exceção.</em>', 'Three rules. <em>No exceptions.</em>') }}</h2>
+    <div class="rules">
+      <div class="card rule reveal"><span class="n">1</span>
+        <svg viewBox="0 0 48 48"><path d="M3 24s8-14 21-14 21 14 21 14-8 14-21 14S3 24 3 24Z"/><circle cx="24" cy="24" r="6"/></svg>
+        <h3>{{ t('Mostrar antes de mexer', 'Show before touching') }}</h3>
+        <p>{{ t('Plano na tela, <code>--dry-run</code> e confirmação antes de qualquer mudança. Itens perigosos pedem três confirmações.', 'The plan on screen, <code>--dry-run</code> and a confirmation before any change. Dangerous items ask for three confirmations.') }}</p></div>
+      <div class="card rule reveal" style="--d:.1s"><span class="n">2</span>
+        <svg viewBox="0 0 48 48"><path d="M16 10 6 20l10 10"/><path d="M6 20h22a12 12 0 0 1 0 24H18"/></svg>
+        <h3>{{ t('Sempre dar um jeito de voltar', 'Always a way back') }}</h3>
+        <p>{{ t('Backup antes de cada lote, <code>appctl --restore last</code>, rollback automático no <code>createswap</code> e touch que volta sozinho.', 'A backup before every batch, <code>appctl --restore last</code>, automatic rollback in <code>createswap</code> and a touch that comes back by itself.') }}</p></div>
+      <div class="card rule reveal" style="--d:.2s"><span class="n">3</span>
+        <svg viewBox="0 0 48 48"><path d="M24 4 7 11v12c0 11 7 18 17 21 10-3 17-10 17-21V11L24 4Z"/><path d="m16 24 6 6 11-12"/></svg>
+        <h3>{{ t('Nunca travar o boot', 'Never block the boot') }}</h3>
+        <p>{{ t('Hooks de boot esperam o sistema subir, registram erros em log e <b>sempre</b> terminam com <code>exit 0</code>.', 'Boot hooks wait for the system to come up, log their errors and <b>always</b> end with <code>exit 0</code>.') }}</p></div>
+    </div>
+    <div class="vs reveal"><table>
+      <tr><th>{{ t('Tarefa', 'Task') }}</th><th>{{ t('À mão', 'By hand') }}</th><th>Headless Lab</th></tr>
+      <tr><td>{{ t('Desativar dezenas de apps', 'Disable dozens of apps') }}</td><td>{{ t('decorar pacotes e rodar <code>pm disable-user</code> um por um', 'memorise packages and run <code>pm disable-user</code> one by one') }}</td><td><code>appctl</code> — {{ t('categorias, risco e bloqueio de críticos', 'categories, risk and locked critical packages') }}</td></tr>
+      <tr><td>{{ t('Criar swap', 'Create swap') }}</td><td><code>dd</code>, <code>mkswap</code>, <code>swapon</code>…</td><td><code>createswap</code> — {{ t('painel, plano e rollback', 'panel, plan and rollback') }}</td></tr>
+      <tr><td>{{ t('Sumiu a barra de navegação', 'Navigation bar vanished') }}</td><td>{{ t('adivinhar qual serviço você matou', 'guess which service you killed') }}</td><td><code>appctl --repair</code></td></tr>
+      <tr><td>{{ t('Tela trincada com ghost touch', 'Cracked screen with ghost touch') }}</td><td>{{ t('trocar a tela', 'replace the screen') }}</td><td><code>touch-ctl area</code></td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section id="ferramentas">
+  <div class="wrap">
+    <span class="eyebrow reveal">{{ t('As ferramentas', 'The tools') }}</span>
+    <h2 class="reveal">{{ t('Role e <em>conheça cada uma</em>.', 'Scroll and <em>meet each one</em>.') }}</h2>
+    <p class="lead reveal">{{ t('Capturas reais do Galaxy A03 Core (<code>appctl</code>, <code>createswap</code>, <code>battery</code>) e capturas simuladas com o código real (<code>touch-ctl</code>, <code>screen-*</code>).', 'Real captures from the Galaxy A03 Core (<code>appctl</code>, <code>createswap</code>, <code>battery</code>) and simulated captures running the real code (<code>touch-ctl</code>, <code>screen-*</code>).') }}</p>
+    <div class="showcase">
+      <div class="steps" id="steps">
+        <article class="step" data-i="0" data-c="#3DDC84">
+          <span class="tag">TUI</span>
+          <h3><code>appctl</code> — {{ t('central de apps', 'app hub') }}</h3>
+          <p>{{ t('Desative dezenas de apps por categoria ou com perfis prontos. Cada item mostra o risco, pacotes críticos ficam bloqueados e todo lote tem backup e desfazer. Perdeu a barra de navegação? <code>--repair</code> acha a causa.', 'Disable dozens of apps by category or with ready-made profiles. Every item shows its risk, critical packages are locked and every batch has a backup and undo. Lost the navigation bar? <code>--repair</code> finds the cause.') }}</p>
+          <div class="snip"><span>appctl --profile servidor-seguro -n</span><button data-copy="appctl --profile servidor-seguro -n">{{ t('copiar', 'copy') }}</button></div>
+          <div class="mob"><img loading="lazy" src="{{ IMG }}appctl-apps.png" alt="appctl"></div>
+        </article>
+        <article class="step" data-i="1" data-c="#39d0d8">
+          <span class="tag">ZRAM + swap</span>
+          <h3><code>createswap</code> — {{ t('memória sem susto', 'memory without fear') }}</h3>
+          <p>{{ t('Painel de RAM, simulação, trava de RAM livre, teto de 40% do <code>/data</code> e rollback automático. O hook de boot sempre termina com <code>exit 0</code>.', 'RAM panel, simulation, a free-RAM guard, a 40% cap on <code>/data</code> and automatic rollback. The boot hook always ends with <code>exit 0</code>.') }}</p>
+          <div class="snip"><span>createswap --setup-zram 1G --setup-swap 2G --install-boot</span><button data-copy="createswap --setup-zram 1G --setup-swap 2G --install-boot">{{ t('copiar', 'copy') }}</button></div>
+          <div class="mob"><img loading="lazy" src="{{ IMG }}createswap-painel.png" alt="createswap"></div>
+        </article>
+        <article class="step" data-i="2" data-c="#e3b341">
+          <span class="tag">{{ t('monitor', 'monitor') }}</span>
+          <h3><code>battery</code> — {{ t('a bateria é seu no-break', 'the battery is your UPS') }}</h3>
+          <p>{{ t('Barra, temperatura, saúde, ciclos e corrente com sinal. Sem root mostra o básico, com root mostra tudo. Modo ao vivo e saída JSON para scripts.', 'Bar, temperature, health, cycles and signed current. Without root it shows the basics, with root everything. Live mode and JSON output for scripts.') }}</p>
+          <div class="snip"><span>battery --watch 2</span><button data-copy="battery --watch 2">{{ t('copiar', 'copy') }}</button></div>
+          <div class="mob"><img loading="lazy" src="{{ IMG }}battery.png" alt="battery"></div>
+        </article>
+        <article class="step" data-i="3" data-c="#ff6b6b">
+          <span class="tag">ghost touch</span>
+          <h3><code>touch-ctl</code> — {{ t('desligue só a trinca', 'switch off only the crack') }}</h3>
+          <p>{{ t('Daemon com <code>EVIOCGRAB</code>: se cair, o touch volta sozinho. Painel interativo com mapa proporcional, coordenadas em % e bloqueio por área. Teste ao vivo mais abaixo.', 'An <code>EVIOCGRAB</code> daemon: if it dies, the touch comes back by itself. Interactive panel with a proportional map, coordinates in % and per-area blocking. Live test below.') }}</p>
+          <div class="snip"><span>touch-ctl panel</span><button data-copy="touch-ctl panel">{{ t('copiar', 'copy') }}</button></div>
+          <div class="mob"><img loading="lazy" src="{{ IMG }}touch-ctl-areas.png" alt="touch-ctl"></div>
+        </article>
+        <article class="step" data-i="4" data-c="#79c0ff">
+          <span class="tag">{{ t('tela', 'screen') }}</span>
+          <h3><code>screen-state</code> / <code>screen-toggle</code></h3>
+          <p>{{ t('Diz se a tela está acesa por código de saída (ótimo em scripts) e liga, desliga ou alterna lendo o estado antes. Idempotente e confirmado.', 'Tells you if the screen is on through its exit code (great in scripts) and turns it on, off or toggles it after reading the state. Idempotent and confirmed.') }}</p>
+          <div class="snip"><span>screen-toggle --off</span><button data-copy="screen-toggle --off">{{ t('copiar', 'copy') }}</button></div>
+          <div class="mob"><img loading="lazy" src="{{ IMG }}screen-state.png" alt="screen-state"></div>
+        </article>
+        <article class="step" data-i="5" data-c="#ff5fd2">
+          <span class="tag">UID → RAM</span>
+          <h3><code>user-list</code> — {{ t('quem come sua RAM', 'who eats your RAM') }}</h3>
+          <p>{{ t('Mapa de UIDs → pacotes → processos → RAM, com filtros, ordenação e saída em JSON.', 'A map of UIDs → packages → processes → RAM, with filters, sorting and JSON output.') }}</p>
+          <div class="snip"><span>user-list -3 --sort mem</span><button data-copy="user-list -3 --sort mem">{{ t('copiar', 'copy') }}</button></div>
+          <div class="mob"><div class="cmdcard"><span class="g">$</span> user-list <span class="d"># {{ t('todos os UIDs', 'all UIDs') }}</span><br><span class="g">$</span> user-list -3 --sort mem<br><span class="g">$</span> user-list -d<br><span class="g">$</span> user-list -f termux --json</div></div>
+        </article>
+      </div>
+      <div class="dev" id="dev">
+        <div class="dots" id="dots"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="halo"></div>
+        <div class="frame">
+          <img loading="lazy" src="{{ IMG }}appctl-apps.png" alt="appctl" class="on" data-real="1">
+          <img loading="lazy" src="{{ IMG }}createswap-painel.png" alt="createswap" data-real="1">
+          <img loading="lazy" src="{{ IMG }}battery.png" alt="battery" data-real="1">
+          <img loading="lazy" src="{{ IMG }}touch-ctl-areas.png" alt="touch-ctl" data-real="0">
+          <img loading="lazy" src="{{ IMG }}screen-state.png" alt="screen-state" data-real="0">
+          <div class="cmdcard" data-real="0"><span class="g">$</span> user-list <span class="d"># {{ t('todos os UIDs', 'all UIDs') }}</span><br><span class="g">$</span> user-list -3 --sort mem<br><span class="g">$</span> user-list -d<br><span class="g">$</span> user-list -f termux --json</div>
+          <span class="badge real" id="badge">{{ t('captura real', 'real capture') }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="touch">
+  <div class="wrap split">
+    <div>
+      <span class="eyebrow reveal">{{ t('Teste você mesmo', 'Try it yourself') }}</span>
+      <h2 class="reveal">{{ t('Ghost touch? <em>Bloqueie só a área.</em>', 'Ghost touch? <em>Block only the area.</em>') }}</h2>
+      <p class="lead reveal">{{ t('Toques fantasmas nascem na região trincada e abrem apps sozinhos. Ligue o bloqueio e veja o <code>touch-ctl</code> descartar só ali, deixando o resto da tela funcionar. Toque na tela do celular ao lado.', 'Ghost touches are born in the cracked region and open apps by themselves. Turn the blocking on and watch <code>touch-ctl</code> discard only there, leaving the rest of the screen working. Tap the phone screen next to this text.') }}</p>
+      <div class="tctl reveal">
+        <div class="sw" id="sw" role="switch" aria-checked="false" tabindex="0"><span class="tg"></span><div><b>{{ t('Bloqueio por área', 'Area blocking') }}</b><small>touch-ctl area preset foto</small></div></div>
+        <div class="meters">
+          <div class="meter m1"><strong id="mYou">0</strong><span>{{ t('seus toques', 'your taps') }}</span></div>
+          <div class="meter m2"><strong id="mGhost">0</strong><span>{{ t('fantasmas passaram', 'ghosts got through') }}</span></div>
+          <div class="meter m3"><strong id="mBlock">0</strong><span>{{ t('bloqueados', 'blocked') }}</span></div>
+        </div>
+      </div>
+      <ul class="pts reveal">
+        <li><span><b>{{ t('Seguro por construção:', 'Safe by design:') }}</b> {{ t('se o daemon cair, o touch volta sozinho.', 'if the daemon dies, the touch comes back by itself.') }}</span></li>
+        <li><span><b>{{ t('Rota de fuga:', 'Escape hatch:') }}</b> {{ t('segure Vol+ e Vol− por 3 s.', 'hold Vol+ and Vol− for 3 s.') }}</span></li>
+        <li><span><b>{{ t('Independe da resolução:', 'Resolution independent:') }}</b> {{ t('as áreas são em % do painel.', 'areas are in % of the panel.') }}</span></li>
+      </ul>
+    </div>
+    <div class="tstage reveal">
+      <div class="glow" style="width:340px;height:340px;opacity:.7"></div>
+      <div class="tphone"><div class="tscreen" id="tscreen">
+        <div class="icons" id="icons"></div>
+        <svg class="crack" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M100 0 82 14 88 24 66 38 74 50 52 66"/><path d="M82 14 94 30"/><path d="M66 38 56 34"/></svg>
+        <div class="zone" id="zone"></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="wrap reveal">
+    <div class="gifbox"><img loading="lazy" src="{{ IMG }}touch-ctl-areas.gif" alt="touch-ctl panel"><p>{{ t('O painel real do <code>touch-ctl</code>: setas, <kbd>c</kbd> para digitar coordenadas em %, <kbd>Enter</kbd> salva e <kbd>ESC</kbd> cancela. (ambiente simulado)', 'The real <code>touch-ctl</code> panel: arrows, <kbd>c</kbd> to type coordinates in %, <kbd>Enter</kbd> saves and <kbd>ESC</kbd> cancels. (simulated environment)') }}</p></div>
+  </div>
+</section>
+
+<section id="memoria">
+  <div class="wrap">
+    <span class="eyebrow reveal">{{ t('Memória', 'Memory') }}</span>
+    <h2 class="reveal">{{ t('Arraste e veja a RAM <em>respirar</em>.', 'Drag and watch the RAM <em>breathe</em>.') }}</h2>
+    <p class="lead reveal">{{ t('A RAM enche primeiro; depois entra o ZRAM (compressão, prioridade 100) e só por último o swapfile em disco (prioridade 10). Ilustração simplificada.', 'RAM fills first; then ZRAM kicks in (compression, priority 100) and the on-disk swapfile comes last (priority 10). A simplified illustration.') }}</p>
+    <div class="card mem reveal" id="mem">
+      <div class="layer l1"><h4>RAM<small>2 GB</small></h4><div class="track"><div class="fill" id="f1"></div></div><output id="o1">0%</output></div>
+      <div class="layer l2"><h4>ZRAM<small>{{ t('prioridade 100', 'priority 100') }}</small></h4><div class="track"><div class="fill" id="f2"></div></div><output id="o2">0%</output></div>
+      <div class="layer l3"><h4>swapfile<small>{{ t('prioridade 10 · /data', 'priority 10 · /data') }}</small></h4><div class="track"><div class="fill" id="f3"></div></div><output id="o3">0%</output></div>
+      <div class="range"><label for="rg"><span>{{ t('pressão de memória (apps abertos)', 'memory pressure (open apps)') }}</span><span id="rgv">0%</span></label><input id="rg" type="range" min="0" max="100" value="0"></div>
+      <div class="status" id="mst">…</div>
+      <div class="guards">
+        <div><b>15%</b>{{ t('de RAM livre exigidos antes de qualquer swapoff', 'of free RAM required before any swapoff') }}</div>
+        <div><b>40%</b>{{ t('teto do espaço livre em /data para o swapfile', 'cap of the free space on /data for the swapfile') }}</div>
+        <div><b>exit 0</b>{{ t('o hook de boot nunca derruba o boot', 'the boot hook never takes the boot down') }}</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="seguranca">
+  <div class="wrap">
+    <span class="eyebrow reveal">{{ t('Segurança', 'Safety') }}</span>
+    <h2 class="reveal">{{ t('Como toda mudança <em>é feita</em>.', 'How every change <em>is made</em>.') }}</h2>
+    <p class="lead reveal">{{ t('O mesmo caminho em todas as ferramentas. Se algo falha no meio, o rollback desfaz o que já foi feito.', 'The same path in every tool. If something fails halfway, the rollback undoes what was already done.') }}</p>
+    <div class="flow reveal" id="flow">
+      <div class="node">{{ t('Comando ou TUI', 'Command or TUI') }}</div><span class="arr">→</span>
+      <div class="node">{{ t('Root', 'Root') }}<small>{{ t('direto → su → sudo', 'direct → su → sudo') }}</small></div><span class="arr">→</span>
+      <div class="node">{{ t('Lê o estado', 'Reads state') }}</div><span class="arr">→</span>
+      <div class="node">{{ t('Monta o plano', 'Builds the plan') }}<small>--dry-run</small></div><span class="arr">→</span>
+      <div class="node q">{{ t('Confirma?', 'Confirm?') }}</div><span class="arr">→</span>
+      <div class="node">Backup</div><span class="arr">→</span>
+      <div class="node">{{ t('Aplica', 'Applies') }}</div><div class="outs"><span class="arr">→</span><div class="node ok">{{ t('Pronto ✔', 'Done ✔') }}</div><div class="node bad">Rollback ↩</div></div>
+    </div>
+    <div class="tools4">
+      <div class="card reveal"><b>appctl</b><p>{{ t('Nada é desinstalado (<code>pm disable-user</code>); recusa deixar o aparelho sem teclado.', 'Nothing is uninstalled (<code>pm disable-user</code>); refuses to leave the phone without a keyboard.') }}</p></div>
+      <div class="card reveal" style="--d:.08s"><b>createswap</b><p>{{ t('Trava de RAM livre, teto no /data e hook de boot com log e <code>exit 0</code>.', 'Free-RAM guard, a cap on /data and a boot hook with a log and <code>exit 0</code>.') }}</p></div>
+      <div class="card reveal" style="--d:.16s"><b>touch-ctl</b><p>{{ t('O touch volta sozinho se o daemon cair; <code>test</code> desativa por tempo.', 'The touch comes back by itself if the daemon dies; <code>test</code> disables for a set time.') }}</p></div>
+      <div class="card reveal" style="--d:.24s"><b>screen-*</b><p>{{ t('Idempotentes: releem o estado e confirmam o resultado.', 'Idempotent: they re-read the state and confirm the result.') }}</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="instalar">
+  <div class="wrap">
+    <span class="eyebrow reveal">{{ t('Instalação', 'Installation') }}</span>
+    <h2 class="reveal">{{ t('Do zero ao <em>servidor</em> em minutos.', 'From zero to <em>server</em> in minutes.') }}</h2>
+    <p class="lead reveal">{{ t('Requisitos: Android com <b>root (Magisk)</b>, Termux (F-Droid ou GitHub) e Python 3.9+.', 'Requirements: Android with <b>root (Magisk)</b>, Termux (F-Droid or GitHub) and Python 3.9+.') }}</p>
+    <div class="tabs reveal" role="tablist"><button class="on" data-tab="git" role="tab">git clone</button><button data-tab="rel" role="tab">{{ t('Release (sem clonar)', 'Release (no clone)') }}</button></div>
+    <div class="panel on reveal" id="p-git">
+      <div class="term" data-cmd="pkg update &amp;&amp; pkg install -y git python&#10;pip install rich || pip install --break-system-packages rich&#10;git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab&#10;cd ~/headless-lab &amp;&amp; ./install.sh">
+        <div class="bar"><i></i><i></i><i></i><span>termux</span><button class="cp">{{ t('copiar', 'copy') }}</button></div>
+<pre><span class="ln" style="--i:0"><span class="p">$</span> pkg update &amp;&amp; pkg install -y git python</span><span class="ln" style="--i:1"><span class="p">$</span> pip install rich || pip install --break-system-packages rich</span><span class="ln" style="--i:2"><span class="p">$</span> git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab</span><span class="ln" style="--i:3"><span class="p">$</span> cd ~/headless-lab &amp;&amp; ./install.sh</span><span class="ln" style="--i:4"><span class="d"># {{ t('pronto: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle e user-list', 'done: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle and user-list') }}</span></span></pre>
+      </div>
+    </div>
+    <div class="panel" id="p-rel">
+      <div class="term" data-cmd="pkg install -y python curl tar&#10;curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headless-lab.tar.gz | tar xz&#10;cd headless-lab &amp;&amp; ./install.sh">
+        <div class="bar"><i></i><i></i><i></i><span>termux</span><button class="cp">{{ t('copiar', 'copy') }}</button></div>
+<pre><span class="ln" style="--i:0"><span class="p">$</span> pkg install -y python curl tar</span><span class="ln" style="--i:1"><span class="p">$</span> curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headless-lab.tar.gz | tar xz</span><span class="ln" style="--i:2"><span class="p">$</span> cd headless-lab &amp;&amp; ./install.sh</span><span class="ln" style="--i:3"><span class="d"># {{ t('só bin/, install.sh e LICENSE — com SHA256SUMS', 'only bin/, install.sh and LICENSE — with SHA256SUMS') }}</span></span></pre>
+      </div>
+    </div>
+    <div class="after reveal">
+      <span class="chip"><b>appctl</b> {{ t('abre a TUI', 'opens the TUI') }}</span><span class="chip"><b>createswap --status</b></span><span class="chip"><b>battery --watch 2</b></span><span class="chip"><b>--lang en</b> / <b>HL_LANG=en</b></span>
+    </div>
+    <p class="note reveal">{{ t('Dica: clone dentro do <code>~</code> do Termux, nunca em <code>~/storage</code> (não executa scripts). Para remover: <code>./install.sh --uninstall</code>.', 'Tip: clone inside Termux’s <code>~</code>, never in <code>~/storage</code> (it does not run scripts). To remove: <code>./install.sh --uninstall</code>.') }}</p>
+  </div>
+</section>
+
+<section id="testado">
+  <div class="wrap">
+    <span class="eyebrow reveal">{{ t('Testado em', 'Tested on') }}</span>
+    <h2 class="reveal">{{ t('Feito no <em>Galaxy A03 Core</em>.', 'Built on the <em>Galaxy A03 Core</em>.') }}</h2>
+    <div class="card dev-card reveal">
+      <div class="mini" aria-hidden="true"></div>
+      <div>
+        <div class="specs">
+          <div><small>{{ t('Aparelho', 'Device') }}</small><b>Galaxy A03 Core (SM-A032M)</b></div>
+          <div><small>Android</small><b>13 Go</b></div>
+          <div><small>{{ t('Arquitetura', 'Architecture') }}</small><b>ARM 32-bit · 2 GB RAM</b></div>
+          <div><small>Root</small><b>Magisk</b></div>
+          <div><small>{{ t('Terminal', 'Terminal') }}</small><b>Termux + Python 3 + rich</b></div>
+          <div><small>{{ t('Licença', 'License') }}</small><b>MIT</b></div>
+        </div>
+        <p class="note">{{ t('Testou em outro aparelho? Abra uma <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">issue de relato</a> — sem serial, IMEI, MAC, IP nem nome de rede.', 'Tried it on another device? Open a <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">device report issue</a> — without serial, IMEI, MAC, IP or network name.') }}</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="docs">
+  <div class="wrap">
+    <span class="eyebrow reveal">{{ t('Documentação', 'Documentation') }}</span>
+    <h2 class="reveal">{{ t('Tudo explicado, <em>passo a passo</em>.', 'Everything explained, <em>step by step</em>.') }}</h2>
+    <div class="docs">
+      <a class="card reveal" href="{{ DOCS }}instalacao/"><h3>{{ t('Instalação', 'Installation') }}</h3><p>{{ t('Passo a passo, release, idioma e desinstalação.', 'Step by step, release, language and uninstall.') }}</p></a>
+      <a class="card reveal" style="--d:.06s" href="{{ DOCS }}ferramentas/"><h3>{{ t('Ferramentas', 'Tools') }}</h3><p>{{ t('Uma página por ferramenta, com todos os comandos.', 'One page per tool, with every command.') }}</p></a>
+      <a class="card reveal" style="--d:.12s" href="{{ DOCS }}seguranca/"><h3>{{ t('Segurança', 'Safety') }}</h3><p>{{ t('O racional do “não mexe se não consegue desfazer”.', 'The rationale behind “don’t touch it if you can’t undo it”.') }}</p></a>
+      <a class="card reveal" href="{{ DOCS }}arquitetura/"><h3>{{ t('Arquitetura', 'Architecture') }}</h3><p>{{ t('Diagramas de como cada ferramenta funciona por dentro.', 'Diagrams of how each tool works inside.') }}</p></a>
+      <a class="card reveal" style="--d:.06s" href="{{ DOCS }}troubleshooting/"><h3>Troubleshooting</h3><p>{{ t('Touch ficou desativado? Sem barra? Swap não ativa?', 'Touch stuck off? No bar? Swap won’t start?') }}</p></a>
+      <a class="card reveal" style="--d:.12s" href="{{ DOCS }}faq/"><h3>FAQ</h3><p>{{ t('Perguntas frequentes e como voltar tudo ao normal.', 'Frequently asked questions and how to get back to normal.') }}</p></a>
+    </div>
+    <div class="warn reveal"><b>{{ t('Leia antes de usar:', 'Read before use:') }}</b> {{ t('você precisa de root. Mexer em apps de sistema, memória, boot e toque pode deixar o aparelho instável ou em bootloop. Use por sua conta e risco, teste com <code>--dry-run</code> e tenha SSH/ADB funcionando.', 'you need root. Touching system apps, memory, boot and touch input can leave the device unstable or in a bootloop. Use at your own risk, test with <code>--dry-run</code> and keep SSH/ADB working.') }}</div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>⭐ {{ t('Se o projeto te ajudou a dar uma segunda vida a um celular, deixe uma estrela.', 'If the project helped you give a phone a second life, leave a star.') }}<br>MIT · {{ t('Criado por', 'Created by') }} <a href="https://github.com/Renato-dev1" style="color:var(--green)">Renato</a> · <a href="https://github.com/C4-Labs" style="color:var(--green)">C4-Labs</a></div>
+    <nav><a href="https://github.com/C4-Labs/headless-lab">GitHub</a><a href="https://github.com/C4-Labs/headless-lab/releases">Releases</a><a href="{{ DOCS }}faq/">FAQ</a><a href="#top">↑</a></nav>
+  </div>
+</footer>
+
+<script>
+(function(){
+"use strict";
+var LANG="{{ lang }}", PT=LANG!=="en";
+var RM=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+var raf=window.requestAnimationFrame.bind(window);
+
+/* nav + progresso + parallax */
+var nav=$("#nav"),prog=$("#prog"),phone=$("#phone"),tick=false,mx=0,my=0;
+function onScroll(){
+  var y=window.scrollY,h=document.documentElement.scrollHeight-innerHeight;
+  prog.style.width=(h>0?y/h*100:0)+"%";nav.classList.toggle("solid",y>20);
+  if(!RM&&y<innerHeight*1.2){phone.style.transform="rotateY("+(mx*10)+"deg) rotateX("+(-my*8)+"deg) translateY("+(y*-.08)+"px)"}
+  tick=false;
+}
+addEventListener("scroll",function(){if(!tick){tick=true;raf(onScroll)}},{passive:true});
+addEventListener("pointermove",function(e){mx=(e.clientX/innerWidth-.5)*2;my=(e.clientY/innerHeight-.5)*2;if(!tick){tick=true;raf(onScroll)}},{passive:true});
+onScroll();
+/* brilho que segue o mouse nos cards */
+document.addEventListener("pointermove",function(e){var c=e.target.closest&&e.target.closest(".card");if(c){var r=c.getBoundingClientRect();c.style.setProperty("--mx",(e.clientX-r.left)+"px");c.style.setProperty("--my",(e.clientY-r.top)+"px")}},{passive:true});
+
+/* reveal */
+var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("in");io.unobserve(e.target)}})},{threshold:.12,rootMargin:"0px 0px -6% 0px"});
+$$(".reveal").forEach(function(el){io.observe(el)});
+
+/* contadores */
+var co=new IntersectionObserver(function(es){es.forEach(function(e){if(!e.isIntersecting)return;co.unobserve(e.target);var el=e.target,to=+el.dataset.count,t0=performance.now();
+  if(RM||to===0){el.textContent=to;return}
+  (function step(t){var p=Math.min(1,(t-t0)/1400),v=Math.round(to*(1-Math.pow(1-p,3)));el.textContent=v;if(p<1)raf(step)})(t0)})},{threshold:.6});
+$$("[data-count]").forEach(function(el){co.observe(el)});
+
+/* relógio do celular */
+var clk=$("#clock");function setClock(){var d=new Date();clk.textContent=("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2)}setClock();setInterval(setClock,20000);
+
+/* fundo: rede de partículas */
+(function(){
+  var cv=$("#bg"),cx=cv.getContext("2d"),W,H,P=[],N=innerWidth<700?26:58,run=true,sy=0;
+  function size(){var d=Math.min(devicePixelRatio||1,1.5);W=cv.width=innerWidth*d;H=cv.height=innerHeight*d;cx.setTransform(d,0,0,d,0,0);W=innerWidth;H=innerHeight}
+  size();addEventListener("resize",size);
+  for(var i=0;i<N;i++)P.push({x:Math.random()*innerWidth,y:Math.random()*innerHeight,vx:(Math.random()-.5)*.25,vy:(Math.random()-.5)*.25,r:Math.random()*1.6+.6});
+  addEventListener("scroll",function(){sy=window.scrollY},{passive:true});
+  document.addEventListener("visibilitychange",function(){run=!document.hidden;if(run)frame()});
+  function frame(){
+    if(!run)return;cx.clearRect(0,0,W,H);
+    for(var i=0;i<N;i++){var a=P[i];a.x+=a.vx;a.y+=a.vy-0.0;if(a.x<0||a.x>W)a.vx*=-1;if(a.y<0||a.y>H)a.vy*=-1;
+      cx.beginPath();cx.arc(a.x,(a.y+sy*.05*a.r)%H,a.r,0,6.283);cx.fillStyle="rgba(61,220,132,.55)";cx.fill();
+      for(var j=i+1;j<N;j++){var b=P[j],dx=a.x-b.x,dy=a.y-b.y,d=dx*dx+dy*dy;if(d<17000){cx.strokeStyle="rgba(61,220,132,"+(0.16*(1-d/17000))+")";cx.beginPath();cx.moveTo(a.x,(a.y+sy*.05*a.r)%H);cx.lineTo(b.x,(b.y+sy*.05*b.r)%H);cx.stroke()}}}
+    if(!RM)raf(frame)
+  }
+  frame();
+})();
+
+/* terminal do hero */
+var SC=PT?[
+ {c:"appctl --profile servidor-seguro -n",o:[["c","plano (simulação)"],["g","✔ pacotes críticos bloqueados"],["g","✔ teclado preservado"],["d","nada foi alterado (-n)"]]},
+ {c:"createswap --setup-zram 50% -n",o:[["c","[*] RAM livre ok (mín. 15%)"],["c","[*] ZRAM 50% · prioridade 100"],["g","[+] simulação: nada alterado"]]},
+ {c:"battery --watch 2",bat:1,o:[["y","⚡ Carregando"],["bar",""],["d","37.3 °C · Boa · 1034 mA"]]},
+ {c:"touch-ctl test 15",o:[["c","[*] touch desativado por 15 s"],["d","…"],["g","[+] voltou sozinho ✔"]]},
+ {c:"screen-toggle --off",o:[["c","[*] Tela ligada -> enviando desligar (223)..."],["g","[+] Tela desligada."]]}
+]:[
+ {c:"appctl --profile servidor-seguro -n",o:[["c","plan (dry run)"],["g","✔ critical packages locked"],["g","✔ keyboard preserved"],["d","nothing was changed (-n)"]]},
+ {c:"createswap --setup-zram 50% -n",o:[["c","[*] free RAM ok (min. 15%)"],["c","[*] ZRAM 50% · priority 100"],["g","[+] simulation: nothing changed"]]},
+ {c:"battery --watch 2",bat:1,o:[["y","⚡ Charging"],["bar",""],["d","37.3 °C · Good · 1034 mA"]]},
+ {c:"touch-ctl test 15",o:[["c","[*] touch disabled for 15 s"],["d","…"],["g","[+] came back by itself ✔"]]},
+ {c:"screen-toggle --off",o:[["c","[*] Screen on -> sending turn off (223)..."],["g","[+] Screen off."]]}
+];
+var tx=$("#termx"),vis=true,si=0,alive=true;
+new IntersectionObserver(function(e){vis=e[0].isIntersecting}).observe($("#stage"));
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;")}
+function barStr(p){var n=16,f=Math.round(n*p/100);return "▕"+Array(f+1).join("█")+Array(n-f+1).join("░")+"▏ "+p+"%"}
+async function play(){
+  if(RM){var s=SC[0];tx.innerHTML='<span class="p">$</span> '+esc(s.c)+"\n"+s.o.map(function(l){return '<span class="'+l[0]+'">'+esc(l[1])+"</span>"}).join("\n");return}
+  while(alive){
+    var s=SC[si%SC.length];si++;tx.innerHTML="";
+    var line=document.createElement("div");line.innerHTML='<span class="p">$</span> <span id="ty"></span><span class="caret"></span>';tx.appendChild(line);
+    var ty=line.querySelector("#ty");
+    for(var i=0;i<=s.c.length;i++){while(!vis||document.hidden)await sleep(400);ty.textContent=s.c.slice(0,i);await sleep(34+Math.random()*40)}
+    await sleep(350);line.querySelector(".caret").remove();
+    var pct=78;
+    for(var k=0;k<s.o.length;k++){var l=s.o[k],d=document.createElement("div");
+      if(l[0]==="bar"){d.className="g pbar";d.textContent=barStr(pct)}else{d.className=l[0];d.textContent=l[1]}
+      tx.appendChild(d);await sleep(380);
+      if(l[0]==="bar"&&s.bat){for(var q=0;q<5;q++){await sleep(520);pct=Math.min(100,pct+1);d.textContent=barStr(pct)}}}
+    var hold=document.createElement("div");hold.innerHTML='<span class="p">$</span> <span class="caret"></span>';tx.appendChild(hold);
+    await sleep(2300);
+  }
+}
+play();
+
+/* vitrine rolável */
+(function(){
+  var steps=$$(".step"),imgs=$$(".dev .frame > img, .dev .frame > .cmdcard"),dots=$$("#dots i"),dev=$("#dev"),badge=$("#badge");
+  var real=PT?"captura real":"real capture",sim=PT?"captura simulada":"simulated capture";
+  function set(i){
+    steps.forEach(function(s,k){s.classList.toggle("on",k===i)});imgs.forEach(function(m,k){m.classList.toggle("on",k===i)});dots.forEach(function(d,k){d.classList.toggle("on",k===i)});
+    var m=imgs[i];dev.style.setProperty("--c",steps[i].dataset.c);
+    var r=m.dataset.real==="1";badge.textContent=r?real:sim;badge.classList.toggle("real",r);
+  }
+  set(0);
+  var so=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting)set(+e.target.dataset.i)})},{rootMargin:"-42% 0px -42% 0px"});
+  steps.forEach(function(s){so.observe(s)});
+})();
+
+/* demo do ghost touch */
+(function(){
+  var icons=$("#icons"),scr=$("#tscreen"),zone=$("#zone"),sw=$("#sw"),you=0,gh=0,bl=0,blocking=false,els=[];
+  for(var i=0;i<24;i++){var e=document.createElement("i");icons.appendChild(e);els.push(e)}
+  function ripple(x,y,col,txt){var r=document.createElement("span");r.className="rip";r.style.left=x+"px";r.style.top=y+"px";r.style.setProperty("--c2",col);r.textContent=txt||"";scr.appendChild(r);setTimeout(function(){r.remove()},950)}
+  function inZone(fx,fy){return fx>=.52&&fy<=.70}
+  function iconAt(fx,fy){var c=Math.min(3,Math.floor((fx*scr.clientWidth-14)/((scr.clientWidth-28)/4))),r=Math.min(5,Math.floor((fy*scr.clientHeight-34)/((scr.clientHeight-48)/6)));return (c<0||r<0)?null:els[r*4+c]}
+  function hit(el){if(!el)return;el.classList.add("hit");setTimeout(function(){el.classList.remove("hit")},320)}
+  function count(){$("#mYou").textContent=you;$("#mGhost").textContent=gh;$("#mBlock").textContent=bl}
+  function touch(fx,fy,ghost){
+    var x=fx*scr.clientWidth,y=fy*scr.clientHeight,z=inZone(fx,fy);
+    if(blocking&&z){bl++;ripple(x,y,"#8b98a5","✕")}
+    else if(ghost){gh++;ripple(x,y,"#ff6b6b","👻");hit(iconAt(fx,fy))}
+    else{you++;ripple(x,y,"#3DDC84");hit(iconAt(fx,fy))}
+    count();
+  }
+  scr.addEventListener("pointerdown",function(e){var r=scr.getBoundingClientRect();touch((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height,false)});
+  function toggle(){blocking=!blocking;sw.classList.toggle("on",blocking);sw.setAttribute("aria-checked",blocking);zone.classList.toggle("show",blocking)}
+  sw.addEventListener("click",toggle);sw.addEventListener("keydown",function(e){if(e.key===" "||e.key==="Enter"){e.preventDefault();toggle()}});
+  var vis=false;new IntersectionObserver(function(e){vis=e[0].isIntersecting}).observe(scr);
+  (function ghostLoop(){setTimeout(function(){if(vis&&!document.hidden&&!RM)touch(.55+Math.random()*.4,.04+Math.random()*.6,true);ghostLoop()},650+Math.random()*900)})();
+})();
+
+/* memória */
+(function(){
+  var rg=$("#rg"),f=[$("#f1"),$("#f2"),$("#f3")],o=[$("#o1"),$("#o2"),$("#o3")],st=$("#mst"),rv=$("#rgv");
+  var S=PT?["Tudo na RAM. Nada de swap em uso.","RAM cheia: o ZRAM comprime páginas na própria RAM (prioridade 100).","ZRAM cheio: o swapfile em /data entra por último (prioridade 10)."]:["Everything in RAM. No swap in use.","RAM is full: ZRAM compresses pages inside RAM (priority 100).","ZRAM is full: the swapfile on /data comes in last (priority 10)."];
+  function up(){var v=+rg.value,a=Math.min(v,55)/55,b=Math.max(0,Math.min(v-55,25))/25,c=Math.max(0,v-80)/20;
+    [a,b,c].forEach(function(x,i){f[i].style.width=Math.round(x*100)+"%";o[i].textContent=Math.round(x*100)+"%"});rv.textContent=v+"%";
+    st.textContent=(v<55?S[0]:v<80?S[1]:S[2])}
+  rg.addEventListener("input",up);up();
+  var done=false;new IntersectionObserver(function(e){if(e[0].isIntersecting&&!done&&!RM){done=true;var t0=performance.now();(function s(t){var p=Math.min(1,(t-t0)/2600);rg.value=Math.round(86*(p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2));up();if(p<1)raf(s)})(t0)}},{threshold:.5}).observe($("#mem"));
+})();
+
+/* fluxo de segurança */
+(function(){
+  var fl=$("#flow"),parts=$$(".node,.arr",fl).filter(function(n){return !n.classList.contains("ok")&&!n.classList.contains("bad")}),ok=$(".ok",fl),bad=$(".bad",fl),vis=false,fail=false;
+  new IntersectionObserver(function(e){vis=e[0].isIntersecting}).observe(fl);
+  if(RM)return;
+  (async function loop(){
+    while(true){
+      while(!vis||document.hidden)await new Promise(function(r){setTimeout(r,400)});
+      for(var i=0;i<parts.length;i++){parts[i].classList.add("hot");await new Promise(function(r){setTimeout(r,i%2?120:420)})}
+      (fail?bad:ok).classList.add("hot");fail=!fail;
+      await new Promise(function(r){setTimeout(r,1500)});
+      $$(".hot",fl).forEach(function(n){n.classList.remove("hot")});
+      await new Promise(function(r){setTimeout(r,500)});
+    }
+  })();
+})();
+
+/* abas, copiar, terminal */
+$$(".tabs button").forEach(function(b){b.addEventListener("click",function(){
+  $$(".tabs button").forEach(function(x){x.classList.toggle("on",x===b)});
+  $$(".panel").forEach(function(p){p.classList.toggle("on",p.id==="p-"+b.dataset.tab)});
+  var t=$("#p-"+b.dataset.tab+" .term");t.classList.remove("go");void t.offsetWidth;t.classList.add("go")})});
+new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting)e.target.classList.add("go")})},{threshold:.3}).observe($("#p-git .term"));
+function copy(txt,btn){
+  var ok=function(){var o=btn.textContent;btn.textContent=PT?"copiado ✔":"copied ✔";setTimeout(function(){btn.textContent=o},1400)};
+  if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(txt).then(ok,function(){fb()})}else fb();
+  function fb(){var t=document.createElement("textarea");t.value=txt;t.style.position="fixed";t.style.opacity="0";document.body.appendChild(t);t.select();try{document.execCommand("copy");ok()}catch(e){}t.remove()}
+}
+$$("[data-copy]").forEach(function(b){b.addEventListener("click",function(){copy(b.dataset.copy,b)})});
+$$(".term .cp").forEach(function(b){b.addEventListener("click",function(){var d=document.createElement("div");d.innerHTML=b.closest(".term").dataset.cmd;copy(d.textContent,b)})});
+})();
+</script>
+</body>
+</html>
