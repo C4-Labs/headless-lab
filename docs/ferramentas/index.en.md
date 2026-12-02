@@ -11,7 +11,7 @@ patterns.
 | [`appctl`](appctl.md) | Apps | Python | TUI to disable/enable apps, profiles, backups and SystemUI/launcher/keyboard repair |
 | [`createswap`](createswap.md) | Memory | Python | Manage ZRAM + swapfile with panel, dry-run, rollback and boot hook |
 | [`battery`](battery.md) | Hardware | Python | Battery monitor: level, temp, health, cycles, current, live mode |
-| [`touch-ctl`](touch-ctl.md) | Hardware | Bash | Reversibly disable/enable touchscreen via `mknod` + sysfs |
+| [`touch-ctl`](touch-ctl.md) | Hardware | Python | Disable/enable the touchscreen (`EVIOCGRAB` daemon), interactive panel and per-area blocking |
 | [`screen-state`](tela.md) | Hardware | Bash | Report screen on/off (exit code for scripts) |
 | [`screen-toggle`](tela.md) | Hardware | Bash | Turn screen on/off/toggle using `KEYCODE_WAKEUP`/`SLEEP` |
 | [`user-list`](user-list.md) | Observability | Python | UID → packages → processes → RAM map, with filters and JSON |
@@ -67,7 +67,7 @@ fi
 
 - `appctl` uses `pm disable-user` / `pm enable` — **never uninstalls**.
 - `createswap` rolls back each step if a later one fails.
-- `touch-ctl` self-restores if `off` fails after removing the device node.
+- `touch-ctl` uses an `EVIOCGRAB` daemon: if it dies the touch comes back by itself (Vol+ and Vol- for 3 s also release it).
 - `screen-toggle` re-reads state and confirms the change (idempotent).
 
 ## Which to use first?

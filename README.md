@@ -39,7 +39,8 @@
 | **O que é** | 7 ferramentas de linha de comando (Python + Bash) para Android com root rodando no Termux |
 | **Para quê** | deixar um celular velho como servidor SSH 24/7 gastando o mínimo de RAM e bateria |
 | **Como é seguro** | mostra o plano antes, faz backup, desfaz sozinho se algo falhar e nunca trava o boot |
-| **Como começar** | `git clone` + `./install.sh` (veja a [instalação](#-instalação)) |
+| **Como começar** | baixe o pacote da [release](https://github.com/C4-Labs/headless-lab/releases/latest) ou `git clone` + `./install.sh` (veja a [instalação](#-instalação)) |
+| **Idiomas** | mensagens em português e inglês (`--lang en` ou `HL_LANG=en`) |
 
 ## 🎬 Demo
 
@@ -74,7 +75,7 @@ Todas as ferramentas seguem três regras:
 ## 📸 Screenshots
 
 > [!NOTE]
-> Capturas reais de um Galaxy A03 Core (Android 13 Go) no Termux.
+> `appctl`, `createswap` e `battery`: capturas **reais** de um Galaxy A03 Core (Android 13 Go) no Termux. As do `touch-ctl`, do instalador e do `screen-*` foram geradas em **ambiente simulado** com o código real das ferramentas (valores ilustrativos).
 
 ### `appctl`: apps por categoria, marcados com <kbd>→</kbd> e aplicados com <kbd>-</kbd>
 
@@ -96,6 +97,34 @@ Apps desativados aparecem riscados, os marcados mostram `-OFF`, e o painel de ba
 
 <p align="center">
   <img src="docs/img/battery.png" alt="battery: painel de bateria" width="50%">
+</p>
+
+### `touch-ctl`: painel interativo com bloqueio por área
+
+<p align="center">
+  <img src="docs/img/touch-ctl-painel.png" alt="touch-ctl panel: estado do touch, da tela e da carga, com o menu" width="46%">
+  &nbsp;
+  <img src="docs/img/touch-ctl-areas.png" alt="touch-ctl panel: aba Áreas com o mapa proporcional da tela" width="46%">
+</p>
+
+<p align="center">
+  <img src="docs/img/touch-ctl-areas.gif" alt="Editando uma área: setas, coordenadas em % e ESC para cancelar" width="60%">
+</p>
+
+<p align="center"><sub>Editar a área: <kbd>Enter</kbd> edita, <kbd>c</kbd> digita as coordenadas em %, <kbd>Enter</kbd> salva e <kbd>ESC</kbd> cancela. O mapa segue a proporção do painel do touch, mas é uma prévia aproximada.</sub></p>
+
+<p align="center">
+  <img src="docs/img/touch-ctl-detalhes.png" alt="touch-ctl panel: aba Detalhes" width="46%">
+  &nbsp;
+  <img src="docs/img/touch-ctl-status.png" alt="touch-ctl status" width="46%">
+</p>
+
+### Instalação pela release e `screen-state` / `screen-toggle`
+
+<p align="center">
+  <img src="docs/img/instalar-release.png" alt="Instalação pela release e troca de idioma" width="46%">
+  &nbsp;
+  <img src="docs/img/screen-state.png" alt="screen-state e screen-toggle" width="46%">
 </p>
 
 <details>
@@ -259,9 +288,12 @@ battery --json          # saída para scripts
 <details>
 <summary>Comandos e como funciona</summary>
 
+<p align="center"><img src="docs/img/touch-ctl-areas.gif" alt="touch-ctl: editando uma área bloqueada" width="55%"></p>
+
 ```bash
 touch-ctl panel         # painel interativo (setas/Enter/TAB/ESC): status, áreas, detalhes, log
 touch-ctl -v            # tudo: tela/sleep, carga, driver, IRQ, quem abre o nó, áreas
+touch-ctl -v --json > info.json   # o mesmo em JSON (funciona com redirecionamento)
 touch-ctl status        # touch ativo ou desativado? (saída 0 = ativo)
 touch-ctl off           # desativa o touchscreen
 touch-ctl on            # reativa (com as áreas bloqueadas, se houver)
@@ -436,6 +468,7 @@ Pode, mas o repositório no GitHub e o seu aparelho são cópias separadas. As m
 - [x] Bloquear só uma região do touch (útil para *ghost touch* localizado) — `touch-ctl area`
 - [x] Painel interativo do touch — `touch-ctl panel`
 - [x] Mensagens das ferramentas em inglês (`--lang en`)
+- [x] Release com pacote enxuto (`.tar.gz`/`.zip`) e `SHA256SUMS`
 - [ ] Relatos de outros aparelhos
 
 ## ⚠️ Aviso (leia antes de usar)

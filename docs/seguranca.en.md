@@ -16,7 +16,7 @@ confirmation. No "surprise actions".
 | `appctl` | Table with `→OFF` next to each marked package; asks `y/N` |
 | `appctl --disable` | Lists matches; if more than one, aborts and asks to refine |
 | `createswap` | `--dry-run` / `-n` shows the "after" panel without applying |
-| `touch-ctl` | Before `off`, lists the device found and its `major:minor` |
+| `touch-ctl` | `test S` disables for a set time and comes back by itself; `-v` shows everything before touching anything |
 | `screen-toggle` | Shows "Screen on → sending SLEEP (223)..." |
 
 ### 2. Always provide a way back
@@ -25,7 +25,7 @@ confirmation. No "surprise actions".
 |---|---|
 | `appctl` | JSON snapshot in `~/.appctl/snapshots` before each batch; `--restore last` |
 | `createswap` | Automatic rollback: if step N+1 fails, undoes step N |
-| `touch-ctl` | `EXIT` trap restores the node if `off` fails after removal |
+| `touch-ctl` | the touch comes back by itself if the daemon dies; Vol+ and Vol- for 3 s or `touch-ctl.disable` release the touch |
 | `screen-toggle` | Idempotent — re-reads state and confirms |
 | `appctl` profiles | Each profile has a counterpart (`restaurar-leve`, `restaurar-tudo`, `ui`) |
 

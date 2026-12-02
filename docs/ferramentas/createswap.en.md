@@ -7,6 +7,10 @@ automatic rollback, and a safe Magisk boot hook.
     Reads `/proc/swaps`, `/sys/block/zram*`, writes to `/data/swapfile`, and
     configures ZRAM via sysfs — all root via `su -c` or `sudo`.
 
+<p align="center"><img src="../img/createswap-painel.png" alt="createswap panel" width="70%"></p>
+
+*Real captures from the device.*
+
 ## Golden rule
 
 > **ZRAM (priority 100) is used first; the swapfile (priority 10) only afterwards.**

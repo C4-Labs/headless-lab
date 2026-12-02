@@ -4,6 +4,10 @@ Monitor de bateria com barra de progresso, temperatura, saúde, ciclos, corrente
 com sinal e modo ao vivo (`--watch`). Mostra o que consegue **sem root** e
 completa os campos que precisam de root.
 
+<p align="center"><img src="../img/battery.png" alt="battery" width="70%"></p>
+
+*Capturas reais do aparelho.*
+
 ## Uso básico
 
 ```bash

@@ -157,7 +157,7 @@ touch sempre off, com auto-recuperação.
 set -u
 
 # garante que o touch está off (recupera de reboot)
-touch-ctl status | grep -q ATIVO && touch-ctl off
+touch-ctl status >/dev/null && touch-ctl off   # status sai 0 se o touch está ativo
 
 # liga a tela se estiver apagada
 screen-state -q || screen-toggle --on -q

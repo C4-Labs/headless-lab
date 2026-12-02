@@ -8,6 +8,12 @@ components (SystemUI, launcher, keyboard, navigation bar).
     All operations use `pm disable-user` / `pm enable`, which require root via
     `su -c` (Magisk) or `sudo`.
 
+<p align="center"><img src="../img/appctl-apps.png" alt="Apps list in appctl" width="70%"></p>
+
+<p align="center"><img src="../img/appctl-demo.gif" alt="demo" width="70%"></p>
+
+*Real captures from the device.*
+
 ## Basic usage
 
 ```bash

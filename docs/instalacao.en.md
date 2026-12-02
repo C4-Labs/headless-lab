@@ -50,6 +50,10 @@ cd headless-lab && ./install.sh
 
 The package contains only `bin/`, `install.sh` and `LICENSE`. There is also a `.zip`, each tool attached on its own, and a `SHA256SUMS` file (`sha256sum -c SHA256SUMS`). See them all under [Releases](https://github.com/C4-Labs/headless-lab/releases).
 
+<p align="center"><img src="img/instalar-release.en.png" alt="Installing from the release in Termux" width="70%"></p>
+
+*Simulated capture of the real installer.*
+
 ## Language
 
 Messages are in Portuguese by default. For English use `--lang en` on any tool (`battery --lang en`, `touch-ctl status --lang en`) or set `export HL_LANG=en` in `~/.bashrc`.

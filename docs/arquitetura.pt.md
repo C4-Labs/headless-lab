@@ -150,25 +150,20 @@ sequenceDiagram
 sequenceDiagram
     participant U as Usuário
     participant T as touch-ctl
-    participant S as su -c (Magisk)
+    participant D as Daemon (root)
     participant K as Kernel/Android
 
     U->>T: touch-ctl off
-    T->>T: elevate() — vira root via su -c
-    T->>S: ls /sys/class/input/event*/device/name
-    S->>K: lê sysfs
-    K-->>T: acha event3 (touchpanel)
-    T->>S: cat /sys/class/input/event3/dev
-    K-->>T: DEVNUM=maj:min
-    T->>S: mknod teste em arquivo temporário
-    K-->>T: OK (pré-teste passou)
-    T->>S: stat /dev/input/event3 (guarda perms)
-    T->>T: grava /data/local/tmp/touch-ctl.state
-    T->>S: rm /dev/input/event3
-    K-->>K: Android InputReader detecta nó removido via inotify
-    K-->>K: para de ler eventos de touch
+    T->>T: elevate() — vira root (direto, su, sudo)
+    T->>K: acha o touchscreen em /sys/class/input
+    T->>D: inicia o daemon
+    D->>K: abre /dev/input/eventN e faz EVIOCGRAB
+    K-->>K: o Android deixa de receber os toques
     T->>U: "Touch desativado"
-    Note over T: trap EXIT: se rm falhou depois de remover,<br/>recria o nó automaticamente
+    U->>T: touch-ctl on
+    T->>D: encerra o daemon
+    K-->>K: o kernel solta o touch na hora
+    Note over D,K: se o daemon morrer, o grab some<br/>e o touch volta sozinho
 ```
 
 ## Fluxo: `appctl --profile servidor-seguro`
