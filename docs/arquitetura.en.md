@@ -150,25 +150,20 @@ sequenceDiagram
 sequenceDiagram
     participant U as User
     participant T as touch-ctl
-    participant S as su -c (Magisk)
+    participant D as Daemon (root)
     participant K as Kernel/Android
 
     U->>T: touch-ctl off
-    T->>T: elevate() — become root via su -c
-    T->>S: ls /sys/class/input/event*/device/name
-    S->>K: read sysfs
-    K-->>T: find event3 (touchpanel)
-    T->>S: cat /sys/class/input/event3/dev
-    K-->>T: DEVNUM=maj:min
-    T->>S: mknod test on temp file
-    K-->>T: OK (pre-flight passed)
-    T->>S: stat /dev/input/event3 (save perms)
-    T->>T: write /data/local/tmp/touch-ctl.state
-    T->>S: rm /dev/input/event3
-    K-->>K: Android InputReader detects node removal via inotify
-    K-->>K: stops reading touch events
+    T->>T: elevate() — become root (direct, su, sudo)
+    T->>K: find the touchscreen in /sys/class/input
+    T->>D: start the daemon
+    D->>K: open /dev/input/eventN and EVIOCGRAB
+    K-->>K: Android stops receiving touches
     T->>U: "Touch disabled"
-    Note over T: trap EXIT: if rm failed after removal,<br/>recreates the node automatically
+    U->>T: touch-ctl on
+    T->>D: stop the daemon
+    K-->>K: the kernel releases the touch immediately
+    Note over D,K: if the daemon dies, the grab disappears<br/>and the touch comes back by itself
 ```
 
 ## Flow: `appctl --profile servidor-seguro`

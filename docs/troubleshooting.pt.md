@@ -55,9 +55,13 @@ su -c id
 
 **Sintoma:** depois de `touch-ctl off`, a tela não reage a toques.
 
-**Isso é o comportamento esperado.** O `off` remove o nó `/dev/input/eventN`;
-o Android para de ler o touchscreen. **A tela continua mostrando imagem** — só
-o toque é desligado.
+**Isso é o comportamento esperado.** O `off` deixa um daemon root "pegando" o
+touchscreen (`EVIOCGRAB`), e o Android para de receber os toques. **A tela
+continua mostrando imagem**, só o toque é desligado. Se o daemon cair, o touch
+**volta sozinho**. Para testar sem risco, use `touch-ctl test 15`.
+
+**Saída de emergência:** segure **Vol+ e Vol-** por 3 s (ou crie
+`/data/local/tmp/touch-ctl.disable`) e o touch é solto.
 
 **Recuperar (em ordem de preferência):**
 
@@ -72,19 +76,23 @@ adb shell touch-ctl on
 touch-ctl on
 
 # 4. último recurso: reiniciar
-# segure power ~10 s; no boot o /dev/input é recriado e o touch volta
+# segure power ~10 s; o daemon some no reboot e o touch volta
 ```
 
-**Se `touch-ctl on` falha com "não consegui recriar o nó":**
+**Se o Android não lê mais o touch (nó perdido):**
 
 ```bash
-# leia o state salvo
-cat /data/local/tmp/touch-ctl.state
-# deve mostrar EVENT=eventN DEVNUM=maj:min MODE=660 OWNER=0:1004
-
-# recrie manualmente (substitua os valores)
-su -c 'mknod /dev/input/eventN c MAJ MIN && chmod 660 /dev/input/eventN && chown 0:1004 /dev/input/eventN'
+touch-ctl repair      # recria o nó /dev/input/eventN e confirma que o Android o abriu
+touch-ctl -v          # mostra quem abre o nó, driver, IRQ e estado da tela
 ```
+
+**Erros comuns do painel e do `-v`:**
+
+| Mensagem | Solução |
+|---|---|
+| `PermissionError` ao salvar a área | atualize (`git pull && ./install.sh`): a versão atual salva via `su` |
+| `touch-ctl -v --json > arq` gera 0 bytes | corrigido na versão atual (a saída passa pelo seu shell) |
+| `su -c "touch-ctl ..."` não acha o comando | use o caminho completo (`su -c "$(command -v touch-ctl) ..."`) ou só rode `touch-ctl`, que pede o root sozinho |
 
 **Se você não lembra o nome do device:**
 

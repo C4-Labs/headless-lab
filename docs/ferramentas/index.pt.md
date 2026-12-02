@@ -11,7 +11,7 @@ padrões de segurança.
 | [`appctl`](appctl.md) | Apps | Python | TUI para desativar/reativar apps, perfis, backups e reparo de SystemUI/launcher/teclado |
 | [`createswap`](createswap.md) | Memória | Python | Gerencia ZRAM + swapfile com painel, simulação, rollback e hook de boot |
 | [`battery`](battery.md) | Hardware | Python | Monitor de bateria: nível, temp, saúde, ciclos, corrente, modo ao vivo |
-| [`touch-ctl`](touch-ctl.md) | Hardware | Bash | Liga/desliga o touchscreen de forma reversível via `mknod` + sysfs |
+| [`touch-ctl`](touch-ctl.md) | Hardware | Python | Liga/desliga o touchscreen (daemon `EVIOCGRAB`), painel interativo e bloqueio por área |
 | [`screen-state`](tela.md) | Hardware | Bash | Diz se a tela está ligada (código de saída para scripts) |
 | [`screen-toggle`](tela.md) | Hardware | Bash | Liga/desliga/alterna a tela usando `KEYCODE_WAKEUP`/`SLEEP` |
 | [`user-list`](user-list.md) | Observabilidade | Python | Mapa UID → pacotes → processos → RAM, com filtros e JSON |
@@ -67,7 +67,7 @@ fi
 
 - `appctl` usa `pm disable-user` / `pm enable` — **nunca desinstala**.
 - `createswap` desfaz cada passo se um seguinte falhar (rollback).
-- `touch-ctl` se restaura sozinho se o `off` falhar depois de remover o nó.
+- `touch-ctl` usa um daemon com `EVIOCGRAB`: se ele cair, o touch volta sozinho (Vol+ e Vol- por 3 s também soltam).
 - `screen-toggle` relê o estado e confirma a mudança (idempotente).
 
 ## Qual usar primeiro?

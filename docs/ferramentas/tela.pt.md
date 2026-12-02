@@ -60,6 +60,10 @@ O script chama `dumpsys power` e procura por `mWakefulness=`:
 Se `mWakefulness` não estiver visível (Android mais novo), cai para o plano B:
 `Display Power: state=ON/OFF/DOZE`.
 
+<p align="center"><img src="../img/screen-state.png" alt="screen-state e screen-toggle no Termux" width="60%"></p>
+
+*Captura ilustrativa (mensagens reais das ferramentas).*
+
 ## screen-toggle
 
 Liga, desliga ou alterna a tela, **lendo o estado antes de agir** para ser

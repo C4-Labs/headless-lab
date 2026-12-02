@@ -16,7 +16,7 @@ confirmação. Não há "ação surpresa".
 | `appctl` | Tabela com `→OFF` ao lado de cada pacote marcado; pergunta `s/N` |
 | `appctl --disable` | Lista os matches; se mais de um, aborta e pede para refinar |
 | `createswap` | `--dry-run` / `-n` mostra o painel "depois" sem aplicar |
-| `touch-ctl` | Antes de `off`, lista o dispositivo encontrado e o `major:minor` |
+| `touch-ctl` | `test S` desativa por tempo e volta sozinho; `-v` mostra tudo antes de mexer |
 | `screen-toggle` | Mostra "Tela ligada → enviando SLEEP (223)..." |
 
 ### 2. Sempre dar um jeito de voltar atrás
@@ -25,7 +25,7 @@ confirmação. Não há "ação surpresa".
 |---|---|
 | `appctl` | Snapshot JSON em `~/.appctl/snapshots` antes de cada lote; `--restore last` |
 | `createswap` | Rollback automático: se o passo N+1 falhar, desfaz o passo N |
-| `touch-ctl` | `trap` em `EXIT` restaura o nó se o `off` falhar depois de remover |
+| `touch-ctl` | o touch volta sozinho se o daemon cair; Vol+ e Vol- por 3 s ou `touch-ctl.disable` soltam o touch |
 | `screen-toggle` | Idempotente — relê o estado e confirma |
 | Perfis do `appctl` | Cada perfil tem contraparte (`restaurar-leve`, `restaurar-tudo`, `ui`) |
 

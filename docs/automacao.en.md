@@ -156,7 +156,7 @@ to night, touch always off, with auto-recovery.
 set -u
 
 # ensure touch is off (recover from reboot)
-touch-ctl status | grep -q ATIVO && touch-ctl off
+touch-ctl status >/dev/null && touch-ctl off   # status exits 0 when the touch is enabled
 
 # turn screen on if off
 screen-state -q || screen-toggle --on -q

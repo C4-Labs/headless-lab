@@ -55,9 +55,13 @@ su -c id
 
 **Symptom:** after `touch-ctl off`, the screen doesn't react to touches.
 
-**This is expected behavior.** `off` removes the `/dev/input/eventN` node;
-Android stops reading the touchscreen. **The screen still shows an image** —
-only touch is disabled.
+**This is expected behavior.** `off` leaves a root daemon "grabbing" the
+touchscreen (`EVIOCGRAB`), and Android stops receiving touches. **The screen
+still shows an image**, only touch is disabled. If the daemon dies, the touch
+**comes back by itself**. To test safely, use `touch-ctl test 15`.
+
+**Emergency exit:** hold **Vol+ and Vol-** for 3 s (or create
+`/data/local/tmp/touch-ctl.disable`) and the touch is released.
 
 **Recover (in order of preference):**
 
@@ -72,19 +76,23 @@ adb shell touch-ctl on
 touch-ctl on
 
 # 4. last resort: reboot
-# hold power ~10 s; on boot /dev/input is recreated and touch returns
+# hold power ~10 s; the daemon is gone after reboot and touch returns
 ```
 
-**If `touch-ctl on` fails with "couldn't recreate the node":**
+**If Android no longer reads the touch (lost node):**
 
 ```bash
-# read the saved state
-cat /data/local/tmp/touch-ctl.state
-# should show EVENT=eventN DEVNUM=maj:min MODE=660 OWNER=0:1004
-
-# recreate manually (replace the values)
-su -c 'mknod /dev/input/eventN c MAJ MIN && chmod 660 /dev/input/eventN && chown 0:1004 /dev/input/eventN'
+touch-ctl repair      # recreates /dev/input/eventN and confirms Android opened it
+touch-ctl -v          # shows who opens the node, driver, IRQ and screen state
 ```
+
+**Common panel and `-v` errors:**
+
+| Message | Fix |
+|---|---|
+| `PermissionError` when saving the area | update (`git pull && ./install.sh`): the current version saves through `su` |
+| `touch-ctl -v --json > file` gives 0 bytes | fixed in the current version (the output goes through your own shell) |
+| `su -c "touch-ctl ..."` cannot find the command | use the full path (`su -c "$(command -v touch-ctl) ..."`) or just run `touch-ctl`, which asks for root by itself |
 
 **If you don't remember the device name:**
 

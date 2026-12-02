@@ -41,7 +41,8 @@
 | **What it is** | 7 command-line tools (Python + Bash) for rooted Android phones running Termux |
 | **What for** | turning an old phone into a 24/7 SSH server that uses as little RAM and battery as possible |
 | **Why it is safe** | shows the plan first, makes a backup, rolls back by itself if something fails and never blocks the boot |
-| **Getting started** | `git clone` + `./install.sh` (see [installation](#-installation)) |
+| **Getting started** | grab the package from the [release](https://github.com/C4-Labs/headless-lab/releases/latest) or `git clone` + `./install.sh` (see [installation](#-installation)) |
+| **Languages** | messages in Portuguese and English (`--lang en` or `HL_LANG=en`) |
 
 ## 🎬 Demo
 
@@ -76,7 +77,7 @@ Every tool follows three rules:
 ## 📸 Screenshots
 
 > [!NOTE]
-> Real captures from a Galaxy A03 Core (Android 13 Go) in Termux.
+> `appctl`, `createswap` and `battery`: **real** captures from a Galaxy A03 Core (Android 13 Go) in Termux. The `touch-ctl`, installer and `screen-*` ones were generated in a **simulated environment** running the tools' real code (illustrative values).
 
 ### `appctl`: apps by category, marked with <kbd>→</kbd> and applied with <kbd>-</kbd>
 
@@ -98,6 +99,34 @@ Disabled apps appear struck through, marked ones show `-OFF`, and the panel belo
 
 <p align="center">
   <img src="docs/img/battery.png" alt="battery: battery panel" width="50%">
+</p>
+
+### `touch-ctl`: interactive panel with per-area blocking
+
+<p align="center">
+  <img src="docs/img/touch-ctl-painel.en.png" alt="touch-ctl panel: touch, screen and charge state, with the menu" width="46%">
+  &nbsp;
+  <img src="docs/img/touch-ctl-areas.en.png" alt="touch-ctl panel: Areas tab with the proportional screen map" width="46%">
+</p>
+
+<p align="center">
+  <img src="docs/img/touch-ctl-areas.en.gif" alt="Editing an area: arrows, coordinates in % and ESC to cancel" width="60%">
+</p>
+
+<p align="center"><sub>Editing the area: <kbd>Enter</kbd> edits, <kbd>c</kbd> types the coordinates in %, <kbd>Enter</kbd> saves and <kbd>ESC</kbd> cancels. The map follows the touch panel's aspect ratio but is an approximate preview.</sub></p>
+
+<p align="center">
+  <img src="docs/img/touch-ctl-detalhes.en.png" alt="touch-ctl panel: Details tab" width="46%">
+  &nbsp;
+  <img src="docs/img/touch-ctl-status.en.png" alt="touch-ctl status" width="46%">
+</p>
+
+### Install from the release and `screen-state` / `screen-toggle`
+
+<p align="center">
+  <img src="docs/img/instalar-release.en.png" alt="Installing from the release and switching language" width="46%">
+  &nbsp;
+  <img src="docs/img/screen-state.en.png" alt="screen-state and screen-toggle" width="46%">
 </p>
 
 <details>
@@ -261,9 +290,12 @@ battery --json          # script-friendly output
 <details>
 <summary>Commands and how it works</summary>
 
+<p align="center"><img src="docs/img/touch-ctl-areas.en.gif" alt="touch-ctl: editing a blocked area" width="55%"></p>
+
 ```bash
 touch-ctl panel         # interactive panel (arrows/Enter/TAB/ESC): status, areas, details, log
 touch-ctl -v            # everything: screen/sleep, charging, driver, IRQ, who opens the node, areas
+touch-ctl -v --json > info.json   # the same as JSON (works with redirection)
 touch-ctl status        # touch active or disabled? (exit 0 = active)
 touch-ctl off           # disable the touchscreen
 touch-ctl on            # re-enable (with blocked areas, if any)
@@ -362,7 +394,7 @@ flowchart LR
 |---|---|
 | `appctl` | uses `pm disable-user`/`pm enable` (nothing is uninstalled); blocks critical packages; refuses to leave the phone without a keyboard; backup before every batch; 3 confirmations for dangerous items |
 | `createswap` | `--dry-run`; free-RAM guard before `swapoff`; 40% cap on `/data`; rollback; boot hook with `sleep 20`, a log and `exit 0` |
-| `touch-ctl` | tests `mknod` before removing the node; restores itself if something fails |
+| `touch-ctl` | the touch comes back by itself if the daemon dies; timed test (`test`); Vol+ and Vol- release the touch |
 | `screen-*` | idempotent and confirm the result by re-reading the state |
 
 No tool reads, stores or sends passwords, tokens, IMEI, serial number, MAC or IP, and nothing is installed at boot unless you ask for it (`--install-boot`).
@@ -438,6 +470,7 @@ Yes, but the GitHub repository and your phone are separate copies. Changes only 
 - [x] Block only a region of the touchscreen (useful for localized *ghost touch*) — `touch-ctl area`
 - [x] Interactive touch panel — `touch-ctl panel`
 - [x] English tool messages (`--lang en`)
+- [x] Release with a lean package (`.tar.gz`/`.zip`) and `SHA256SUMS`
 - [ ] Reports from other devices
 
 ## ⚠️ Disclaimer (read before use)
