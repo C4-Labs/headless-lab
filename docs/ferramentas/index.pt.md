@@ -15,6 +15,7 @@ padrões de segurança.
 | [`screen-state`](tela.md) | Hardware | Bash | Diz se a tela está ligada (código de saída para scripts) |
 | [`screen-toggle`](tela.md) | Hardware | Bash | Liga/desliga/alterna a tela usando `KEYCODE_WAKEUP`/`SLEEP` |
 | [`user-list`](user-list.md) | Observabilidade | Python | Mapa UID → pacotes → processos → RAM, com filtros e JSON |
+| [`labpulse`](labpulse.md) | Observabilidade | Python | Telemetria no Discord (painel ao vivo, alertas) e painel web local |
 
 ## Padrões comuns
 

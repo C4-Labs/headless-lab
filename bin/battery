@@ -48,16 +48,21 @@ def t(pt, en):
     return en if LANG_ == "en" else pt
 # -------------------------------------------------------------------------------
 
-try:
-    from rich import box
-    from rich.console import Console, Group
-    from rich.live import Live
-    from rich.panel import Panel
-    from rich.table import Table
-    from rich.text import Text
-except ImportError:
-    sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
-               "Library 'rich' not found. Install it with: pip install rich"))
+if os.environ.get("HL_BATTERY_LIB") == "1":
+    # Modo biblioteca (usado pelo labpulse): só collect()/to_dict(); não carrega o rich
+    # (economiza ~9 MB de RAM e tempo de partida num daemon que fica ligado 24/7).
+    box = Console = Group = Live = Panel = Table = Text = None
+else:
+    try:
+        from rich import box
+        from rich.console import Console, Group
+        from rich.live import Live
+        from rich.panel import Panel
+        from rich.table import Table
+        from rich.text import Text
+    except ImportError:
+        sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
+                   "Library 'rich' not found. Install it with: pip install rich"))
 
 # --------------------------------------------------------------------------- #
 # Configuração
@@ -274,11 +279,15 @@ def _to_mah(value):
 # --------------------------------------------------------------------------- #
 
 def _sysfs_script():
+    # Só builtins do shell (read/echo): zero fork de `cat`, o que importa quando
+    # isto roda como root a cada ciclo no aparelho fraco.
     return (
         f'for d in {POWER_SUPPLY_DIR}/*; do\n'
-        f'  [ "$(cat "$d/type" 2>/dev/null)" = "Battery" ] || continue\n'
+        f'  ty=; read -r ty < "$d/type" 2>/dev/null\n'
+        f'  [ "$ty" = "Battery" ] || continue\n'
         f'  for k in {SYSFS_KEYS}; do\n'
-        f'    [ -r "$d/$k" ] && echo "$k=$(cat "$d/$k" 2>/dev/null)"\n'
+        f'    v=; [ -r "$d/$k" ] && read -r v < "$d/$k" 2>/dev/null\n'
+        f'    [ -n "$v" ] && echo "$k=$v"\n'
         f'  done\n'
         f'  break\n'
         f'done\n'

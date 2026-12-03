@@ -1,6 +1,6 @@
 # Architecture
 
-How the 7 tools fit into the Android stack, from the Termux shell down to the
+How the 8 tools fit into the Android stack, from the Termux shell down to the
 kernel subsystems. Useful for understanding where each command acts and why it
 needs root for certain things.
 

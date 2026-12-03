@@ -15,6 +15,7 @@ patterns.
 | [`screen-state`](tela.md) | Hardware | Bash | Report screen on/off (exit code for scripts) |
 | [`screen-toggle`](tela.md) | Hardware | Bash | Turn screen on/off/toggle using `KEYCODE_WAKEUP`/`SLEEP` |
 | [`user-list`](user-list.md) | Observability | Python | UID → packages → processes → RAM map, with filters and JSON |
+| [`labpulse`](labpulse.md) | Observability | Python | Discord telemetry (live panel, alerts) and a local web panel |
 
 ## Common patterns
 

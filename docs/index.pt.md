@@ -37,7 +37,7 @@ Tudo foi escrito com três regras:
 2. **sempre dar um jeito de voltar atrás** — backups automáticos e rollback nativo;
 3. **nunca travar o boot** — hooks de boot terminam em `exit 0` e têm chave de desligamento.
 
-## As 7 ferramentas
+## As 8 ferramentas
 
 | Comando | Para que serve | Root |
 |---|---|:--:|
@@ -48,6 +48,7 @@ Tudo foi escrito com três regras:
 | [`screen-state`](ferramentas/tela.md) | Diz se a tela está ligada (por código de saída, para automação) | sim |
 | [`screen-toggle`](ferramentas/tela.md) | Liga, desliga ou alterna a tela lendo o estado antes | sim |
 | [`user-list`](ferramentas/user-list.md) | Mapa de UIDs → pacotes → processos → RAM | sim |
+| [`labpulse`](ferramentas/labpulse.md) | Telemetria da bateria, temperatura e recursos no Discord, com alertas e painel web | não |
 
 \* o `battery` mostra o que consegue sem root e completa com root.
 

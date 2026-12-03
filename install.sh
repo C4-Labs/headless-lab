@@ -49,6 +49,7 @@ done
 if [ "$MODE" = uninstall ]; then
   n=0
   for f in "$SRC"/*; do
+    [ -f "$f" ] || continue
     name="$(basename "$f")"; link="$DEST/$name"
     if [ -L "$link" ] && [ "$(readlink "$link")" = "$f" ]; then rm -f "$link"; echo "[-] $(t "removido" "removed") $name"; n=$((n+1)); fi
   done
@@ -68,9 +69,10 @@ if ! python3 -c 'import rich' >/dev/null 2>&1; then
   fi
 fi
 
-chmod +x "$SRC"/*
+for f in "$SRC"/*; do [ -f "$f" ] && chmod +x "$f"; done
 n=0
 for f in "$SRC"/*; do
+  [ -f "$f" ] || continue
   name="$(basename "$f")"; link="$DEST/$name"
   if [ -e "$link" ] && [ ! -L "$link" ]; then echo "[!] $(t "$link já existe e não é atalho; pulando $name" "$link already exists and is not a shortcut; skipping $name")" >&2; continue; fi
   ln -sfn "$f" "$link"; echo "[+] $name"; n=$((n+1))
