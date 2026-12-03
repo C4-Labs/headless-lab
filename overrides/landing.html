@@ -306,7 +306,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
         {% if pt %}<span class="w" style="--i:1">Dê</span> <span class="w" style="--i:2">uma</span> <span class="w" style="--i:3">segunda</span> <span class="w" style="--i:4">vida</span> <span class="w" style="--i:5">ao</span> <span class="w" style="--i:6">seu</span> <em class="w" style="--i:7">Android&nbsp;velho.</em>
         {% else %}<span class="w" style="--i:1">Give</span> <span class="w" style="--i:2">your</span> <span class="w" style="--i:3">old</span> <em class="w" style="--i:4">Android</em> <span class="w" style="--i:5">a</span> <span class="w" style="--i:6">second</span> <span class="w" style="--i:7">life.</span>{% endif %}
       </h1>
-      <p class="lead reveal in">{{ t('Sete ferramentas <b>seguras e reversíveis</b> que transformam aquele celular da gaveta em um servidor SSH 24/7: menos RAM gasta com interface, swap sob controle, bateria monitorada e o <i>ghost touch</i> de uma tela trincada desligado.', 'Seven <b>safe, reversible</b> tools that turn that phone in the drawer into a 24/7 SSH server: less RAM spent on the interface, swap under control, battery monitored and the <i>ghost touch</i> of a cracked screen switched off.') }}</p>
+      <p class="lead reveal in">{{ t('Oito ferramentas <b>seguras e reversíveis</b> que transformam aquele celular da gaveta em um servidor SSH 24/7: menos RAM gasta com interface, swap sob controle, bateria monitorada e o <i>ghost touch</i> de uma tela trincada desligado.', 'Eight <b>safe, reversible</b> tools that turn that phone in the drawer into a 24/7 SSH server: less RAM spent on the interface, swap under control, battery monitored and the <i>ghost touch</i> of a cracked screen switched off.') }}</p>
       <div class="cta">
         <a class="btn primary" href="#instalar">{{ t('Instalar agora', 'Install now') }} <span>↓</span></a>
         <a class="btn" href="#ferramentas">{{ t('Ver as ferramentas', 'See the tools') }}</a>
@@ -334,7 +334,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 </header>
 
 <div class="marq" aria-hidden="true"><div>
-  {% for i in range(2) %}<span><b>$</b> appctl</span><span><b>$</b> createswap</span><span><b>$</b> battery</span><span><b>$</b> touch-ctl</span><span><b>$</b> screen-state</span><span><b>$</b> screen-toggle</span><span><b>$</b> user-list</span>{% endfor %}
+  {% for i in range(2) %}<span><b>$</b> appctl</span><span><b>$</b> createswap</span><span><b>$</b> battery</span><span><b>$</b> touch-ctl</span><span><b>$</b> screen-state</span><span><b>$</b> screen-toggle</span><span><b>$</b> user-list</span><span><b>$</b> labpulse</span>{% endfor %}
 </div></div>
 
 <section id="numeros">
@@ -343,7 +343,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
     <h2 class="reveal">{{ t('Pouco hardware, <em>muito servidor</em>.', 'Little hardware, <em>plenty of server</em>.') }}</h2>
     <p class="lead reveal">{{ t('O projeto nasceu para manter um <b>Galaxy A03 Core</b> vivo como servidor. Se roda em 2 GB de RAM e ARM de 32 bits, roda em muita coisa por aí.', 'The project was born to keep a <b>Galaxy A03 Core</b> alive as a server. If it runs on 2 GB of RAM and 32-bit ARM, it runs on plenty of other things.') }}</p>
     <div class="stats">
-      <div class="card stat reveal"><strong data-count="7">0</strong><span>{{ t('ferramentas', 'tools') }}</span></div>
+      <div class="card stat reveal"><strong data-count="8">0</strong><span>{{ t('ferramentas', 'tools') }}</span></div>
       <div class="card stat reveal" style="--d:.08s"><strong><span data-count="2" style="display:inline;color:inherit;margin:0;font:inherit">0</span> GB</strong><span>{{ t('de RAM bastam', 'of RAM is enough') }}</span></div>
       <div class="card stat reveal" style="--d:.16s"><strong>24/7</strong><span>{{ t('servidor SSH', 'SSH server') }}</span></div>
       <div class="card stat reveal" style="--d:.24s"><strong data-count="0">0</strong><span>{{ t('apps desinstalados (só desativados)', 'apps uninstalled (only disabled)') }}</span></div>
@@ -428,9 +428,16 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
           <div class="snip"><span>user-list -3 --sort mem</span><button data-copy="user-list -3 --sort mem">{{ t('copiar', 'copy') }}</button></div>
           <div class="mob"><div class="cmdcard"><span class="g">$</span> user-list <span class="d"># {{ t('todos os UIDs', 'all UIDs') }}</span><br><span class="g">$</span> user-list -3 --sort mem<br><span class="g">$</span> user-list -d<br><span class="g">$</span> user-list -f termux --json</div></div>
         </article>
+        <article class="step" data-i="6" data-c="#5865f2">
+          <span class="tag">Discord</span>
+          <h3><code>labpulse</code> — {{ t('o aparelho te avisa', 'the phone tells you') }}</h3>
+          <p>{{ t('Painel ao vivo numa única mensagem do Discord, alertas com histerese, painel web local e link somente leitura via Tailscale. Biblioteca padrão apenas, feito para o aparelho fraco.', 'A live panel in a single Discord message, alerts with hysteresis, a local web panel and a read-only link over Tailscale. Standard library only, built for the weak device.') }}</p>
+          <div class="snip"><span>labpulse setup &amp;&amp; labpulse daemon</span><button data-copy="labpulse setup &amp;&amp; labpulse daemon">{{ t('copiar', 'copy') }}</button></div>
+          <div class="mob"><img loading="lazy" src="{{ IMG }}labpulse-discord.png" alt="labpulse"></div>
+        </article>
       </div>
       <div class="dev" id="dev">
-        <div class="dots" id="dots"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="dots" id="dots"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <div class="halo"></div>
         <div class="frame">
           <img loading="lazy" src="{{ IMG }}appctl-apps.png" alt="appctl" class="on" data-real="1">
@@ -439,6 +446,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
           <img loading="lazy" src="{{ IMG }}touch-ctl-areas.png" alt="touch-ctl" data-real="0">
           <img loading="lazy" src="{{ IMG }}screen-state.png" alt="screen-state" data-real="0">
           <div class="cmdcard" data-real="0"><span class="g">$</span> user-list <span class="d"># {{ t('todos os UIDs', 'all UIDs') }}</span><br><span class="g">$</span> user-list -3 --sort mem<br><span class="g">$</span> user-list -d<br><span class="g">$</span> user-list -f termux --json</div>
+          <img loading="lazy" src="{{ IMG }}labpulse-discord.png" alt="labpulse" data-real="0">
           <span class="badge real" id="badge">{{ t('captura real', 'real capture') }}</span>
         </div>
       </div>
@@ -532,7 +540,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
     <div class="panel on reveal" id="p-git">
       <div class="term" data-cmd="pkg update &amp;&amp; pkg install -y git python&#10;pip install rich || pip install --break-system-packages rich&#10;git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab&#10;cd ~/headless-lab &amp;&amp; ./install.sh">
         <div class="bar"><i></i><i></i><i></i><span>termux</span><button class="cp">{{ t('copiar', 'copy') }}</button></div>
-<pre><span class="ln" style="--i:0"><span class="p">$</span> pkg update &amp;&amp; pkg install -y git python</span><span class="ln" style="--i:1"><span class="p">$</span> pip install rich || pip install --break-system-packages rich</span><span class="ln" style="--i:2"><span class="p">$</span> git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab</span><span class="ln" style="--i:3"><span class="p">$</span> cd ~/headless-lab &amp;&amp; ./install.sh</span><span class="ln" style="--i:4"><span class="d"># {{ t('pronto: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle e user-list', 'done: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle and user-list') }}</span></span></pre>
+<pre><span class="ln" style="--i:0"><span class="p">$</span> pkg update &amp;&amp; pkg install -y git python</span><span class="ln" style="--i:1"><span class="p">$</span> pip install rich || pip install --break-system-packages rich</span><span class="ln" style="--i:2"><span class="p">$</span> git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab</span><span class="ln" style="--i:3"><span class="p">$</span> cd ~/headless-lab &amp;&amp; ./install.sh</span><span class="ln" style="--i:4"><span class="d"># {{ t('pronto: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list e labpulse', 'done: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list and labpulse') }}</span></span></pre>
       </div>
     </div>
     <div class="panel" id="p-rel">

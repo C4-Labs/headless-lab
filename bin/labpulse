@@ -1,0 +1,3026 @@
+#!/usr/bin/env python3
+"""labpulse - Telemetria do Headless Lab via webhook do Discord.
+
+Depende do script `battery` (mesma pasta ou no PATH), que ja trata dumpsys,
+sudo/su e sysfs. O labpulse importa o `battery` como modulo e usa collect()/to_dict().
+
+O que ele faz
+  * Painel ao vivo: UMA mensagem no Discord que e editada a cada ciclo
+    (bateria, temperatura, CPU, RAM, disco, rede, tendencia em sparklines).
+  * Alertas com histerese (sem spam), lembrete, "normalizado" e silenciar.
+  * Check-up periodico com estatistica do periodo (padrao: 2 h).
+  * Botoes de LINK nas mensagens, apontando para o painel web local
+    (webhook comum do Discord nao aceita botao com callback).
+  * Entrega robusta: respeita 429, retenta, guarda na fila (spool) se a rede cair.
+
+Uso rapido
+  labpulse setup            assistente (cria ~/.config/labpulse/labpulse.conf)
+  labpulse test             valida tudo e manda uma mensagem de teste
+  labpulse daemon           loop continuo + painel web (recomendado)
+  labpulse once             um ciclo (para cron / termux-job-scheduler)
+  labpulse status           Raio-X sob demanda no Discord (como no script antigo)
+  labpulse show             telemetria no terminal, sem enviar nada
+  labpulse link             links do painel web (o seu e o somente leitura do amigo via Tailscale)
+  labpulse mute 60          silencia alertas por 60 min   |  labpulse unmute
+  labpulse --dry-run once   imprime o JSON que seria enviado, sem rede
+
+Configuracao: ~/.config/labpulse/labpulse.conf (KEY=VALUE) ou variaveis LABPULSE_<KEY>.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fnmatch
+import glob
+import hmac
+import html
+import http.server
+import importlib.machinery
+import importlib.util
+import json
+import os
+import random
+import re
+import secrets
+import shlex
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+try:  # flock nao existe fora de sistemas POSIX
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None
+
+# ---- i18n: pt (padrão) / en ---------------------------------------------------
+# Idioma: --lang en|pt (em qualquer posição), ou HL_LANG=en|pt. Padrão: pt.
+def _pick_lang():
+    a = sys.argv
+    v = None
+    for i, x in enumerate(a[1:], 1):
+        if x == "--lang" and i + 1 < len(a):
+            v = a[i + 1]; del a[i:i + 2]; break
+        if x.startswith("--lang="):
+            v = x.split("=", 1)[1]; del a[i]; break
+    if v is None:
+        v = os.environ.get("HL_LANG", "")
+    return "en" if v.strip().lower().startswith("en") else "pt"
+
+LANG_ = _pick_lang()
+os.environ["HL_LANG"] = LANG_      # repassa ao reexecutar como root / subprocessos
+
+
+def t(pt, en):
+    """Texto bilíngue: devolve `en` só com --lang en / HL_LANG=en."""
+    return en if LANG_ == "en" else pt
+# -------------------------------------------------------------------------------
+
+APP = "labpulse"
+VERSION = "4.0.0"
+SCRIPT_PATH = os.path.realpath(__file__)
+
+VERBOSE = False
+
+# --------------------------------------------------------------------------- #
+# Utilidades
+# --------------------------------------------------------------------------- #
+
+
+def log(msg, debug=False):
+    """Log em stderr (nunca polui stdout, que e usado por --dry-run/show/json)."""
+    if debug and not VERBOSE:
+        return
+    print(f"[{APP} {time.strftime('%H:%M:%S')}] {msg}", file=sys.stderr, flush=True)
+
+
+def die(msg, code=1):
+    print(f"{APP}: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def now():
+    return time.time()
+
+
+def clamp(v, lo, hi):
+    return max(lo, min(hi, v))
+
+
+def to_float(v, default=None):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    if f != f or f in (float("inf"), float("-inf")):  # NaN / inf
+        return default
+    return f
+
+
+def to_int(v, default=None):
+    f = to_float(v)
+    return default if f is None else int(f)
+
+
+def avg(values):
+    nums = [v for v in values if v is not None]
+    return sum(nums) / len(nums) if nums else None
+
+
+def trunc(s, n):
+    """Corta em n caracteres (com reticencias). n <= 0 devolve vazio."""
+    s = "" if s is None else str(s)
+    if n <= 0:
+        return ""
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def fmt_dur(sec):
+    sec = int(max(0, sec or 0))
+    d, r = divmod(sec, 86400)
+    h, r = divmod(r, 3600)
+    m, s = divmod(r, 60)
+    if d:
+        return f"{d}d {h}h {m:02d}min"
+    if h:
+        return f"{h}h {m:02d}min"
+    if m:
+        return f"{m}min"
+    return f"{s}s"
+
+
+def fmt_rate(bps):
+    if bps is None:
+        return "—"
+    for unit in ("B/s", "KB/s", "MB/s"):
+        if bps < 1024 or unit == "MB/s":
+            return f"{bps:.0f} {unit}" if unit == "B/s" else f"{bps:.1f} {unit}"
+        bps /= 1024
+    return "—"  # inalcancavel
+
+
+def fmt_num(v, nd=1, unit=""):
+    return "—" if v is None else f"{v:.{nd}f}{unit}"
+
+
+def iso_utc(ts=None):
+    ts = now() if ts is None else ts
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def dts(ts, style="R"):
+    """Marcador de horario do Discord: aparece no fuso de quem le e se atualiza sozinho."""
+    return f"<t:{int(ts)}:{style}>"
+
+
+def mask_url(url):
+    return re.sub(r"(/webhooks/\d+/)[^/?\s]+", r"\1***", str(url))
+
+
+SPARK_BLOCK = "▁▂▃▄▅▆▇█"
+SPARK_ASCII = "_.-~=+*#"  # seguro em qualquer fonte (os blocos Unicode viram retangulos no Discord do celular)
+BAR_STYLE = {"mode": "ascii"}
+
+
+def bar(pct, width=12):
+    """Barra de nivel (0-100): [######----] no modo ascii, ou ██████░░░░ no modo block."""
+    pct = 0 if pct is None else clamp(pct, 0, 100)
+    filled = int(round(width * pct / 100.0))
+    if BAR_STYLE["mode"] == "block":
+        return "█" * filled + "░" * (width - filled)
+    return "[" + "#" * filled + "-" * (width - filled) + "]"
+
+
+def spark(values, width=24, lo=None, hi=None):
+    """Mini-grafico em texto. Valor ausente vira espaco/'·'. Serie constante usa o nivel do meio."""
+    block = BAR_STYLE["mode"] == "block"
+    ramp, gap = (SPARK_BLOCK, "·") if block else (SPARK_ASCII, " ")
+    vals = list(values)
+    if not vals:
+        return ""
+    n = len(vals)
+    if n > width:
+        out = []
+        for i in range(width):
+            a = int(i * n / width)
+            b = max(a + 1, int((i + 1) * n / width))
+            out.append(avg(vals[a:b]))
+        vals = out
+    nums = [v for v in vals if v is not None]
+    if not nums:
+        return gap * len(vals)
+    lo = min(nums) if lo is None else lo
+    hi = max(nums) if hi is None else hi
+    span = hi - lo
+    chars = []
+    for v in vals:
+        if v is None:
+            chars.append(gap)
+        elif span <= 1e-9:
+            chars.append(ramp[3])
+        else:
+            chars.append(ramp[int(clamp(round((v - lo) / span * 7), 0, 7))])
+    return "".join(chars)
+
+
+def atomic_write(path, data, mode=0o600):
+    """Grava em arquivo temporario e troca (rename atomico)."""
+    tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+# --------------------------------------------------------------------------- #
+# Configuracao
+# --------------------------------------------------------------------------- #
+
+CONFIG_SPEC = [
+    ("WEBHOOK_URL", "", t("URL do webhook do Discord (obrigatório)", "Discord webhook URL (required)")),
+    ("BOT_NAME", "Chapa Quente Monitor", t("nome exibido nas mensagens", "name shown on messages")),  # i18n-ok: nome proprio (apelido do projeto)
+    ("AVATAR_URL", "", t("avatar das mensagens (URL de imagem, opcional)", "message avatar (image URL, optional)")),
+    ("LABEL", "Unisoc Lab", t("nome do laboratório nos títulos", "lab name in titles")),
+    ("FUNNY", "1", t("modo engraçado: piadas nos textos e na frase do painel (0 = sério)", "funny mode: jokes in the texts and in the panel quip (0 = serious)")),
+    ("BARS", "ascii", t("estilo de barras/mini-gráficos: ascii (seguro em qualquer fonte) ou block", "bar/mini-chart style: ascii (safe in any font) or block")),
+    ("DEVICE", "Samsung Galaxy A03 Core", t("aparelho (rodapé)", "device (footer)")),
+    ("SOC", "Unisoc SC9863A", t("SoC (rodapé)", "SoC (footer)")),
+    ("THREAD_ID", "", t("ID de tópico/thread (opcional; canais de fórum exigem)", "topic/thread ID (optional; forum channels require it)")),
+    ("MENTION", "", t("quem marcar nos alertas críticos: <@ID_USUARIO>, <@&ID_CARGO>, @here ou @everyone", "who to ping on critical alerts: <@USER_ID>, <@&ROLE_ID>, @here or @everyone")),
+    ("BATTERY_BIN", "", t("caminho do script battery (vazio = procura sozinho)", "path to the battery script (empty = auto-detect)")),
+    ("INTERVAL", "60", t("segundos entre coletas no modo daemon (60 = 1 leitura por edição do painel)", "seconds between samples in daemon mode (60 = 1 reading per panel edit)")),
+    ("PANEL", "1", t("1 = mantém o painel ao vivo (mensagem editada); 0 = desliga", "1 = keeps the live panel (an edited message); 0 = off")),
+    ("PANEL_INTERVAL", "60", t("segundos entre edições do painel", "seconds between panel edits")),
+    ("RAIOX", "1", t("1 = botão/rota de Raio-X sob demanda no Discord; 0 = desativa", "1 = on-demand X-Ray button/route on Discord; 0 = disabled")),
+    ("REPORT_INTERVAL", "7200", t("segundos entre check-ups periódicos (0 = desliga)", "seconds between periodic check-ups (0 = off)")),
+    ("TEMP_WARN", "45", t("°C da bateria: aviso", "battery °C: warning")),
+    ("TEMP_CRIT", "60", t("°C da bateria: crítico (era TEMP_MAX=600 no script antigo)", "battery °C: critical (was TEMP_MAX=600 in the old script)")),
+    ("TEMP_HYST", "3", t("°C abaixo do limite para normalizar (antigo TEMP_SAFE: 60-3=57)", "°C below the limit to clear the alert (old TEMP_SAFE: 60-3=57)")),
+    ("BAT_LOW", "15", t("% de bateria baixa (fora da tomada)", "low battery % (unplugged)")),
+    ("BAT_CRIT", "5", t("% de bateria crítica (fora da tomada)", "critical battery % (unplugged)")),
+    ("BAT_RECOVER", "20", t("% acima do qual a bateria baixa normaliza (ou ao carregar)", "% above which the low-battery alert clears (or when charging)")),
+    ("LOAD_WARN", "1.5", t("load médio (5 min) POR NÚCLEO: aviso (0 = desliga)", "load average (5 min) PER CORE: warning (0 = off)")),
+    ("LOAD_CRIT", "3", t("load médio (5 min) por núcleo: crítico (0 = desliga)", "load average (5 min) per core: critical (0 = off)")),
+    ("RAM_WARN_MB", "150", t("MB de RAM disponível: aviso (0 = desliga)", "MB of available RAM: warning (0 = off)")),
+    ("RAM_CRIT_MB", "60", t("MB de RAM disponível: crítico (0 = desliga)", "MB of available RAM: critical (0 = off)")),
+    ("DISK_WARN", "90", t("% de disco usado: aviso (0 = desliga)", "% of disk used: warning (0 = off)")),
+    ("DISK_CRIT", "97", t("% de disco usado: crítico (0 = desliga)", "% of disk used: critical (0 = off)")),
+    ("DISK_PATH", "", t("pasta medida para o disco (vazio = HOME)", "folder measured for disk usage (empty = HOME)")),
+    ("REMIND_MIN", "30", t("reenviar alerta CRÍTICO ativo a cada N min (0 = nunca)", "resend an active CRITICAL alert every N min (0 = never)")),
+    ("NOTIFY_RESOLVED", "1", t("avisar quando um alerta normalizar", "notify when an alert clears")),
+    ("NOTIFY_POWER", "1", t("avisar ao ligar/desligar o carregador", "notify when the charger is plugged/unplugged")),
+    ("NOTIFY_FULL", "0", t("avisar quando a bateria chegar a 100%", "notify when the battery reaches 100%")),
+    ("NOTIFY_REBOOT", "1", t("avisar quando o aparelho reiniciar", "notify when the device reboots")),
+    ("FAIL_ALERT", "3", t("falhas seguidas do battery antes de alertar", "consecutive battery failures before alerting")),
+    ("ROOT", "auto", t("auto = usa su só quando preciso; 0 = nunca usa su", "auto = uses su only when needed; 0 = never uses su")),
+    ("SERVE", "1", t("1 = o daemon sobe o painel web local; 0 = não", "1 = the daemon starts the local web panel; 0 = no")),
+    ("SERVE_HOST", "0.0.0.0", t("interface do painel web (127.0.0.1 = só local)", "web panel interface (127.0.0.1 = local only)")),
+    ("SERVE_PORT", "8787", t("porta do painel web", "web panel port")),
+    ("PUBLIC_URL", "", t("URL pública/túnel do painel (vazio = http://IP-DA-REDE:porta)", "public/tunnel URL of the panel (empty = http://NETWORK-IP:port)")),
+    ("TAILSCALE_IP", "", t("IP Tailscale deste aparelho: cria o botão de painel remoto (vazio = sem botão)", "this device's Tailscale IP: creates the remote panel button (empty = no button)")),
+    ("TOKEN", "", t("senha dos links do painel (vazio = gerada e guardada no state.json)", "password for the panel links (empty = generated and kept in state.json)")),
+    ("GUEST_TOKEN", "", t("senha SOMENTE LEITURA do painel remoto (vazio = gerada e guardada no state.json)", "READ-ONLY password for the remote panel (empty = generated and kept in state.json)")),
+    ("HISTORY_MAX", "2880", t("amostras guardadas no histórico", "samples kept in the history")),
+    ("SPARK_POINTS", "24", t("largura dos mini-gráficos", "width of the mini-charts")),
+    ("TREND_MIN", "120", t("janela (min) dos mini-gráficos", "window (min) of the mini-charts")),
+    ("CHART", "0", t("1 = gráfico PNG via quickchart.io no painel (envia os dados a um terceiro)", "1 = PNG chart via quickchart.io in the panel (sends the data to a third party)")),
+    ("THUMBS", "1", t("1 = ícone (twemoji via jsdelivr) nas mensagens", "1 = icon (twemoji via jsdelivr) on messages")),
+    ("CONF_VERSION", "2", t("versão do formato deste arquivo (não mexa)", "format version of this file (do not edit)")),
+]
+DEFAULTS = {k: v for k, v, _ in CONFIG_SPEC}
+TRUE_WORDS = ("1", "true", "yes", "on", "sim", "s", "y")  # i18n-ok: valores aceitos no conf, nao e texto de UI
+DISCORD_HOSTS = ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com")  # i18n-ok: dominios
+
+
+def default_home():
+    if os.environ.get("LABPULSE_HOME") or os.environ.get("WEBBAT_HOME"):
+        return os.path.expanduser(os.environ.get("LABPULSE_HOME") or os.environ["WEBBAT_HOME"])
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    home, old = os.path.join(base, APP), os.path.join(base, "webbat")
+    if not os.path.exists(home) and os.path.isdir(old):  # migra do nome antigo (webbat -> labpulse)
+        try:
+            os.rename(old, home)
+            legacy = os.path.join(home, "webbat.conf")
+            if os.path.isfile(legacy):
+                os.rename(legacy, os.path.join(home, APP + ".conf"))
+        except OSError:
+            return old
+    return home
+
+
+def parse_webhook(url, allow_any=False):
+    """Valida a URL e devolve a base sem query/barra final, ou None."""
+    try:
+        parts = urllib.parse.urlsplit((url or "").strip())
+    except ValueError:
+        return None
+    if not re.match(r"^/api(?:/v\d+)?/webhooks/\d+/[A-Za-z0-9._\-]+/?$", parts.path or ""):
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if allow_any:
+        ok = parts.scheme in ("http", "https") and bool(parts.netloc)
+    else:
+        ok = parts.scheme == "https" and (parts.hostname or "").lower() in DISCORD_HOSTS and port is None
+    if not ok:
+        return None
+    return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
+
+
+class Config:
+    """Le labpulse.conf (KEY=VALUE) e variaveis LABPULSE_<KEY>. Ambiente vence o arquivo."""
+
+    def __init__(self, home):
+        self.home = home
+        self.path = os.path.join(home, "labpulse.conf")
+        self.values = dict(DEFAULTS)
+        self.exists = os.path.exists(self.path)
+        self.file_values = {}
+        self._load_file()
+        self._load_env()
+
+    def _load_file(self):
+        try:
+            with open(self.path, encoding="utf-8") as fh:
+                text = fh.read()
+        except FileNotFoundError:
+            return
+        except (OSError, UnicodeError) as exc:
+            log(t(f"não consegui ler {self.path}: {exc}", f"could not read {self.path}: {exc}"))
+            return
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            key, sep, val = line.partition("=")
+            if not sep:
+                continue
+            key, val = key.strip().upper(), val.strip()
+            quoted = re.match(r"""^(["'])(.*?)\1\s*(?:#.*)?$""", val)
+            if quoted:
+                val = quoted.group(2)
+            else:
+                val = re.split(r"\s+#", val, maxsplit=1)[0].strip()
+            if key in DEFAULTS:
+                self.values[key] = val
+                self.file_values[key] = val
+            else:
+                log(t(f"chave desconhecida no conf ignorada: {key}", f"unknown key in conf ignored: {key}"), debug=True)
+
+    def _load_env(self):
+        for key in DEFAULTS:
+            val = os.environ.get("LABPULSE_" + key)
+            if val is None:
+                val = os.environ.get("WEBBAT_" + key)  # nome antigo (compatibilidade)
+            if val is None and key == "WEBHOOK_URL":
+                val = os.environ.get("WEBHOOK_URL")
+            if val is not None:
+                self.values[key] = val
+
+    def s(self, key):
+        return str(self.values.get(key, DEFAULTS.get(key, ""))).strip()
+
+    def i(self, key):
+        v = to_int(self.s(key))
+        return v if v is not None else int(DEFAULTS[key])
+
+    def f(self, key):
+        v = to_float(self.s(key))
+        return v if v is not None else float(DEFAULTS[key])
+
+    def b(self, key):
+        return self.s(key).lower() in TRUE_WORDS
+
+    def temp(self, key):
+        """Temperatura em °C. Valores > 200 sao tratados como decimos (formato do script antigo)."""
+        v = self.f(key)
+        return v / 10.0 if v > 200 else v
+
+    @property
+    def allow_any_url(self):
+        return os.environ.get("LABPULSE_ALLOW_ANY_URL") == "1"
+
+    def webhook_base(self):
+        return parse_webhook(self.s("WEBHOOK_URL"), self.allow_any_url)
+
+    def problems(self):
+        out = []
+        if not self.s("WEBHOOK_URL"):
+            out.append(t("WEBHOOK_URL não configurada (rode: labpulse setup)", "WEBHOOK_URL is not set (run: labpulse setup)"))
+        elif not self.webhook_base():
+            out.append(t("WEBHOOK_URL inválida (esperado https://discord.com/api/webhooks/ID/TOKEN)", "WEBHOOK_URL is invalid (expected https://discord.com/api/webhooks/ID/TOKEN)"))
+        if self.temp("TEMP_WARN") >= self.temp("TEMP_CRIT"):
+            out.append(t("TEMP_WARN deve ser menor que TEMP_CRIT", "TEMP_WARN must be lower than TEMP_CRIT"))
+        if self.i("BAT_CRIT") > self.i("BAT_LOW"):
+            out.append(t("BAT_CRIT deve ser menor ou igual a BAT_LOW", "BAT_CRIT must be less than or equal to BAT_LOW"))
+        if self.i("INTERVAL") < 5:
+            out.append(t("INTERVAL deve ser de pelo menos 5 segundos", "INTERVAL must be at least 5 seconds"))
+        return out
+
+    def render(self, overrides=None, base=None):
+        """Texto de um labpulse.conf completo e comentado."""
+        vals = dict(self.values if base is None else base)
+        vals.update(overrides or {})
+        lines = [t(f"# labpulse {VERSION} - configuração (KEY=VALUE). Linhas com # são comentários.", f"# labpulse {VERSION} - configuration (KEY=VALUE). Lines starting with # are comments."), ""]
+        for key, _default, comment in CONFIG_SPEC:
+            lines.append(f"# {comment}")
+            lines.append(f"{key}={vals.get(key, '')}")
+            lines.append("")
+        return "\n".join(lines)
+
+    def migrate(self):
+        """Conf antigo (v1) -> v2: guarda backup, adota os novos padroes e acrescenta as chaves novas."""
+        if not self.exists or to_int(self.file_values.get("CONF_VERSION"), 1) >= 2:
+            return False
+        base = dict(DEFAULTS)
+        base.update(self.file_values)
+        over = {"CONF_VERSION": "2"}
+        if base.get("INTERVAL") == "30":  # padrao antigo; 60 = 1 coleta por edicao do painel
+            over["INTERVAL"] = "60"
+            if os.environ.get("LABPULSE_INTERVAL") is None:
+                self.values["INTERVAL"] = "60"
+        try:
+            shutil.copy2(self.path, self.path + ".bak-v1")
+            atomic_write(self.path, self.render(over, base), 0o600)
+        except OSError as exc:
+            log(t(f"não consegui atualizar o formato do conf: {exc}", f"could not update the conf format: {exc}"))
+            return False
+        log(t(f"conf atualizado para o formato v2 (backup: {os.path.basename(self.path)}.bak-v1)", f"conf updated to the v2 format (backup: {os.path.basename(self.path)}.bak-v1)"))
+        return True
+
+
+# --------------------------------------------------------------------------- #
+# Estado, historico e trava
+# --------------------------------------------------------------------------- #
+
+
+def default_state():
+    return {
+        "v": 1,
+        "alerts": {},          # chave -> {level, notified, since, last_sent, peak}
+        "panel": {},           # message_id, last_update
+        "last_report": 0,
+        "mute_until": 0,
+        "prev": {},            # amostra anterior: cpu, net, charging, boot_ts, percent
+        "su": {"until": 0, "ok": {}, "empty": {}},
+        "components": {"bad_until": 0},
+        "events": [],
+        "fails": 0,
+        "token": "",
+        "guest": "",
+        "bat_method": None,
+        "last_cycle": 0,
+        "server": {},
+    }
+
+
+class Store:
+    def __init__(self, home):
+        self.home = home
+        os.makedirs(home, mode=0o700, exist_ok=True)
+        self.state_path = os.path.join(home, "state.json")
+        self.hist_path = os.path.join(home, "history.jsonl")
+        self.spool_dir = os.path.join(home, "spool")
+        self.lock_path = os.path.join(home, "labpulse.lock")
+        os.makedirs(self.spool_dir, mode=0o700, exist_ok=True)
+        self._tlock = threading.RLock()
+        self._depth = 0
+        self._last_dump = None
+        self._rows = None
+        self._rows_size = None
+
+    @contextlib.contextmanager
+    def lock(self, timeout=30):
+        """Trava de processo (flock) + de thread. Reentrante: so o nivel externo trava o arquivo."""
+        with self._tlock:
+            fh = None
+            if self._depth == 0 and fcntl is not None:
+                try:
+                    fh = open(self.lock_path, "a+")
+                except OSError:
+                    fh = None
+                if fh is not None:
+                    deadline = time.time() + timeout
+                    while True:
+                        try:
+                            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            break
+                        except OSError:
+                            if time.time() > deadline:
+                                fh.close()
+                                raise TimeoutError(t("outra instância do labpulse está ocupada", "another labpulse instance is busy"))
+                            time.sleep(0.2)
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+                if fh is not None:
+                    with contextlib.suppress(OSError):
+                        fcntl.flock(fh, fcntl.LOCK_UN)
+                    fh.close()
+
+    # ---- estado ----
+    def load_state(self):
+        data = {}
+        try:
+            with open(self.state_path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except FileNotFoundError:
+            data = {}
+        except (ValueError, OSError, UnicodeError) as exc:
+            bad = f"{self.state_path}.corrupt-{int(now())}"
+            log(t(f"state.json corrompido ({exc}); movido para {os.path.basename(bad)}", f"state.json is corrupt ({exc}); moved to {os.path.basename(bad)}"))
+            with contextlib.suppress(OSError):
+                os.replace(self.state_path, bad)
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        for key, default in default_state().items():
+            cur = data.get(key)
+            if key not in data or (isinstance(default, (dict, list)) and not isinstance(cur, type(default))):
+                data[key] = default
+        return data
+
+    def save_state(self, state):
+        dump = json.dumps(state, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        if dump == self._last_dump:
+            return
+        atomic_write(self.state_path, dump)
+        self._last_dump = dump
+
+    # ---- historico (cache em memoria, atualizado de forma incremental) ----
+    def _size(self):
+        try:
+            return os.path.getsize(self.hist_path)
+        except OSError:
+            return 0
+
+    def _ensure_rows(self):
+        size = self._size()
+        if self._rows is None or self._rows_size != size:
+            self._rows = self._parse_history()
+            self._rows_size = size
+        return self._rows
+
+    def append_history(self, point, keep):
+        with self._tlock:
+            line = json.dumps(point, ensure_ascii=False, separators=(",", ":")) + "\n"
+            before = self._size()
+            with open(self.hist_path, "a", encoding="utf-8") as fh:
+                fh.write(line)
+            after = self._size()
+            if self._rows is not None and self._rows_size == before:
+                self._rows.append(json.loads(line))  # cache em dia: so acrescenta
+                self._rows_size = after
+            else:
+                self._rows = None
+            if after > max(keep, 10) * 260:
+                rows = self._ensure_rows()[-keep:]
+                atomic_write(self.hist_path, "".join(
+                    json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows))
+                self._rows, self._rows_size = rows, self._size()
+
+    def _parse_history(self):
+        rows = []
+        try:
+            with open(self.hist_path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict) and to_float(row.get("t")) is not None:
+                        rows.append(row)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            log(t(f"histórico ilegível: {exc}", f"unreadable history: {exc}"))
+        return rows
+
+    def read_history(self, since=None, limit=None):
+        with self._tlock:
+            rows = self._ensure_rows()
+            if since is not None:
+                rows = [r for r in rows if r["t"] >= since]
+            if limit is not None:
+                rows = rows[-limit:]
+            return list(rows)
+
+
+# --------------------------------------------------------------------------- #
+# Limites do Discord
+# --------------------------------------------------------------------------- #
+
+EMBED_TOTAL_MAX = 6000
+FLAG_SUPPRESS_NOTIFICATIONS = 1 << 12  # 4096: sem push/ping
+
+
+def _embed_size(e):
+    n = len(e.get("title") or "") + len(e.get("description") or "")
+    n += len((e.get("footer") or {}).get("text") or "")
+    n += len((e.get("author") or {}).get("name") or "")
+    for f in e.get("fields") or []:
+        n += len(f.get("name") or "") + len(f.get("value") or "")
+    return n
+
+
+def enforce_limits(payload):
+    """Devolve uma copia do payload que respeita todos os limites da API do Discord."""
+    p = dict(payload)
+    if p.get("content"):
+        p["content"] = trunc(p["content"], 2000)
+    if p.get("username"):
+        name = re.sub(r"(?i)(discord|clyde)", lambda m: m.group(0)[0] + "​" + m.group(0)[1:], p["username"])
+        p["username"] = trunc(name, 80)
+    embeds = []
+    for src in (p.get("embeds") or [])[:10]:
+        e = dict(src)
+        if e.get("title"):
+            e["title"] = trunc(e["title"], 256)
+        if e.get("description"):
+            e["description"] = trunc(e["description"], 4096)
+        if e.get("footer"):
+            e["footer"] = dict(e["footer"], text=trunc(e["footer"].get("text", ""), 2048))
+        if e.get("author"):
+            e["author"] = dict(e["author"], name=trunc(e["author"].get("name", ""), 256))
+        fields = []
+        for f in (e.get("fields") or [])[:25]:
+            fields.append(dict(f, name=trunc(f.get("name") or "​", 256) or "​",
+                               value=trunc(f.get("value") or "​", 1024) or "​"))
+        e["fields"] = fields
+        if not fields:
+            e.pop("fields")
+        embeds.append(e)
+    while embeds:
+        total = sum(_embed_size(e) for e in embeds)
+        if total <= EMBED_TOTAL_MAX:
+            break
+        over = total - EMBED_TOTAL_MAX
+        last = embeds[-1]
+        if last.get("fields"):
+            last["fields"] = last["fields"][:-1]
+            if not last["fields"]:
+                last.pop("fields")
+        elif last.get("description"):
+            last["description"] = trunc(last["description"], len(last["description"]) - over)
+            if not last["description"]:
+                last.pop("description")
+        elif len(embeds) > 1:
+            embeds.pop()
+        else:
+            break
+    if embeds:
+        p["embeds"] = embeds
+    else:
+        p.pop("embeds", None)
+    rows = []
+    for row in (p.get("components") or [])[:5]:
+        buttons = []
+        for b in (row.get("components") or [])[:5]:
+            b = dict(b)
+            if b.get("label"):
+                b["label"] = trunc(b["label"], 80)
+            if b.get("url") and len(b["url"]) > 512:
+                continue  # URL longa demais: o Discord recusaria a mensagem inteira
+            buttons.append(b)
+        if buttons:
+            rows.append({"type": 1, "components": buttons})
+    if rows:
+        p["components"] = rows
+    elif "components" in payload and not payload["components"]:
+        p["components"] = []  # lista vazia explicita: apaga os botoes de uma mensagem editada
+    else:
+        p.pop("components", None)
+    return p
+
+
+def allowed_mentions_for(text):
+    """Libera SOMENTE as mencoes presentes no texto (nunca @everyone por acidente)."""
+    am = {"parse": []}
+    text = text or ""
+    users = sorted(set(re.findall(r"<@!?(\d{5,25})>", text)))
+    roles = sorted(set(re.findall(r"<@&(\d{5,25})>", text)))
+    if users:
+        am["users"] = users[:100]
+    if roles:
+        am["roles"] = roles[:100]
+    flags = []
+    if "@everyone" in text or "@here" in text:
+        flags.append("everyone")
+    am["parse"] = flags
+    return am
+
+
+# --------------------------------------------------------------------------- #
+# Cliente do webhook
+# --------------------------------------------------------------------------- #
+
+USER_AGENT = f"DiscordBot (labpulse, {VERSION})"  # o UA padrao do urllib e bloqueado pelo Cloudflare
+SPOOL_MAX = 100
+RATE_MAX_WAIT = 30.0
+
+
+class Result:
+    def __init__(self, ok=False, status=0, data=None, spooled=False, error="", permanent=False):
+        self.ok, self.status, self.data = ok, status, data
+        self.spooled, self.error, self.permanent = spooled, error, permanent
+
+    def __bool__(self):
+        return self.ok or self.spooled
+
+    def __repr__(self):
+        return f"Result(ok={self.ok}, status={self.status}, spooled={self.spooled}, error={self.error!r})"
+
+
+class Discord:
+    def __init__(self, cfg, store, dry=False):
+        self.cfg, self.store, self.dry = cfg, store, dry
+        self.state = default_state()  # o ciclo troca por referencia ao estado real
+        self.offline_until = 0.0
+
+    # ---- montagem ----
+    def _url(self, suffix="", wait=False, components=False):
+        base = self.cfg.webhook_base()
+        q = []
+        if wait:
+            q.append(("wait", "true"))
+        tid = self.cfg.s("THREAD_ID")
+        if tid:
+            q.append(("thread_id", tid))
+        if components:
+            q.append(("with_components", "true"))
+        return base + suffix + ("?" + urllib.parse.urlencode(q) if q else "")
+
+    def _http(self, method, url, payload):
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "Content-Type": "application/json", "User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.status, resp.headers, resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            try:
+                body = exc.read().decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001 - corpo ilegivel nao pode derrubar o monitor
+                body = ""
+            return exc.code, exc.headers, body
+
+    def _components_blocked(self):
+        return now() < to_float(self.state.get("components", {}).get("bad_until"), 0)
+
+    @staticmethod
+    def _retry_after(headers, body):
+        wait = None
+        try:
+            wait = to_float(json.loads(body).get("retry_after"))
+        except (ValueError, AttributeError):
+            pass
+        if wait is None:
+            wait = to_float(headers.get("Retry-After")) if headers else None
+        return 1.0 if wait is None else max(wait, 0.1)
+
+    # ---- envio ----
+    def _send(self, method, suffix, payload, wait=False):
+        payload = enforce_limits(payload)
+        if self.dry:
+            shown = {"method": method, "url": mask_url(self._url(suffix, wait, "components" in payload)
+                                                       if self.cfg.webhook_base() else t("(sem WEBHOOK_URL)", "(no WEBHOOK_URL)")),
+                     "payload": payload}
+            print(json.dumps(shown, ensure_ascii=False, indent=2))
+            return Result(ok=True, status=200, data={"id": "0"} if wait else None)
+        if not self.cfg.webhook_base():
+            return Result(error=t("WEBHOOK_URL ausente ou inválida", "WEBHOOK_URL missing or invalid"), permanent=True)
+        if now() < self.offline_until:
+            return Result(error=t("sem rede (aguardando para tentar de novo)", "no network (waiting before retrying)"))
+        if payload.get("components") and self._components_blocked():
+            payload.pop("components")
+        stripped = False
+        net_fail = attempts = 0
+        err = ""
+        while attempts < 4:
+            attempts += 1
+            url = self._url(suffix, wait, "components" in payload)
+            try:
+                status, headers, body = self._http(method, url, payload)
+            except (urllib.error.URLError, OSError, ValueError) as exc:
+                err = t(f"rede: {exc}", f"network: {exc}")
+                log(err, debug=True)
+                net_fail += 1
+                if net_fail >= 2:
+                    self.offline_until = now() + 60
+                    return Result(error=err)
+                time.sleep(2)
+                continue
+            self.offline_until = 0.0
+            self._respect_rate_headers(headers)
+            if status in (200, 201, 204):
+                data = None
+                if body.strip():
+                    try:
+                        data = json.loads(body)
+                    except ValueError:
+                        data = None
+                if stripped:  # sem botoes funcionou: o Discord nao quer os componentes
+                    self.state.setdefault("components", {})["bad_until"] = now() + 6 * 3600
+                    log(t("Discord recusou os botões; seguindo sem eles por 6 h", "Discord rejected the buttons; continuing without them for 6 h"))
+                return Result(ok=True, status=status, data=data)
+            if status == 429:
+                wait_s = self._retry_after(headers, body)
+                if wait_s > RATE_MAX_WAIT:
+                    return Result(status=status, error=t(f"rate limit de {wait_s:.0f}s", f"rate limit of {wait_s:.0f}s"))
+                log(t(f"429 do Discord: aguardando {wait_s:.1f}s", f"Discord 429: waiting {wait_s:.1f}s"), debug=True)
+                time.sleep(wait_s + 0.1)
+                continue
+            if status == 400 and payload.get("components") and not stripped:
+                stripped = True
+                payload = {k: v for k, v in payload.items() if k != "components"}
+                attempts -= 1
+                continue
+            if status == 408 or 500 <= status < 600:
+                err = f"HTTP {status}"
+                time.sleep(min(2 ** attempts, 8))
+                continue
+            if status == 404 and method == "PATCH":
+                return Result(status=404, error=t("mensagem não encontrada", "message not found"), permanent=True)
+            return Result(status=status, permanent=True, error=f"HTTP {status}: {trunc(body.strip(), 300)}")
+        return Result(error=err or t("falhou", "failed"), status=0)
+
+    @staticmethod
+    def _respect_rate_headers(headers):
+        try:
+            if headers is not None and headers.get("X-RateLimit-Remaining") == "0":
+                time.sleep(clamp(to_float(headers.get("X-RateLimit-Reset-After"), 1.0), 0, 5))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def post(self, payload, wait=False, spool=False):
+        """Nova mensagem. spool=True guarda na fila se a rede falhar (alertas/relatorios)."""
+        res = self._send("POST", "", payload, wait=wait)
+        if spool and not res.ok and not res.permanent and not self.dry:
+            res = self._to_spool(enforce_limits(payload), res)
+        return res
+
+    def edit(self, message_id, payload):
+        mid = re.sub(r"\D", "", str(message_id))
+        if not mid:
+            return Result(error=t("id de mensagem inválido", "invalid message id"), permanent=True)
+        # username/avatar_url/flags nao sao editaveis em mensagem de webhook
+        payload = {k: v for k, v in payload.items() if k in ("content", "embeds", "allowed_mentions", "components")}
+        return self._send("PATCH", "/messages/" + mid, payload)
+
+    # ---- fila offline ----
+    def _spool_files(self):
+        try:
+            return sorted(f for f in os.listdir(self.store.spool_dir) if f.endswith(".json"))
+        except OSError:
+            return []
+
+    def _to_spool(self, payload, res):
+        try:
+            files = self._spool_files()
+            for old in files[: max(0, len(files) - SPOOL_MAX + 1)]:
+                with contextlib.suppress(OSError):
+                    os.unlink(os.path.join(self.store.spool_dir, old))
+            name = f"{int(now() * 1000):013d}-{secrets.token_hex(3)}.json"
+            atomic_write(os.path.join(self.store.spool_dir, name),
+                         json.dumps({"t": now(), "payload": payload}, ensure_ascii=False))
+            res.spooled = True
+            log(t(f"sem entrega ({res.error}); mensagem guardada na fila ({name})", f"delivery failed ({res.error}); message queued ({name})"))
+        except OSError as exc:
+            log(t(f"não consegui guardar na fila: {exc}", f"could not queue the message: {exc}"))
+        return res
+
+    def spool_size(self):
+        return len(self._spool_files())
+
+    def flush_spool(self, limit=5):
+        """Reenvia mensagens guardadas, em ordem. Para na primeira falha de rede."""
+        if self.dry or now() < self.offline_until:
+            return 0
+        sent = 0
+        for name in self._spool_files()[:limit]:
+            path = os.path.join(self.store.spool_dir, name)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    item = json.load(fh)
+                payload = item["payload"]
+                age = now() - to_float(item.get("t"), now())
+            except (OSError, ValueError, KeyError, TypeError):
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+                continue
+            if age > 300 and payload.get("embeds"):
+                first = dict(payload["embeds"][0])
+                foot = dict(first.get("footer") or {})
+                foot["text"] = (foot.get("text", "") + t(f" • atrasada {fmt_dur(age)}", f" • delayed {fmt_dur(age)}")).strip(" •")
+                first["footer"] = foot
+                payload = dict(payload, embeds=[first] + payload["embeds"][1:])
+            res = self._send("POST", "", payload)
+            if res.ok or res.permanent:
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+                sent += 1 if res.ok else 0
+            else:
+                break
+        return sent
+
+
+# --------------------------------------------------------------------------- #
+# Dependencia: script `battery`
+# --------------------------------------------------------------------------- #
+
+
+class DependencyError(Exception):
+    pass
+
+
+_BATTERY = {"mod": None, "path": None}
+
+
+def find_battery(cfg):
+    cands = []
+    if cfg.s("BATTERY_BIN"):
+        cands.append(os.path.expanduser(cfg.s("BATTERY_BIN")))
+    here = os.path.dirname(SCRIPT_PATH)
+    cands += [os.path.join(here, "battery"), os.path.join(here, "battery.py")]
+    found = shutil.which("battery")
+    if found:
+        cands.append(found)
+    home = os.path.expanduser("~")
+    cands += [os.path.join(home, "battery"), os.path.join(home, "bin", "battery"),
+              os.path.join(home, ".local", "bin", "battery")]
+    for cand in cands:
+        if cand and os.path.isfile(cand):
+            return os.path.realpath(cand)
+    return None
+
+
+def load_battery(cfg):
+    """Importa o script `battery` (sem extensao) como modulo; reaproveita collect()/to_dict()."""
+    if _BATTERY["mod"] is not None:
+        return _BATTERY["mod"]
+    path = find_battery(cfg)
+    if not path:
+        raise DependencyError(t("script 'battery' não encontrado (ponha na mesma pasta do labpulse, "
+                                "no PATH, ou defina BATTERY_BIN)",
+                                "'battery' script not found (put it in the same folder as labpulse, "
+                                "on the PATH, or set BATTERY_BIN)"))
+    sys.dont_write_bytecode = True  # nao deixar __pycache__ na pasta do usuario
+    os.environ["HL_BATTERY_LIB"] = "1"  # o battery sem o rich (so collect/to_dict): menos RAM no daemon
+    name = "battery_dep"
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    try:
+        loader.exec_module(mod)
+    except SystemExit as exc:  # o battery faz sys.exit() se faltar a lib 'rich'
+        sys.modules.pop(name, None)
+        raise DependencyError(str(exc.code) if isinstance(exc.code, str) else
+                              t("o battery encerrou ao carregar (falta 'rich'? pip install rich)",
+                                "battery exited while loading (missing 'rich'? pip install rich)"))
+    except Exception as exc:  # noqa: BLE001
+        sys.modules.pop(name, None)
+        raise DependencyError(t(f"não consegui carregar {path}: {exc}", f"could not load {path}: {exc}"))
+    for attr in ("collect", "to_dict", "BatteryError"):
+        if not hasattr(mod, attr):
+            sys.modules.pop(name, None)
+            raise DependencyError(t(f"{path} não parece o script battery (falta {attr})", f"{path} does not look like the battery script (missing {attr})"))
+    _BATTERY.update(mod=mod, path=path)
+    return mod
+
+
+def read_battery(cfg, state):
+    """Devolve (dict do battery.to_dict(), None) ou (None, mensagem de erro)."""
+    try:
+        mod = load_battery(cfg)
+    except DependencyError as exc:
+        return None, str(exc)
+    try:
+        bat = mod.collect(state.get("bat_method"))
+    except mod.BatteryError as exc:
+        state["bat_method"] = None
+        reasons = "; ".join(f"{a.method}: {a.reason}" for a in getattr(exc, "attempts", []))
+        return None, "battery: " + (reasons or t("falhou", "failed"))
+    except Exception as exc:  # noqa: BLE001 - qualquer erro do battery vira "sem leitura"
+        state["bat_method"] = None
+        return None, t(f"battery: erro inesperado ({exc})", f"battery: unexpected error ({exc})")
+    state["bat_method"] = getattr(bat, "method", None)
+    try:
+        return mod.to_dict(bat), None
+    except Exception as exc:  # noqa: BLE001
+        return None, f"battery: {exc}"
+
+
+# --------------------------------------------------------------------------- #
+# Leitura de /proc e /sys (direto; `su -c` so se precisar, em lote e memoizado)
+# --------------------------------------------------------------------------- #
+
+
+def su_allowed(cfg, state):
+    if cfg.s("ROOT").lower() in ("0", "no", "off", "false", "nao", "não", "n"):  # i18n-ok: valores aceitos no conf
+        return False
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return False  # ja e root: a leitura direta ja teria funcionado
+    if not shutil.which("su"):
+        return False
+    return now() >= to_float(state["su"].get("until"), 0)
+
+
+def _read_as_root(cfg, state, patterns):
+    su = state["su"]
+    todo = [p for p in patterns if now() - to_float(su["empty"].get(p), 0) > 6 * 3600]
+    if not todo or not su_allowed(cfg, state):
+        return {}
+    script = "; ".join(
+        'for f in %s; do [ -r "$f" ] && { echo "===$f==="; cat "$f" 2>/dev/null; }; done' % p for p in todo)
+    try:
+        proc = subprocess.run(["su", "-c", script], capture_output=True, text=True, errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=10)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        su["until"] = now() + 600
+        log(t(f"su indisponível ({exc}); novas tentativas em 10 min", f"su unavailable ({exc}); retrying in 10 min"), debug=True)
+        return {}
+    if proc.returncode != 0 and not proc.stdout.strip():
+        su["until"] = now() + 600
+        log(t("su negou acesso; novas tentativas em 10 min", "su denied access; retrying in 10 min"), debug=True)
+        return {}
+    out, cur, buf = {}, None, []
+    for line in proc.stdout.splitlines():
+        if line.startswith("===") and line.endswith("===") and len(line) > 6:
+            if cur is not None:
+                out[cur] = "\n".join(buf)
+            cur, buf = line[3:-3], []
+        elif cur is not None:
+            buf.append(line)
+    if cur is not None:
+        out[cur] = "\n".join(buf)
+    for pat in todo:
+        if any(fnmatch.fnmatchcase(path, pat) for path in out):
+            su["ok"][pat] = True
+            su["empty"].pop(pat, None)
+        else:
+            su["empty"][pat] = now()
+    return out
+
+
+def read_files(cfg, state, patterns):
+    out, missing = {}, []
+    for pat in patterns:
+        got = False
+        for path in sorted(glob.glob(pat)):
+            try:
+                with open(path, "r", errors="replace") as fh:
+                    txt = fh.read(65536)
+            except OSError:
+                continue
+            if txt.strip():
+                out[path] = txt
+                got = True
+        if not got:
+            missing.append(pat)
+    if missing:
+        out.update(_read_as_root(cfg, state, missing))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Parsers
+# --------------------------------------------------------------------------- #
+
+
+def parse_meminfo(txt):
+    info = {}
+    for line in txt.splitlines():
+        key, _, val = line.partition(":")
+        m = re.match(r"\s*(\d+)", val)
+        if m:
+            info[key.strip()] = int(m.group(1))
+    return info
+
+
+def parse_cpu_stat(txt):
+    for line in txt.splitlines():
+        if line.startswith("cpu "):
+            nums = [to_int(x, 0) for x in line.split()[1:9]]
+            if len(nums) >= 5:
+                return sum(nums), nums[3] + nums[4]
+    return None
+
+
+def parse_netdev(txt):
+    devs = {}
+    for line in txt.splitlines():
+        name, sep, rest = line.partition(":")
+        fields = rest.split()
+        if sep and len(fields) >= 9 and fields[0].isdigit() and fields[8].isdigit():
+            devs[name.strip()] = (int(fields[0]), int(fields[8]))
+    return devs
+
+
+def pick_iface(devs):
+    for name in ("wlan0", "eth0", "wlan1"):
+        if name in devs:
+            return name
+    cands = [n for n in devs if n != "lo" and not n.startswith(("dummy", "tun", "sit", "ip6", "bond"))]
+    return max(cands, key=lambda n: devs[n][0] + devs[n][1]) if cands else None
+
+
+def norm_temp(raw):
+    v = to_float(str(raw).strip())
+    if v is None:
+        return None
+    if abs(v) >= 1000:
+        v /= 1000.0
+    return round(v, 1) if 0 < v < 150 else None
+
+
+def _run(cmd, timeout=3):
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def _ip_from_text(txt):
+    m = re.search(r"\bsrc\s+(\d+\.\d+\.\d+\.\d+)", txt) or re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)", txt)
+    return m.group(1) if m else None
+
+
+def local_ip(cfg, state):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+            so.settimeout(0.5)
+            so.connect(("1.1.1.1", 80))  # UDP: so escolhe a rota, nao envia nada
+            ip = so.getsockname()[0]
+        if ip and not ip.startswith(("0.", "127.")):
+            return ip
+    except OSError:
+        pass
+    for cmd in (["ip", "-4", "route", "get", "1.1.1.1"], ["ip", "-4", "-o", "addr", "show", "wlan0"]):
+        ip = _ip_from_text(_run(cmd))
+        if ip and not ip.startswith("127."):
+            return ip
+    if su_allowed(cfg, state):
+        txt = _run(["su", "-c", "ip -4 addr show wlan0 2>/dev/null || ip route get 1.1.1.1 2>/dev/null"], timeout=8)
+        ip = _ip_from_text(txt)
+        if ip and not ip.startswith("127."):
+            return ip
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Coleta do sistema + amostra completa
+# --------------------------------------------------------------------------- #
+
+_PATTERNS = [
+    "/proc/loadavg", "/proc/meminfo", "/proc/uptime", "/proc/stat", "/proc/net/dev",
+    "/sys/class/thermal/thermal_zone*/type", "/sys/class/thermal/thermal_zone*/temp",
+    "/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq",
+]
+
+
+def collect_system(cfg, state):
+    t = now()
+    prev = state["prev"]
+    files = read_files(cfg, state, _PATTERNS)
+    s = {"t": t, "cores": os.cpu_count() or 1}
+
+    parts = files.get("/proc/loadavg", "").split()
+    loads = [to_float(x) for x in parts[:3]]
+    s["load"] = loads if len(loads) == 3 and None not in loads else None
+    s["procs"] = parts[3] if len(parts) > 3 and "/" in parts[3] else None
+
+    mem = parse_meminfo(files.get("/proc/meminfo", ""))
+    total = mem.get("MemTotal")
+    avail = mem.get("MemAvailable")
+    if avail is None and total:
+        avail = mem.get("MemFree", 0) + mem.get("Buffers", 0) + mem.get("Cached", 0)
+    s["mem_total_mb"] = total / 1024.0 if total else None
+    s["mem_avail_mb"] = avail / 1024.0 if avail is not None and total else None
+    s["mem_used_pct"] = (100.0 * (total - avail) / total) if total and avail is not None else None
+    swap_t, swap_f = mem.get("SwapTotal", 0), mem.get("SwapFree", 0)
+    s["swap_total_mb"] = swap_t / 1024.0 if swap_t else 0.0
+    s["swap_used_mb"] = (swap_t - swap_f) / 1024.0 if swap_t else 0.0
+
+    up_parts = files.get("/proc/uptime", "").split()
+    s["uptime_s"] = to_float(up_parts[0]) if up_parts else None
+
+    s["cpu_pct"] = None
+    cpu = parse_cpu_stat(files.get("/proc/stat", ""))
+    if cpu:
+        pc = prev.get("cpu")
+        if pc and t - to_float(prev.get("cpu_t"), 0) > 600:  # base velha demais: media de horas nao e "uso atual"
+            pc = None
+        if not pc:  # sem leitura anterior (1o ciclo / CLI): 2a leitura curta para ja ter o CPU%
+            time.sleep(0.4)
+            again = parse_cpu_stat(read_files(cfg, state, ["/proc/stat"]).get("/proc/stat", ""))
+            if again:
+                pc, cpu = cpu, again
+        if pc and cpu[0] > pc[0] and cpu[1] >= pc[1]:
+            s["cpu_pct"] = clamp(100.0 * (1.0 - (cpu[1] - pc[1]) / float(cpu[0] - pc[0])), 0, 100)
+        prev["cpu"], prev["cpu_t"] = [cpu[0], cpu[1]], t
+
+    types, temps = {}, {}
+    for path, txt in files.items():
+        m = re.match(r"(.*/thermal_zone\d+)/(type|temp)$", path)
+        if m:
+            (types if m.group(2) == "type" else temps)[m.group(1)] = txt.strip()
+    zones = []
+    for zone, raw in temps.items():
+        val = norm_temp(raw)
+        if val is not None:
+            zones.append((types.get(zone, os.path.basename(zone)), val))
+    zones.sort(key=lambda z: -z[1])
+    s["zones"] = zones[:6]
+    pref = [z for z in zones if re.search(r"cpu|soc|ap|core", z[0], re.I)]
+    pool = pref or zones
+    s["cpu_temp"] = max(v for _, v in pool) if pool else None
+
+    freqs = [to_float(txt.strip()) for path, txt in files.items() if path.endswith("/scaling_cur_freq")]
+    freqs = [f / 1000.0 for f in freqs if f]
+    s["cpu_mhz"], s["cpu_mhz_max"] = (avg(freqs), max(freqs)) if freqs else (None, None)
+
+    path = cfg.s("DISK_PATH") or os.path.expanduser("~")
+    s["disk_total_gb"] = s["disk_used_gb"] = s["disk_pct"] = None
+    try:
+        st = os.statvfs(path)
+        used = (st.f_blocks - st.f_bfree) * st.f_frsize
+        usable = used + st.f_bavail * st.f_frsize
+        s["disk_total_gb"] = (st.f_blocks * st.f_frsize) / 1024.0 ** 3
+        s["disk_used_gb"] = used / 1024.0 ** 3
+        s["disk_pct"] = 100.0 * used / usable if usable else None
+    except OSError:
+        pass
+
+    s["ip"] = local_ip(cfg, state)
+    devs = parse_netdev(files.get("/proc/net/dev", ""))
+    iface = pick_iface(devs)
+    s["iface"], s["rx_bps"], s["tx_bps"] = iface, None, None
+    if iface:
+        rx, tx = devs[iface]
+        pn = prev.get("net")
+        if pn and pn[1] == iface and t > pn[0] and rx >= pn[2] and tx >= pn[3]:
+            s["rx_bps"] = (rx - pn[2]) / (t - pn[0])
+            s["tx_bps"] = (tx - pn[3]) / (t - pn[0])
+        prev["net"] = [t, iface, rx, tx]
+    return s
+
+
+def build_sample(cfg, state):
+    s = collect_system(cfg, state)
+    s["bat"], s["bat_err"] = read_battery(cfg, state)
+    return s
+
+
+def power_w(bat):
+    """Potencia instantanea em W (positiva carregando, negativa descarregando)."""
+    if not bat or bat.get("voltage_v") is None or bat.get("current_ma") is None:
+        return None
+    return bat["voltage_v"] * bat["current_ma"] / 1000.0
+
+
+def plugged(bat):
+    if not bat:
+        return None
+    flags = [bat.get(k) for k in ("ac_powered", "usb_powered", "wireless_powered")]
+    if all(f is None for f in flags):
+        return bat.get("charging")
+    return any(bool(f) for f in flags)
+
+
+def history_point(s):
+    b = s.get("bat") or {}
+    load = s.get("load")
+    pt = {
+        "t": int(s["t"]), "p": b.get("percent"),
+        "c": (1 if b.get("charging") else 0) if b.get("charging") is not None else None,
+        "T": b.get("temperature_c"), "v": b.get("voltage_v"), "i": b.get("current_ma"),
+        "l": load[0] if load else None, "u": s.get("cpu_pct"),
+        "r": s.get("mem_used_pct"), "a": s.get("mem_avail_mb"), "d": s.get("disk_pct"),
+        "ct": s.get("cpu_temp"), "rx": s.get("rx_bps"), "tx": s.get("tx_bps"),
+    }
+    return {k: (round(v, 2) if isinstance(v, float) else v) for k, v in pt.items() if v is not None}
+
+
+# --------------------------------------------------------------------------- #
+# Regras de alerta (histerese, sem spam, lembrete, "normalizado", mute)
+# --------------------------------------------------------------------------- #
+
+GREEN, YELLOW, ORANGE, RED = 0x2ECC71, 0xF1C40F, 0xE67E22, 0xE74C3C
+BLUE, PURPLE, GRAY = 0x3498DB, 0x9B59B6, 0x95A5A6
+
+ALERT_LABEL = {
+    "temp": t("🌡️ Temperatura", "🌡️ Temperature"), "bat": t("🪫 Bateria", "🪫 Battery"),
+    "health": t("🩺 Saúde da bateria", "🩺 Battery health"),
+    "load": "⚙️ CPU", "ram": "🧠 RAM", "disk": t("💾 Disco", "💾 Disk"),
+    "batread": t("🛰️ Leitura da bateria", "🛰️ Battery reading"),
+}
+LEVEL_WORD = {1: t("aviso", "warning"), 2: t("crítico", "critical")}
+
+
+def level_high(value, prev, warn, crit, hyst):
+    """Nivel 0/1/2 para metrica 'quanto maior, pior'. Histerese ao descer. limite <= 0 desliga."""
+    if value is None:
+        return prev
+    new = 0
+    if warn > 0 and value >= warn:
+        new = 1
+    if crit > 0 and value >= crit:
+        new = 2
+    if prev >= 1 and new < 1 and warn > 0 and value > warn - hyst:
+        new = 1
+    if prev >= 2 and new < 2 and crit > 0 and value > crit - hyst:
+        new = 2
+    return new
+
+
+def level_low(value, prev, warn, crit, hyst):
+    """Nivel 0/1/2 para metrica 'quanto menor, pior' (RAM livre)."""
+    if value is None:
+        return prev
+    new = 0
+    if warn > 0 and value <= warn:
+        new = 1
+    if crit > 0 and value <= crit:
+        new = 2
+    if prev >= 1 and new < 1 and warn > 0 and value < warn + hyst:
+        new = 1
+    if prev >= 2 and new < 2 and crit > 0 and value < crit + hyst:
+        new = 2
+    return new
+
+
+def level_battery(bat, prev, cfg):
+    """Mesma regra do script antigo: <= BAT_LOW fora da tomada; normaliza ao carregar ou > BAT_RECOVER."""
+    if not bat or bat.get("percent") is None:
+        return prev
+    if bat.get("status_code") == 2:  # carregando
+        return 0
+    pct = bat["percent"]
+    new = 0
+    if pct <= cfg.i("BAT_LOW"):
+        new = 1
+    if pct <= cfg.i("BAT_CRIT"):
+        new = 2
+    if prev >= 1 and new < 1 and pct <= cfg.i("BAT_RECOVER"):
+        new = 1
+    return new
+
+
+def compute_levels(cfg, state, s):
+    """key -> (nivel, valor_para_pico, pior_quando_alto)."""
+    prev = lambda k: state["alerts"].get(k, {}).get("level", 0)  # noqa: E731
+    bat = s.get("bat")
+    out = {}
+    temp = bat.get("temperature_c") if bat else None
+    out["temp"] = (level_high(temp, prev("temp"), cfg.temp("TEMP_WARN"), cfg.temp("TEMP_CRIT"),
+                              cfg.f("TEMP_HYST")), temp, True)
+    out["bat"] = (level_battery(bat, prev("bat"), cfg), bat.get("percent") if bat else None, False)
+    if bat and bat.get("health_code") is not None:
+        out["health"] = (0 if bat["health_code"] in (1, 2) else 2, None, True)
+    load = s.get("load")
+    ratio = load[1] / float(s.get("cores") or 1) if load else None
+    out["load"] = (level_high(ratio, prev("load"), cfg.f("LOAD_WARN"), cfg.f("LOAD_CRIT"), 0.25), ratio, True)
+    ram_warn, ram_crit = cfg.f("RAM_WARN_MB"), cfg.f("RAM_CRIT_MB")
+    out["ram"] = (level_low(s.get("mem_avail_mb"), prev("ram"), ram_warn, ram_crit, max(10.0, ram_warn * 0.15)),
+                  s.get("mem_avail_mb"), False)
+    out["disk"] = (level_high(s.get("disk_pct"), prev("disk"), cfg.f("DISK_WARN"), cfg.f("DISK_CRIT"), 2.0),
+                   s.get("disk_pct"), True)
+    fail_n = cfg.i("FAIL_ALERT")
+    out["batread"] = (1 if fail_n > 0 and state.get("fails", 0) >= fail_n else 0, state.get("fails", 0), True)
+    return out
+
+
+def step_alert(cfg, state, key, level, value, worse_high, ts, muted):
+    """Maquina de estados de um alerta. Devolve None | 'alert' | 'remind' | 'resolved'."""
+    a = state["alerts"].setdefault(key, {"level": 0, "notified": 0, "since": 0, "last_sent": 0, "peak": None})
+    prev = to_int(a.get("level"), 0)
+    action = None
+    if level > 0:
+        if prev == 0:
+            a["since"], a["peak"] = ts, value
+        elif value is not None:
+            old = to_float(a.get("peak"))
+            a["peak"] = value if old is None else (max if worse_high else min)(old, value)
+        a["level"] = level
+        notified = to_int(a.get("notified"), 0)
+        if level < notified:
+            a["notified"] = notified = level  # rebaixou (critico -> aviso): sem mensagem
+        if level > notified and not muted:
+            action = "alert"
+        elif (level == 2 and notified == 2 and cfg.i("REMIND_MIN") > 0 and not muted
+              and ts - to_float(a.get("last_sent"), 0) >= cfg.i("REMIND_MIN") * 60):
+            action = "remind"
+    else:
+        a["level"] = 0
+        if to_int(a.get("notified"), 0) > 0:
+            if cfg.b("NOTIFY_RESOLVED") and not muted:
+                action = "resolved"  # so zera depois de entregue (commit_notice)
+            else:
+                a.update(notified=0, since=0, peak=None)
+        elif prev > 0:
+            a.update(since=0, peak=None)
+    return action
+
+
+def _brand(cfg):
+    soc = cfg.s("SOC").split()
+    return soc[0] if soc else "chip"
+
+
+def tone(cfg, serious, funny):
+    """Escolhe o texto conforme o modo (FUNNY=1 -> engracado)."""
+    return funny if cfg.b("FUNNY") else serious
+
+
+def pick(*options):
+    return random.choice(options)
+
+
+def describe(cfg, s, key, level, a):
+    """Titulo, descricao e cor de um alerta ativo (serio por padrao do FUNNY=0; piadas com FUNNY=1)."""
+    bat = s.get("bat") or {}
+    dev = cfg.s("DEVICE") or t("aparelho", "device")
+    fun = cfg.b("FUNNY")
+    if key == "temp":
+        tc = bat.get("temperature_c")
+        if level == 2:
+            if fun:
+                return (t("🔥🚒 PEGA O EXTINTOR! CHAPA QUENTE!", "🔥🚒 GRAB THE EXTINGUISHER! HOT PLATE!"),
+                        pick(t(f"O **{dev}** bateu **{fmt_num(tc, 1)}°C**! Risco de fritar o {_brand(cfg)}.",
+                               f"The **{dev}** hit **{fmt_num(tc, 1)}°C**! Risk of frying the {_brand(cfg)}."),
+                             t(f"**{fmt_num(tc, 1)}°C**! O **{dev}** virou chapa de churrasco. Dá pra fritar um ovo nele.",
+                               f"**{fmt_num(tc, 1)}°C**! The **{dev}** is now a BBQ griddle. You could fry an egg on it."))
+                        + t("\nTire da tomada e feche os apps pesados.", "\nUnplug it and close the heavy apps."), RED)
+            return (t("🔥 Temperatura crítica", "🔥 Critical temperature"),
+                    t(f"A bateria chegou a **{fmt_num(tc, 1)}°C** (crítico a partir de {cfg.temp('TEMP_CRIT'):g}°C). "
+                      "Desconecte o carregador e feche os apps pesados.",
+                      f"The battery reached **{fmt_num(tc, 1)}°C** (critical from {cfg.temp('TEMP_CRIT'):g}°C). "
+                      "Unplug the charger and close the heavy apps."), RED)
+        if fun:
+            return (t("🌡️ Tá esquentando, hein", "🌡️ Getting toasty in here"),
+                    t(f"**{fmt_num(tc, 1)}°C** (aviso a partir de {cfg.temp('TEMP_WARN'):g}°C). ",
+                      f"**{fmt_num(tc, 1)}°C** (warning from {cfg.temp('TEMP_WARN'):g}°C). ")
+                    + pick(t("Bota um ventilador pro bichinho. 🌬️", "Get the little guy a fan. 🌬️"),
+                           t("Tá suando mais que pão de queijo na chapa.", "Sweating like butter on a hot griddle.")), YELLOW)
+        return (t("🌡️ Temperatura alta", "🌡️ High temperature"),
+                t(f"A bateria está com **{fmt_num(tc, 1)}°C** (aviso a partir de {cfg.temp('TEMP_WARN'):g}°C). "
+                  "Dá uma olhada no que está pesando.",
+                  f"The battery is at **{fmt_num(tc, 1)}°C** (warning from {cfg.temp('TEMP_WARN'):g}°C). "
+                  "Take a look at what is weighing on it."), YELLOW)
+    if key == "bat":
+        p = bat.get("percent")
+        if level == 2:
+            if fun:
+                return (t("🆘 BATERIA NO ÚLTIMO SUSPIRO", "🆘 BATTERY ON ITS LAST BREATH"),
+                        t(f"Restam só **{p}%** de carga. Bota na tomada AGORA, antes que morra!",
+                          f"Only **{p}%** charge left. Plug it in NOW, before it dies!"), RED)
+            return (t("🪫 Bateria crítica", "🪫 Critical battery"),
+                    t(f"Restam apenas **{p}%** de carga. Conecte o carregador.",
+                      f"Only **{p}%** charge left. Connect the charger."), RED)
+        if fun:
+            return (t("🪫 Bateria pedindo arrego", "🪫 Battery begging for mercy"),
+                    t(f"**{p}%** de carga. ", f"**{p}%** charge. ")
+                    + pick(t("Tá no modo sobrevivência, bota na tomada.", "Running in survival mode, plug it in."),
+                           t("Já tá com a língua de fora, joga um carregador aí.",
+                             "Tongue already hanging out, throw a charger at it.")), ORANGE)
+        return (t("🪫 Bateria baixa", "🪫 Low battery"),
+                t(f"Restam **{p}%** de carga. Conecte o carregador em breve.",
+                  f"**{p}%** charge left. Connect the charger soon."), ORANGE)
+    if key == "health":
+        return (tone(cfg, t("🚨 Saúde da bateria comprometida", "🚨 Battery health compromised"),
+                     t("🚨 A bateria não tá passando bem", "🚨 The battery is not feeling well")),
+                t(f"O sistema reporta a bateria como **{bat.get('health', 'com problema')}**.",
+                  f"The system reports the battery as **{bat.get('health', 'faulty')}**."), RED)
+    if key == "load":
+        load, cores = s.get("load") or [None] * 3, s.get("cores") or 1
+        return (tone(cfg, t("⚙️ CPU sobrecarregada", "⚙️ CPU overloaded"), t("⚙️ CPU suando frio", "⚙️ CPU in a cold sweat")),
+                t(f"Load médio (5 min) **{fmt_num(load[1], 2)}** em **{cores}** núcleos "
+                  f"(**{fmt_num(load[1] / cores if load[1] is not None else None, 2)}** por núcleo).",
+                  f"Load average (5 min) **{fmt_num(load[1], 2)}** on **{cores}** cores "
+                  f"(**{fmt_num(load[1] / cores if load[1] is not None else None, 2)}** per core)."),
+                RED if level == 2 else YELLOW)
+    if key == "ram":
+        return (tone(cfg, t("🧠 RAM acabando", "🧠 RAM running out"), t("🧠 RAM implorando por socorro", "🧠 RAM begging for help")),
+                t(f"Só **{fmt_num(s.get('mem_avail_mb'), 0)} MB** disponíveis de {fmt_num(s.get('mem_total_mb'), 0)} MB.",
+                  f"Only **{fmt_num(s.get('mem_avail_mb'), 0)} MB** available out of {fmt_num(s.get('mem_total_mb'), 0)} MB."),
+                RED if level == 2 else YELLOW)
+    if key == "disk":
+        return (tone(cfg, t("💾 Disco quase cheio", "💾 Disk almost full"),
+                     t("💾 Disco lotado igual guarda-roupa", "💾 Disk stuffed like an overpacked wardrobe")),
+                t(f"**{fmt_num(s.get('disk_pct'), 0)}%** usado "
+                  f"({fmt_num(s.get('disk_used_gb'), 1)}/{fmt_num(s.get('disk_total_gb'), 1)} GB).",
+                  f"**{fmt_num(s.get('disk_pct'), 0)}%** used "
+                  f"({fmt_num(s.get('disk_used_gb'), 1)}/{fmt_num(s.get('disk_total_gb'), 1)} GB)."),
+                RED if level == 2 else YELLOW)
+    if key == "batread":
+        detail = trunc(s.get("bat_err") or t("sem detalhes", "no details"), 600)
+        return (tone(cfg, t("🛰️ Sem leitura da bateria", "🛰️ No battery reading"),
+                     t("🛰️ Perdi a bateria de vista", "🛰️ Lost sight of the battery")),
+                t(f"**{state_fails(a)}** falhas seguidas do `battery`:\n```{detail}```",
+                  f"**{state_fails(a)}** consecutive failures from `battery`:\n```{detail}```"),
+                ORANGE)
+    return (t(f"Alerta: {key}", f"Alert: {key}"), "", GRAY)
+
+
+def state_fails(a):
+    return to_int((a or {}).get("peak"), 0)
+
+
+def describe_resolved(cfg, s, key, a):
+    bat = s.get("bat") or {}
+    dur = fmt_dur(now() - to_float(a.get("since"), now())) if a.get("since") else "?"
+    peak = to_float(a.get("peak"))
+    if key == "temp":
+        return (tone(cfg, t("✅ Temperatura normalizada", "✅ Temperature back to normal"),
+                     t("✅ Esfriou a cabeça", "✅ Cooled off")),
+                t(f"Voltou para **{fmt_num(bat.get('temperature_c'), 1)}°C** depois de {dur}. "
+                  f"Pico: **{fmt_num(peak, 1)}°C**.",
+                  f"Back to **{fmt_num(bat.get('temperature_c'), 1)}°C** after {dur}. "
+                  f"Peak: **{fmt_num(peak, 1)}°C**."))
+    if key == "bat":
+        mode = t("carregando ⚡", "charging ⚡") if bat.get("status_code") == 2 else t("na bateria", "on battery")
+        return (tone(cfg, t("🔋 Bateria recuperada", "🔋 Battery recovered"), t("🔋 Ressuscitou!", "🔋 It's alive!")),
+                t(f"Agora em **{bat.get('percent', '?')}%** ({mode}). Mínimo do episódio: **{fmt_num(peak, 0)}%**.",
+                  f"Now at **{bat.get('percent', '?')}%** ({mode}). Episode low: **{fmt_num(peak, 0)}%**."))
+    if key == "health":
+        return (tone(cfg, t("✅ Saúde da bateria normal", "✅ Battery health back to normal"),
+                     t("✅ Bateria curada (milagre)", "✅ Battery healed (miracle)")),
+                t(f"Reportada como **{bat.get('health', 'Boa')}** de novo.",
+                  f"Reported as **{bat.get('health', 'Good')}** again."))
+    if key == "load":
+        return (tone(cfg, t("✅ CPU aliviada", "✅ CPU relieved"), t("✅ CPU respirou aliviada", "✅ CPU breathed a sigh of relief")),
+                t(f"Pico do episódio: **{fmt_num(peak, 2)}** de load por núcleo ({dur}).",
+                  f"Episode peak: **{fmt_num(peak, 2)}** load per core ({dur})."))
+    if key == "ram":
+        return (tone(cfg, t("✅ RAM liberada", "✅ RAM freed up"), t("✅ RAM com folga de novo", "✅ RAM has breathing room again")),
+                t(f"Agora **{fmt_num(s.get('mem_avail_mb'), 0)} MB** disponíveis. Mínimo: **{fmt_num(peak, 0)} MB**.",
+                  f"Now **{fmt_num(s.get('mem_avail_mb'), 0)} MB** available. Low: **{fmt_num(peak, 0)} MB**."))
+    if key == "disk":
+        return (tone(cfg, t("✅ Disco com folga", "✅ Disk has room again"), t("✅ Disco deu uma enxugada", "✅ Disk slimmed down")),
+                t(f"Agora **{fmt_num(s.get('disk_pct'), 0)}%** usado.",
+                  f"Now **{fmt_num(s.get('disk_pct'), 0)}%** used."))
+    if key == "batread":
+        return (tone(cfg, t("✅ Leitura da bateria voltou", "✅ Battery reading is back"),
+                     t("✅ Achei a bateria de novo", "✅ Found the battery again")),
+                t(f"O `battery` voltou a responder depois de {dur}.",
+                  f"`battery` is responding again after {dur}."))
+    return (t(f"✅ {key} normalizado", f"✅ {key} back to normal"), "")
+
+
+def quip(cfg, state, s):
+    """Frase de efeito do painel (so no modo FUNNY=1; vazia no modo serio)."""
+    if not cfg.b("FUNNY"):
+        return ""
+    bat = s.get("bat")
+    if not bat:
+        return pick(t("Cadê a bateria? Foi tomar um café ☕", "Where's the battery? Gone for a coffee ☕"),
+                    t("Sem leitura da bateria... ela fugiu de casa? 🕵️", "No battery reading... did it run away from home? 🕵️"))
+    tc, pct = bat.get("temperature_c"), bat.get("percent")
+    crit = cfg.temp("TEMP_CRIT")
+    if tc is not None and crit > 0 and tc >= crit:
+        return pick(t("Socorro, tá pegando fogo, bicho! 🔥", "Help, it's on fire, dude! 🔥"),
+                    t("Chama os bombeiros: o A03 virou fogão! 🚒", "Call the fire department: the A03 is now a stove! 🚒"))
+    if bat.get("status_code") == 5 or (pct or 0) >= 100:
+        return pick(t("Cheia! Tira da tomada e deixa a coitada respirar 🫠", "Full! Unplug it and let the poor thing breathe 🫠"),
+                    t("100%! Hora de soltar da tomada, campeão 🏁", "100%! Time to unplug, champ 🏁"))
+    if bat.get("status_code") == 2:
+        return pick(t("Mamando energia da tomada ⚡", "Sucking power from the wall ⚡"),
+                    t("Carregando... paciência, jovem padawan 🔋", "Charging... patience, young padawan 🔋"))
+    warn = cfg.temp("TEMP_WARN")
+    if tc is not None and warn > 0 and tc >= warn:
+        return pick(t("Tá esquentando... bota um ventilador pro bichinho 🌬️", "Heating up... get the little guy a fan 🌬️"),
+                    t("Febre de 38 graus? É o A03 no talo 🥵", "A 38 degree fever? That's the A03 at full blast 🥵"))
+    if pct is not None and pct <= cfg.i("BAT_LOW"):
+        return pick(t("Bateria no modo sobrevivência 🪫", "Battery in survival mode 🪫"),
+                    t("Tá na reserva, igual carro sem gasolina ⛽", "Running on reserve, like a car with no gas ⛽"))
+    if (s.get("cpu_pct") or 0) >= 80:
+        return pick(t("CPU suando mais que churrasqueiro no domingo 🥵", "CPU sweating more than a grill master on Sunday 🥵"),
+                    t("Esse processador tá trabalhando mais que eu 😮‍💨", "This processor is working harder than I am 😮‍💨"))
+    ram = s.get("mem_avail_mb")
+    if ram is not None and cfg.f("RAM_WARN_MB") > 0 and ram <= cfg.f("RAM_WARN_MB"):
+        return t("RAM lotada: nem mais um app cabe nessa bagaça 🧠", "RAM full: not one more app fits in this junker 🧠")
+    up = s.get("uptime_s")
+    if up is not None and up >= 7 * 86400:
+        return t(f"Uptime de {int(up // 86400)} dias — esse A03 é um guerreiro 🫡",
+                 f"Uptime of {int(up // 86400)} days — this A03 is a warrior 🫡")
+    return pick(t("Tudo calmo. Suspeito demais 🧐", "All quiet. Suspiciously quiet 🧐"),
+                t("O A03 Core segue de pé, firme e forte 💪", "The A03 Core is still standing, strong as ever 💪"),
+                t("Mini servidor, máximo respeito 🫡", "Mini server, maximum respect 🫡"),
+                t("Zero dramas por aqui ✌️", "Zero drama around here ✌️"),
+                t("Tá tudo nos conformes, chefe 😎", "Everything's in order, boss 😎"))
+
+
+def log_event(state, ts, key, text):
+    ev = state["events"]
+    ev.append({"t": int(ts), "k": key, "m": trunc(text, 120)})
+    del ev[:-80]
+
+
+def evaluate(cfg, state, s, muted):
+    """Aplica as regras e devolve a lista de avisos a enviar (dicts). Atualiza state['alerts']/['prev']."""
+    ts = s["t"]
+    notices = []
+    for key, (level, value, worse_high) in compute_levels(cfg, state, s).items():
+        a_before = dict(state["alerts"].get(key, {}))
+        action = step_alert(cfg, state, key, level, value, worse_high, ts, muted)
+        if not action:
+            continue
+        a = state["alerts"][key]
+        if action == "resolved":
+            title, desc = describe_resolved(cfg, s, key, a_before or a)
+            color, lvl = GREEN, 0
+        else:
+            title, desc, color = describe(cfg, s, key, level, a)
+            if action == "remind":
+                title = trunc(title, 230) + t(" (lembrete)", " (reminder)")
+                desc += t(f"\nAtivo desde {dts(to_float(a.get('since'), ts))}.", f"\nActive since {dts(to_float(a.get('since'), ts))}.")
+            lvl = level
+        notices.append({"kind": "resolved" if action == "resolved" else "alert", "key": key, "level": lvl,
+                        "action": action, "title": title, "desc": desc, "color": color,
+                        "ping": action != "resolved" and level == 2})
+    bat, prev = s.get("bat") or {}, state["prev"]
+    plug = plugged(bat) if bat else None
+    if plug is not None:
+        if prev.get("plugged") is not None and bool(prev["plugged"]) != bool(plug) and cfg.b("NOTIFY_POWER") and not muted:
+            if plug:
+                notices.append({"kind": "info", "key": "power", "level": 0, "action": "info", "ping": False,
+                                "title": tone(cfg, t("🔌 Carregador conectado", "🔌 Charger connected"),
+                                              t("🔌 Comida na mesa! Carregador conectado", "🔌 Dinner is served! Charger connected")),
+                                "color": BLUE,
+                                "desc": t(f"Bateria em **{bat.get('percent', '?')}%** — {bat.get('status', 'carregando')}.",
+                                          f"Battery at **{bat.get('percent', '?')}%** — {bat.get('status', 'charging')}.")})
+            else:
+                eta = bat.get("eta")
+                notices.append({"kind": "info", "key": "power", "level": 0, "action": "info", "ping": False,
+                                "title": tone(cfg, t("🔋 Carregador removido", "🔋 Charger removed"),
+                                              t("🔋 Desencanou da tomada", "🔋 Cut the cord")),
+                                "color": BLUE,
+                                "desc": t(f"Rodando na bateria: **{bat.get('percent', '?')}%**"
+                                          + (f" (autonomia {eta})." if eta else "."),
+                                          f"Running on battery: **{bat.get('percent', '?')}%**"
+                                          + (f" (runtime {eta})." if eta else "."))})
+        prev["plugged"] = bool(plug)
+    if bat:
+        full = bat.get("status_code") == 5 or (bat.get("percent") or 0) >= 100
+        if prev.get("full") is False and full and cfg.b("NOTIFY_FULL") and not muted:
+            notices.append({"kind": "info", "key": "full", "level": 0, "action": "info", "ping": False,
+                            "title": tone(cfg, t("✅ Bateria cheia", "✅ Battery full"),
+                                          t("✅ Barriga cheia (100%)", "✅ Belly full (100%)")), "color": GREEN,
+                            "desc": tone(cfg, t("100% — dá para tirar da tomada e poupar a bateria.",
+                                                "100% — you can unplug it to spare the battery."),
+                                         t("100%! Dá pra tirar da tomada e deixar a coitada descansar.",
+                                           "100%! You can unplug it and let the poor thing rest."))})
+        prev["full"] = bool(full)
+    up, pu = s.get("uptime_s"), to_float(prev.get("uptime"))
+    if up is not None:
+        if pu is not None and up + 5 < pu and cfg.b("NOTIFY_REBOOT") and not muted:
+            notices.append({"kind": "info", "key": "reboot", "level": 0, "action": "info", "ping": False,
+                            "title": tone(cfg, t("🔄 O aparelho reiniciou", "🔄 The device rebooted"),
+                                          t("🔄 Deu um reset básico no A03", "🔄 The A03 did a good old reset")),
+                            "color": PURPLE,
+                            "desc": t(f"Uptime atual: **{fmt_dur(up)}** (iniciou {dts(ts - up)}).",
+                                      f"Current uptime: **{fmt_dur(up)}** (started {dts(ts - up)}).")})
+        prev["uptime"] = up
+    return notices
+
+
+def commit_notice(state, notice, ts):
+    """Marca o aviso como entregue (so depois do envio/spool dar certo)."""
+    log_event(state, ts, notice["key"], notice["title"])
+    a = state["alerts"].get(notice["key"])
+    if notice["kind"] == "info" or a is None:
+        return
+    if notice["action"] in ("alert", "remind"):
+        a["notified"], a["last_sent"] = notice["level"], ts
+    elif notice["action"] == "resolved":
+        a.update(notified=0, since=0, peak=None, last_sent=ts)
+
+
+def active_alerts(state):
+    return sorted(((k, to_int(a.get("level"), 0)) for k, a in state["alerts"].items() if to_int(a.get("level"), 0) > 0),
+                  key=lambda kv: -kv[1])
+
+
+def severity(state, s):
+    """0 ok, 1 aviso, 2 critico."""
+    lv = [l for _, l in active_alerts(state)]
+    return max(lv) if lv else 0
+
+
+# --------------------------------------------------------------------------- #
+# Contexto, links do painel e botoes
+# --------------------------------------------------------------------------- #
+
+SEV_ICON = {0: "🟢", 1: "🟡", 2: "🔴"}
+SEV_COLOR = {0: GREEN, 1: YELLOW, 2: RED}
+TWEMOJI = "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/%s.png"
+
+
+class Ctx:
+    """Tudo que um ciclo precisa: config, armazenamento, cliente Discord e estado do servidor web."""
+
+    def __init__(self, cfg, store, dry=False):
+        self.cfg, self.store, self.dry = cfg, store, dry
+        self.discord = Discord(cfg, store, dry)
+        self.serving = False  # servidor web desta instancia esta no ar
+
+
+def port_open(port, host="127.0.0.1"):
+    try:
+        with socket.create_connection((host, port), timeout=0.4):
+            return True
+    except OSError:
+        return False
+
+
+def get_token(ctx, state):
+    tok = ctx.cfg.s("TOKEN") or state.get("token") or ""
+    if not tok:
+        tok = secrets.token_urlsafe(12)
+        state["token"] = tok
+    return tok
+
+
+def get_guest(ctx, state):
+    """Senha SOMENTE LEITURA (painel remoto/Tailscale): ve o painel e o JSON, nao aciona nada."""
+    tok = ctx.cfg.s("GUEST_TOKEN") or state.get("guest") or ""
+    if not tok:
+        tok = secrets.token_urlsafe(12)
+        state["guest"] = tok
+    return tok
+
+
+def remote_base(cfg):
+    """Base do painel remoto via Tailscale ('' se desligado). Aceita IP, nome MagicDNS ou URL completa."""
+    ts = cfg.s("TAILSCALE_IP").strip().rstrip("/")
+    if not ts:
+        return ""
+    return ts if "://" in ts else f"http://{ts}:{cfg.i('SERVE_PORT')}"
+
+
+def panel_urls(ctx, state, s):
+    """URLs dos botoes, ou None se o painel web nao esta de pe (botao morto e pior que nenhum)."""
+    cfg = ctx.cfg
+    port = cfg.i("SERVE_PORT")
+    if not (ctx.serving or port_open(port)):
+        return None
+    urls = {}
+    base = cfg.s("PUBLIC_URL").rstrip("/")
+    if not base and s.get("ip"):
+        base = f"http://{s['ip']}:{port}"
+    if base:
+        k = "k=" + urllib.parse.quote(get_token(ctx, state), safe="")
+
+        def url(path, extra=""):
+            return f"{base}{path}?{k}{extra}"
+        urls = {"home": url("/"), "refresh": url("/refresh"), "history": url("/api/history", "&hours=6"),
+                "mute1": url("/mute", "&m=60"), "mute6": url("/mute", "&m=360"), "unmute": url("/unmute")}
+        if cfg.b("RAIOX"):
+            urls["status"] = url("/status")
+    rb = remote_base(cfg)
+    if rb:
+        urls["remote"] = f"{rb}/?k=" + urllib.parse.quote(get_guest(ctx, state), safe="")
+    return urls or None
+
+
+def _btn(emoji, label, url):
+    return {"type": 2, "style": 5, "label": label, "url": url, "emoji": {"name": emoji}}
+
+
+def build_components(ctx, state, s, muted):
+    urls = panel_urls(ctx, state, s)
+    if not urls:
+        return None
+    row1, rows = [], []
+    if urls.get("home"):
+        row1 += [_btn("🌐", t("Painel completo", "Full panel"), urls["home"]), _btn("🔄", t("Atualizar", "Refresh"), urls["refresh"])]
+        if urls.get("status"):
+            row1.append(_btn("📤", t("Raio-X no Discord", "X-Ray on Discord"), urls["status"]))
+    if urls.get("remote"):
+        row1.append(_btn("📡", t("Acesso remoto (Tailscale)", "Remote access (Tailscale)"), urls["remote"]))
+    if row1:
+        rows.append({"type": 1, "components": row1})
+    if urls.get("home"):
+        if muted:
+            row2 = [_btn("🔔", t("Reativar alertas", "Unmute alerts"), urls["unmute"]),
+                    _btn("📈", t("Histórico (JSON)", "History (JSON)"), urls["history"])]
+        else:
+            row2 = [_btn("🔕", t("Silenciar 1h", "Mute 1h"), urls["mute1"]), _btn("🔕", t("Silenciar 6h", "Mute 6h"), urls["mute6"]),
+                    _btn("📈", t("Histórico (JSON)", "History (JSON)"), urls["history"])]
+        rows.append({"type": 1, "components": row2})
+    return rows or None
+
+
+# --------------------------------------------------------------------------- #
+# Blocos de texto
+# --------------------------------------------------------------------------- #
+
+
+def pct_s(v):
+    return "  —" if v is None else f"{v:3.0f}%"
+
+
+def gauges(cfg, s):
+    """Medidores em bloco de codigo (sem emoji dentro, para alinhar em fonte monoespacada)."""
+    b = s.get("bat") or {}
+    crit = cfg.temp("TEMP_CRIT") or 60.0
+    load, cores = s.get("load"), s.get("cores") or 1
+    cpu = s.get("cpu_pct")
+    cpu_bar = cpu if cpu is not None else (min(100.0, load[0] / cores * 100) if load else None)
+    temp = b.get("temperature_c")
+
+    def row(label, pct, val, extra=""):
+        return f"{label:<7} {bar(pct, 8)} {val:>6}  {extra}".rstrip()
+    rows = [
+        row(t("Bateria", "Battery"), b.get("percent"), pct_s(b.get("percent")),
+            (b.get("status") or "") if b else t("sem leitura", "no reading")),
+        row("Temp", None if temp is None else temp / crit * 100, "—" if temp is None else f"{temp:.1f}C",
+            t(f"limite {crit:g}C", f"limit {crit:g}C")),
+        row("CPU", cpu_bar, pct_s(cpu) if cpu is not None else "  —",
+            f"load {load[0]:.2f}" if load else ""),
+        row("RAM", s.get("mem_used_pct"), pct_s(s.get("mem_used_pct")),
+            t(f"{fmt_num(s.get('mem_avail_mb'), 0)}MB livres", f"{fmt_num(s.get('mem_avail_mb'), 0)}MB free")
+            if s.get("mem_avail_mb") is not None else ""),
+        row(t("Disco", "Disk"), s.get("disk_pct"), pct_s(s.get("disk_pct")),
+            f"{fmt_num(s.get('disk_used_gb'), 1)}/{fmt_num(s.get('disk_total_gb'), 1)}GB"
+            if s.get("disk_pct") is not None else ""),
+    ]
+    return "```\n" + "\n".join(rows) + "\n```"
+
+
+def trend_block(cfg, rows):
+    width = cfg.i("SPARK_POINTS")
+    crit = cfg.temp("TEMP_CRIT") or 60.0
+    lines = []
+
+    def line(label, key, fmt, lo=None, hi=None):
+        vals = [r.get(key) for r in rows]
+        nums = [v for v in vals if v is not None]
+        if nums:
+            lines.append(f"{label:<5}{spark(vals, width, lo, hi)} {fmt(nums)}")
+    line("bat", "p", lambda n: f"{n[0]:.0f}→{n[-1]:.0f}%", 0, 100)
+    line("temp", "T", lambda n: f"{min(n):.0f}–{max(n):.0f}°C", 20, crit)
+    line("cpu", "u", lambda n: t(f"méd {avg(n):.0f}%", f"avg {avg(n):.0f}%"), 0, 100)
+    line("load", "l", lambda n: t(f"máx {max(n):.1f}", f"max {max(n):.1f}"), 0, None)
+    line("ram", "r", lambda n: f"{min(n):.0f}–{max(n):.0f}%", 0, 100)
+    return "```\n" + "\n".join(lines) + "\n```" if lines else t("sem histórico ainda", "no history yet")
+
+
+def _thumb(cfg, code):
+    return {"url": TWEMOJI % code} if cfg.b("THUMBS") else None
+
+
+def f_energy(s):
+    b = s.get("bat")
+    if not b:
+        return t("Sem leitura do `battery`", "No reading from `battery`")
+    pw, cur = power_w(b), b.get("current_ma")
+    src = "AC" if b.get("ac_powered") else "USB" if b.get("usb_powered") else \
+        t("sem fio", "wireless") if b.get("wireless_powered") else t("bateria", "battery")
+    lines = []
+    if pw is not None:
+        lines.append(f"**{pw:+.2f} W**" + (f" ({cur:+.0f} mA)" if cur is not None else ""))
+    lines.append(f"{fmt_num(b.get('voltage_v'), 2)} V · " + t("fonte", "source") + f": {src}")
+    if b.get("eta"):
+        lines.append((t("Até 100%: ", "To 100%: ") if b.get("charging") else t("Autonomia: ", "Runtime: ")) + str(b["eta"]))
+    return "\n".join(lines)
+
+
+def f_health(s):
+    b = s.get("bat")
+    if not b:
+        return "—"
+    lines = [f"**{b.get('health') or t('N/D', 'N/A')}**" + (f" · {b['technology']}" if b.get("technology") else "")]
+    if b.get("capacity_health_pct") is not None:
+        lines.append(f"{b['capacity_health_pct']:.0f}% " + t("da capacidade", "of capacity") +
+                     f" ({fmt_num(b.get('capacity_full_mah'), 0)}/{fmt_num(b.get('capacity_design_mah'), 0)} mAh)")
+    if b.get("cycles"):
+        lines.append(f"{b['cycles']} " + t("ciclos", "cycles"))
+    if len(lines) == 1:
+        lines.append(t("ciclos/capacidade não expostos", "cycles/capacity not exposed"))
+    return "\n".join(lines)
+
+
+def f_cpu(s):
+    lines = []
+    if s.get("cpu_mhz") is not None:
+        lines.append(f"{s['cpu_mhz']:.0f} MHz (" + t("máx", "max") + f" {s['cpu_mhz_max']:.0f})")
+    if s.get("cpu_temp") is not None:
+        lines.append(f"SoC {s['cpu_temp']:.1f}°C")
+    load = s.get("load")
+    lines.append(("load " + " ".join(f"{x:.2f}" for x in load)) if load else "load —")
+    if s.get("procs"):
+        lines.append(f"proc {s['procs']} · {s.get('cores')} " + t("núcleos", "cores"))
+    return "\n".join(lines)
+
+
+def f_net(s):
+    ip = s.get("ip")
+    lines = [f"`{ip}`" if ip else "**Offline**"]
+    if s.get("rx_bps") is not None:
+        lines.append(f"↓ {fmt_rate(s['rx_bps'])} · ↑ {fmt_rate(s['tx_bps'])}")
+    return "\n".join(lines)
+
+
+def f_uptime(s):
+    up = s.get("uptime_s")
+    if up is None:
+        return "—"
+    return f"**{fmt_dur(up)}**\nboot {dts(s['t'] - up)}"
+
+
+def f_alerts(state):
+    act = active_alerts(state)
+    if not act:
+        return t("Nenhum 🎉", "None 🎉")
+    out = []
+    for key, lvl in act:
+        since = to_float(state["alerts"][key].get("since"), 0)
+        out.append(f"{ALERT_LABEL.get(key, key)} — **{LEVEL_WORD.get(lvl, lvl)}**" + (t(f" desde {dts(since)}", f" since {dts(since)}") if since else ""))
+    return "\n".join(out)
+
+
+def snapshot_fields(s):
+    """Os 6 campos do embed original (bateria, temp, CPU, RAM, IP, uptime), em formato compacto."""
+    b = s.get("bat") or {}
+    return [
+        {"name": t("🔋 Bateria", "🔋 Battery"), "value": f"**{b.get('percent', '—')}%** ({fmt_num(b.get('voltage_v'), 2)}V)", "inline": True},
+        {"name": t("🌡️ Temperatura", "🌡️ Temperature"), "value": f"**{fmt_num(b.get('temperature_c'), 1)}°C**", "inline": True},
+        {"name": "⚙️ CPU Load", "value": "`" + (" ".join(f"{x:.2f}" for x in s["load"][:2]) if s.get("load") else "N/A") + "`", "inline": True},
+        {"name": "🧠 RAM", "value": t(f"{fmt_num(s.get('mem_avail_mb'), 0)}MB liv. / {fmt_num(s.get('mem_total_mb'), 0)}MB",
+                                      f"{fmt_num(s.get('mem_avail_mb'), 0)}MB free / {fmt_num(s.get('mem_total_mb'), 0)}MB"), "inline": True},
+        {"name": "🌐 IP Lab", "value": f"`{s.get('ip') or 'Offline'}`", "inline": True},
+        {"name": "⏱️ Uptime", "value": fmt_dur(s["uptime_s"]) if s.get("uptime_s") is not None else "—", "inline": True},
+    ]
+
+
+def chart_url(rows, cfg):
+    """Grafico PNG via quickchart.io (opt-in: CHART=1). Reduz pontos ate a URL caber."""
+    if not rows:
+        return None
+    for n in (48, 36, 24, 16):
+        pts = rows[-n:]
+        if len(rows) > n:  # amostragem uniforme dos ultimos 2*n
+            step = max(1, len(rows) // n)
+            pts = rows[::-1][::step][:n][::-1]
+
+        def col(key, nd=1):
+            return [None if r.get(key) is None else round(r[key], nd) for r in pts]
+        conf = {"type": "line", "data": {"labels": [""] * len(pts), "datasets": [
+            {"label": t("Bateria %", "Battery %"), "data": col("p", 0), "borderColor": "#2ecc71", "fill": False,
+             "yAxisID": "p", "pointRadius": 0, "borderWidth": 2},
+            {"label": "CPU %", "data": col("u", 0), "borderColor": "#3498db", "fill": False,
+             "yAxisID": "p", "pointRadius": 0, "borderWidth": 2},
+            {"label": "Temp °C", "data": col("T"), "borderColor": "#e74c3c", "fill": False,
+             "yAxisID": "t", "pointRadius": 0, "borderWidth": 2}]},
+            "options": {"legend": {"labels": {"fontColor": "#ddd"}}, "scales": {
+                "xAxes": [{"display": False}],
+                "yAxes": [{"id": "p", "position": "left", "ticks": {"min": 0, "max": 100, "fontColor": "#ddd"}},
+                          {"id": "t", "position": "right", "gridLines": {"display": False},
+                           "ticks": {"fontColor": "#ddd"}}]}}}
+        url = ("https://quickchart.io/chart?v=2.9.4&w=640&h=220&devicePixelRatio=1&bkg=%2323272a&c="
+               + urllib.parse.quote(json.dumps(conf, separators=(",", ":"))))
+        if len(url) <= 1900:
+            return url
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Mensagens
+# --------------------------------------------------------------------------- #
+
+
+def _footer(cfg):
+    tail = t(" • feito com ☕ e gambiarra", " • made with ☕ and duct tape") if cfg.b("FUNNY") else ""
+    return {"text": trunc(f"{cfg.s('DEVICE')} • {cfg.s('SOC')} • labpulse v{VERSION}{tail}", 2048)}
+
+
+def _author(cfg):
+    a = {"name": trunc(f"{cfg.s('BOT_NAME') or APP} • {cfg.s('LABEL')}", 256)}
+    if cfg.s("AVATAR_URL"):
+        a["icon_url"] = cfg.s("AVATAR_URL")
+    return a
+
+
+def _wrap(ctx, embeds, components=None, silent=False, content=None):
+    cfg = ctx.cfg
+    p = {"username": cfg.s("BOT_NAME") or APP, "embeds": embeds, "allowed_mentions": {"parse": []}}
+    if cfg.s("AVATAR_URL"):
+        p["avatar_url"] = cfg.s("AVATAR_URL")
+    if components:
+        p["components"] = components
+    if silent:
+        p["flags"] = FLAG_SUPPRESS_NOTIFICATIONS
+    if content:
+        p["content"] = content
+        p["allowed_mentions"] = allowed_mentions_for(content)
+    return p
+
+
+def edit_payload(p, has_buttons):
+    """Para PATCH: so campos editaveis; sem botoes => components=[] para apagar os antigos."""
+    e = {k: v for k, v in p.items() if k in ("content", "embeds", "allowed_mentions")}
+    e["components"] = p.get("components") if has_buttons else []
+    return e
+
+
+def trend_rows(ctx, s):
+    return ctx.store.read_history(since=s["t"] - ctx.cfg.i("TREND_MIN") * 60)
+
+
+def mute_line(state):
+    until = to_float(state.get("mute_until"), 0)
+    if until > now():
+        return t(f"🔕 Alertas silenciados até {dts(until, 't')} ({dts(until, 'R')})\n",
+                 f"🔕 Alerts muted until {dts(until, 't')} ({dts(until, 'R')})\n")
+    return ""
+
+
+def payload_panel(ctx, state, s, mode="panel"):
+    """mode: 'panel' (ao vivo, editado) ou 'status' (Raio-X sob demanda, mensagem nova)."""
+    cfg = ctx.cfg
+    sev = severity(state, s)
+    rows = trend_rows(ctx, s)
+    muted = to_float(state.get("mute_until"), 0) > now()
+    live = mode == "panel"
+    title = f"{SEV_ICON[sev]} {cfg.s('LABEL')} — " + t("Painel ao vivo", "Live panel") if live else \
+        t(f"📊 Raio-X Sob Demanda — {cfg.s('LABEL')}", f"📊 On-Demand X-Ray — {cfg.s('LABEL')}")
+    q = quip(cfg, state, s)
+    desc = (t(f"**Atualizado** {dts(s['t'])} · edita a cada {fmt_dur(cfg.i('PANEL_INTERVAL'))}\n",
+              f"**Updated** {dts(s['t'])} · edits every {fmt_dur(cfg.i('PANEL_INTERVAL'))}\n") if live
+            else t("Telemetria puxada manualmente.\n", "Telemetry pulled manually.\n")) + (f"*{q}*\n" if q else "") + mute_line(state) + gauges(cfg, s)
+    if s.get("bat_err"):
+        desc += f"\n⚠️ `{trunc(s['bat_err'], 300)}`"
+    fields = [
+        {"name": t("⚡ Energia", "⚡ Power"), "value": f_energy(s), "inline": True},
+        {"name": t("🩺 Saúde", "🩺 Health"), "value": f_health(s), "inline": True},
+        {"name": "⚙️ CPU", "value": f_cpu(s), "inline": True},
+        {"name": t("🌐 Rede", "🌐 Network"), "value": f_net(s), "inline": True},
+        {"name": "⏱️ Uptime", "value": f_uptime(s), "inline": True},
+        {"name": t("🚨 Alertas ativos", "🚨 Active alerts"), "value": f_alerts(state), "inline": True},
+        {"name": t(f"📈 Tendência ({cfg.i('TREND_MIN')} min)", f"📈 Trend ({cfg.i('TREND_MIN')} min)"),
+         "value": trend_block(cfg, rows), "inline": False},
+    ]
+    embed = {"title": title, "description": desc, "color": SEV_COLOR[sev] if live else BLUE,
+             "author": _author(cfg), "fields": fields, "footer": _footer(cfg), "timestamp": iso_utc(s["t"])}
+    thumb = _thumb(cfg, {0: "1f50b", 1: "1f321", 2: "1f525"}[sev] if live else "1f4ca")
+    if thumb:
+        embed["thumbnail"] = thumb
+    if cfg.b("CHART"):
+        url = chart_url(rows, cfg)
+        if url:
+            embed["image"] = {"url": url}
+    embeds = [embed]
+    if not live:
+        embeds.append(details_embed(cfg, s))
+    return _wrap(ctx, embeds, build_components(ctx, state, s, muted), silent=live)
+
+
+def details_embed(cfg, s):
+    b = s.get("bat") or {}
+    mem = [f"Total **{fmt_num(s.get('mem_total_mb'), 0)} MB**",
+           t(f"Disponível **{fmt_num(s.get('mem_avail_mb'), 0)} MB**", f"Available **{fmt_num(s.get('mem_avail_mb'), 0)} MB**")]
+    if s.get("swap_total_mb"):
+        mem.append(f"Swap {fmt_num(s.get('swap_used_mb'), 0)}/{fmt_num(s.get('swap_total_mb'), 0)} MB")
+    yes, no = t("sim", "yes"), t("não", "no")
+    bat = [t(f"Fonte de dados: `battery` via **{b.get('method', '—')}**", f"Data source: `battery` via **{b.get('method', '—')}**"),
+           t(f"Carga restante: {fmt_num(b.get('charge_mah'), 0)} mAh", f"Remaining charge: {fmt_num(b.get('charge_mah'), 0)} mAh"),
+           f"AC {yes if b.get('ac_powered') else no} · USB {yes if b.get('usb_powered') else no}"
+           + " · " + t("sem fio", "wireless") + f" {yes if b.get('wireless_powered') else no}"]
+    if b.get("max_charging_current_ma") is not None or b.get("max_charging_voltage_v") is not None:
+        bat.insert(2, t("Carregador máx.: ", "Charger max.: ") + f"{fmt_num(b.get('max_charging_current_ma'), 0)} mA / "
+                      f"{fmt_num(b.get('max_charging_voltage_v'), 1)} V")
+    zones = [f"`{name}` {val:.1f}°C" for name, val in s.get("zones", [])] or [t("não expostas", "not exposed")]
+    fields = [{"name": t("🔋 Bateria (detalhes)", "🔋 Battery (details)"), "value": "\n".join(bat), "inline": False},
+              {"name": t("🧠 Memória", "🧠 Memory"), "value": "\n".join(mem), "inline": True},
+              {"name": t("🌡️ Zonas térmicas", "🌡️ Thermal zones"), "value": "\n".join(zones), "inline": True}]
+    return {"title": t("🔬 Detalhes técnicos", "🔬 Technical details"), "color": BLUE, "fields": fields, "footer": _footer(cfg)}
+
+
+def payload_notice(ctx, state, s, notice):
+    cfg = ctx.cfg
+    muted = to_float(state.get("mute_until"), 0) > now()
+    rows = trend_rows(ctx, s)
+    fields = snapshot_fields(s)
+    if notice["kind"] == "alert" and notice["key"] in state["alerts"]:
+        since = to_float(state["alerts"][notice["key"]].get("since"), 0)
+        if since:
+            fields.append({"name": t("⏳ Ativo desde", "⏳ Active since"), "value": f"{dts(since)} ({dts(since, 't')})", "inline": True})
+    fields.append({"name": t(f"📈 Tendência ({cfg.i('TREND_MIN')} min)", f"📈 Trend ({cfg.i('TREND_MIN')} min)"),
+                   "value": trend_block(cfg, rows), "inline": False})
+    code = {"temp": "1f525" if notice["level"] == 2 else "1f321", "bat": "1faab", "power": "1f50c",
+            "reboot": "1f504"}.get(notice["key"], "1f6a8")
+    if notice["kind"] == "resolved" or notice["key"] == "full":
+        code = "2705"
+    embed = {"title": notice["title"], "description": notice["desc"], "color": notice["color"],
+             "author": _author(cfg), "fields": fields, "footer": _footer(cfg), "timestamp": iso_utc(s["t"])}
+    thumb = _thumb(cfg, code)
+    if thumb:
+        embed["thumbnail"] = thumb
+    content = cfg.s("MENTION") if (notice.get("ping") and cfg.s("MENTION")) else None
+    silent = notice["kind"] == "info"
+    return _wrap(ctx, [embed], build_components(ctx, state, s, muted), silent=silent, content=content)
+
+
+def _stat(rows, key):
+    nums = [r[key] for r in rows if r.get(key) is not None]
+    return (min(nums), avg(nums), max(nums)) if nums else (None, None, None)
+
+
+def payload_report(ctx, state, s, rows, since):
+    """Check-up periodico: estatistica do periodo desde o ultimo relatorio."""
+    cfg = ctx.cfg
+    events = [e for e in state["events"] if e.get("t", 0) >= since and e.get("k") not in ("report",)]
+    alerts_n = len([e for e in events if e.get("k") in ALERT_LABEL])
+    sev = severity(state, s)
+    muted = to_float(state.get("mute_until"), 0) > now()
+    dev, label = cfg.s("DEVICE") or t("aparelho", "device"), cfg.s("LABEL")
+    fun = cfg.b("FUNNY")
+    if alerts_n or sev:
+        title = f"{'🧯' if fun else '🩺'} " + t(f"Check-up Periódico — {alerts_n} ocorrência(s) no período",
+                                                f"Periodic Check-up — {alerts_n} event(s) in the period")
+        desc = (t(f"Extintor à mão: o **{dev}** teve movimento no {label}.",
+                  f"Extinguisher at hand: the **{dev}** saw some action in the {label}.") if fun
+                else t(f"O **{dev}** teve ocorrências no {label}.", f"The **{dev}** had incidents in the {label}."))
+    else:
+        title = f"{'🧯' if fun else '🩺'} " + t("Check-up Periódico — ", "Periodic Check-up — ") + (
+            t("Tudo sob controle", "All under control") if fun else t("Tudo normal", "All normal"))
+        desc = (t(f"Extintor guardado. O **{dev}** segue firme no {label}.",
+                  f"Extinguisher put away. The **{dev}** is still going strong in the {label}.") if fun
+                else t(f"O **{dev}** segue estável no {label}.", f"The **{dev}** remains stable in the {label}."))
+    desc += t(f"\nPeríodo: **{fmt_dur(s['t'] - since)}** · {len(rows)} amostras",
+              f"\nPeriod: **{fmt_dur(s['t'] - since)}** · {len(rows)} samples")
+    pmin, pavg, pmax = _stat(rows, "p")
+    tmin, tavg, tmax = _stat(rows, "T")
+    umin, uavg, umax = _stat(rows, "u")
+    lmin, lavg, lmax = _stat(rows, "l")
+    amin, aavg, amax = _stat(rows, "a")
+    first_p = next((r["p"] for r in rows if r.get("p") is not None), None)
+    last_p = next((r["p"] for r in reversed(rows) if r.get("p") is not None), None)
+    fields = [
+        {"name": t("🔋 Bateria", "🔋 Battery"),
+         "value": t(f"{fmt_num(first_p, 0)}% → **{fmt_num(last_p, 0)}%**\nmín {fmt_num(pmin, 0)}% · máx {fmt_num(pmax, 0)}%",
+                    f"{fmt_num(first_p, 0)}% → **{fmt_num(last_p, 0)}%**\nmin {fmt_num(pmin, 0)}% · max {fmt_num(pmax, 0)}%"), "inline": True},
+        {"name": t("🌡️ Temperatura", "🌡️ Temperature"),
+         "value": t(f"méd **{fmt_num(tavg, 1)}°C**\nmín {fmt_num(tmin, 1)} · máx {fmt_num(tmax, 1)}",
+                    f"avg **{fmt_num(tavg, 1)}°C**\nmin {fmt_num(tmin, 1)} · max {fmt_num(tmax, 1)}"), "inline": True},
+        {"name": "⚙️ CPU",
+         "value": t(f"méd **{fmt_num(uavg, 0)}%** · pico {fmt_num(umax, 0)}%\nload méd {fmt_num(lavg, 2)} · máx {fmt_num(lmax, 2)}",
+                    f"avg **{fmt_num(uavg, 0)}%** · peak {fmt_num(umax, 0)}%\nload avg {fmt_num(lavg, 2)} · max {fmt_num(lmax, 2)}"),
+         "inline": True},
+        {"name": t("🧠 RAM livre", "🧠 Free RAM"),
+         "value": t(f"méd **{fmt_num(aavg, 0)} MB**\nmín {fmt_num(amin, 0)} MB", f"avg **{fmt_num(aavg, 0)} MB**\nmin {fmt_num(amin, 0)} MB"),
+         "inline": True},
+        {"name": "⏱️ Uptime", "value": f_uptime(s), "inline": True},
+        {"name": "🌐 IP Lab", "value": f"`{s.get('ip') or 'Offline'}`", "inline": True},
+    ]
+    if events:
+        lines = [f"{dts(e['t'], 't')} {e.get('m', '')}" for e in events[-6:]]
+        fields.append({"name": t("🗒️ Ocorrências", "🗒️ Events"), "value": "\n".join(lines), "inline": False})
+    fields.append({"name": t("📈 Tendência do período", "📈 Trend over the period"), "value": trend_block(cfg, rows), "inline": False})
+    embed = {"title": title, "description": desc, "color": ORANGE if (alerts_n or sev) else GREEN,
+             "author": _author(cfg), "fields": fields, "footer": _footer(cfg), "timestamp": iso_utc(s["t"])}
+    thumb = _thumb(cfg, "1f9ef")
+    if thumb:
+        embed["thumbnail"] = thumb
+    if cfg.b("CHART"):
+        url = chart_url(rows, cfg)
+        if url:
+            embed["image"] = {"url": url}
+    return _wrap(ctx, [embed], build_components(ctx, state, s, muted), silent=True)
+
+
+# --------------------------------------------------------------------------- #
+# Painel web local (alvo dos botoes de link)
+# --------------------------------------------------------------------------- #
+
+CSS = """
+:root{color-scheme:dark;--bg:#14171a;--card:#1d2226;--line:#2d343a;--fg:#e6e9ec;--dim:#8b96a0;--ok:#2ecc71;--warn:#f1c40f;--bad:#e74c3c;--blue:#3498db}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}h1{font-size:20px;margin:0 0 4px}h3{margin:0 0 6px;font-size:13px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.dim{color:var(--dim)}.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}.big{font-size:28px;font-weight:700}
+.btn{display:inline-block;background:var(--card);border:1px solid var(--line);color:var(--fg);padding:8px 12px;border-radius:8px;text-decoration:none}
+.btn:hover{border-color:var(--blue)}.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600}
+.s0{background:#1d3a2a;color:var(--ok)}.s1{background:#3d3716;color:var(--warn)}.s2{background:#44201c;color:var(--bad)}
+.meter{height:8px;background:#2a3036;border-radius:4px;overflow:hidden;margin-top:6px}.meter>i{display:block;height:100%;background:var(--ok)}
+.meter.w>i{background:var(--warn)}.meter.b>i{background:var(--bad)}table{width:100%;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{color:var(--dim);width:42%}.msg{background:#16303f;border:1px solid var(--blue);padding:8px 12px;border-radius:8px;margin:10px 0}
+svg{width:100%;height:auto;display:block}.chartgrid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+"""
+
+
+def svg_chart(rows, key, title, unit, color, lo=None, hi=None, nd=0, w=320, h=120):
+    pts = [(r["t"], r[key]) for r in rows if r.get(key) is not None]
+    head = f'<div class="card"><h3>{html.escape(title)}</h3>'
+    if len(pts) < 2:
+        return head + '<p class="dim">' + t("sem dados suficientes ainda", "not enough data yet") + '</p></div>'
+    t0, t1 = pts[0][0], pts[-1][0]
+    vals = [v for _, v in pts]
+    vmin = min(vals) if lo is None else lo
+    vmax = max(vals) if hi is None else hi
+    if vmax - vmin < 1e-9:
+        vmax = vmin + 1
+    pl, pr, pt_, pb = 38, 8, 8, 16
+
+    def X(t):
+        return pl + (t - t0) / float(t1 - t0 or 1) * (w - pl - pr)
+
+    def Y(v):
+        return pt_ + (1 - (clamp(v, vmin, vmax) - vmin) / (vmax - vmin)) * (h - pt_ - pb)
+    gaps = sorted(b[0] - a[0] for a, b in zip(pts, pts[1:]))
+    limit = max(180.0, 4 * gaps[len(gaps) // 2])
+    segs, cur = [], [pts[0]]
+    for a, b in zip(pts, pts[1:]):
+        if b[0] - a[0] > limit:
+            segs.append(cur)
+            cur = []
+        cur.append(b)
+    segs.append(cur)
+    paths = "".join(
+        f'<path d="M{" L".join(f"{X(t):.1f},{Y(v):.1f}" for t, v in seg)}" fill="none" stroke="{color}" '
+        f'stroke-width="2" stroke-linejoin="round"/>' for seg in segs if len(seg) > 1)
+    grid = "".join(f'<line x1="{pl}" x2="{w - pr}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="#2d343a" stroke-width="1"/>'
+                   for v in (vmin, (vmin + vmax) / 2, vmax))
+    labels = (f'<text x="{pl - 4}" y="{Y(vmax) + 4:.1f}" fill="#8b96a0" font-size="10" text-anchor="end">{vmax:.{nd}f}</text>'
+              f'<text x="{pl - 4}" y="{Y(vmin) + 4:.1f}" fill="#8b96a0" font-size="10" text-anchor="end">{vmin:.{nd}f}</text>')
+    last = vals[-1]
+    span = fmt_dur(t1 - t0)
+    svg = f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(title)}">{grid}{labels}{paths}</svg>'
+    foot = (f'<p class="dim" style="margin:4px 0 0">{t("agora", "now")} <b style="color:var(--fg)">{last:.{nd}f}{html.escape(unit)}</b> · '
+            f'{t("mín", "min")} {min(vals):.{nd}f} · {t("máx", "max")} {max(vals):.{nd}f} · {t("janela", "window")} {span}</p>')
+    return head + svg + foot + "</div>"
+
+
+def _meter(pct, warn=70, bad=90, low_is_bad=False):
+    """Barra de nivel. low_is_bad: bateria (quanto MENOR, pior); senao quanto maior, pior."""
+    if pct is None:
+        return '<div class="meter"><i style="width:0"></i></div>'
+    if low_is_bad:
+        cls = "b" if pct <= bad else "w" if pct <= warn else ""
+    else:
+        cls = "b" if pct >= bad else "w" if pct >= warn else ""
+    return f'<div class="meter {cls}"><i style="width:{clamp(pct, 0, 100):.0f}%"></i></div>'
+
+
+def render_dashboard(ctx, s, state, rows, tok, msg="", guest=False):
+    cfg = ctx.cfg
+    b = s.get("bat") or {}
+    sev = severity(state, s)
+    q = "k=" + urllib.parse.quote(tok, safe="")
+    muted_until = to_float(state.get("mute_until"), 0)
+    muted = muted_until > now()
+    temp, crit = b.get("temperature_c"), cfg.temp("TEMP_CRIT") or 60.0
+    cpu = s.get("cpu_pct")
+    load, cores = s.get("load"), s.get("cores") or 1
+    cpu_show = cpu if cpu is not None else (min(100.0, load[0] / cores * 100) if load else None)
+
+    def card(title, big, sub, pct, warn=70, bad=90, low=False):
+        return (f'<div class="card"><h3>{title}</h3><div class="big">{big}</div>'
+                f'<div class="dim">{sub}</div>{_meter(pct, warn, bad, low)}</div>')
+    cards = "".join([
+        card(t("🔋 Bateria", "🔋 Battery"), f"{b.get('percent', '—')}%", html.escape(b.get("status") or t("sem leitura", "no reading")),
+             b.get("percent"), cfg.i("BAT_LOW") * 2, cfg.i("BAT_LOW"), True),
+        card(t("🌡️ Temperatura", "🌡️ Temperature"), f"{fmt_num(temp, 1)}°C",
+             t(f"aviso {cfg.temp('TEMP_WARN'):g} · crítico {crit:g}", f"warning {cfg.temp('TEMP_WARN'):g} · critical {crit:g}"),
+             None if temp is None else temp / crit * 100, 75, 95),
+        card("⚙️ CPU", f"{fmt_num(cpu_show, 0)}%", f"load {' '.join(f'{x:.2f}' for x in load) if load else '—'}", cpu_show, 70, 90),
+        card("🧠 RAM", f"{fmt_num(s.get('mem_used_pct'), 0)}%",
+             t(f"{fmt_num(s.get('mem_avail_mb'), 0)} MB livres", f"{fmt_num(s.get('mem_avail_mb'), 0)} MB free"),
+             s.get("mem_used_pct"), 75, 92),
+        card(t("💾 Disco", "💾 Disk"), f"{fmt_num(s.get('disk_pct'), 0)}%",
+             f"{fmt_num(s.get('disk_used_gb'), 1)}/{fmt_num(s.get('disk_total_gb'), 1)} GB", s.get("disk_pct"), 85, 95),
+    ])
+    pw = power_w(b)
+    info = [
+        (t("Energia", "Power"), f"{fmt_num(pw, 2)} W · {fmt_num(b.get('current_ma'), 0)} mA · {fmt_num(b.get('voltage_v'), 2)} V"),
+        (t("Autonomia / carga", "Runtime / charge"), html.escape(str(b.get("eta") or "—"))),
+        (t("Saúde", "Health"), html.escape(t(
+            f"{b.get('health') or '—'} · {fmt_num(b.get('capacity_health_pct'), 0)}% da capacidade · ciclos {b.get('cycles') or 'N/D'}",
+            f"{b.get('health') or '—'} · {fmt_num(b.get('capacity_health_pct'), 0)}% of capacity · cycles {b.get('cycles') or 'N/A'}"))),
+        ("CPU", t(f"{fmt_num(s.get('cpu_mhz'), 0)} MHz (máx {fmt_num(s.get('cpu_mhz_max'), 0)}) · SoC {fmt_num(s.get('cpu_temp'), 1)}°C",
+                  f"{fmt_num(s.get('cpu_mhz'), 0)} MHz (max {fmt_num(s.get('cpu_mhz_max'), 0)}) · SoC {fmt_num(s.get('cpu_temp'), 1)}°C")),
+        (t("Rede", "Network"), f"{html.escape(str(s.get('ip') or 'offline'))} ({html.escape(str(s.get('iface') or '—'))}) · "
+                 f"↓ {fmt_rate(s.get('rx_bps'))} ↑ {fmt_rate(s.get('tx_bps'))}"),
+        ("Uptime", fmt_dur(s["uptime_s"]) if s.get("uptime_s") is not None else "—"),
+        (t("Fonte dos dados", "Data source"),
+         html.escape(f"battery via {b.get('method', '—')}" if b else (s.get("bat_err") or t("sem leitura", "no reading")))),
+    ]
+    info_html = "".join(f"<tr><td>{k}</td><td>{v}</td></tr>" for k, v in info)
+    act = active_alerts(state)
+    alerts_html = "".join(
+        f"<li>{html.escape(ALERT_LABEL.get(k, k))} — <b>{LEVEL_WORD.get(l, l)}</b></li>" for k, l in act) or "<li>" + t("Nenhum 🎉", "None 🎉") + "</li>"
+    ev_html = "".join(f"<li class='dim'>{time.strftime(t('%d/%m %H:%M', '%m/%d %H:%M'), time.localtime(e['t']))} — {html.escape(str(e.get('m', '')))}</li>"
+                      for e in reversed(state["events"][-8:])) or "<li class='dim'>" + t("sem eventos", "no events") + "</li>"
+    charts = "".join([
+        svg_chart(rows, "p", t("Bateria (%)", "Battery (%)"), "%", "#2ecc71", 0, 100),
+        svg_chart(rows, "T", t("Temperatura bateria (°C)", "Battery temperature (°C)"), "°C", "#e74c3c", None, None, 1),
+        svg_chart(rows, "u", "CPU (%)", "%", "#3498db", 0, 100),
+        svg_chart(rows, "l", "Load (1 min)", "", "#9b59b6", 0, None, 2),
+        svg_chart(rows, "a", t("RAM disponível (MB)", "Available RAM (MB)"), " MB", "#f1c40f", 0, None),
+        svg_chart(rows, "i", t("Corrente (mA)", "Current (mA)"), " mA", "#e67e22", None, None),
+    ])
+    btn = lambda label, path: f'<a class="btn" href="{path}{"&" if "?" in path else "?"}{q}">{label}</a>'  # noqa: E731
+    mute_btns = (btn(t("🔔 Reativar alertas", "🔔 Unmute alerts"), "/unmute") if muted else btn(t("🔕 Silenciar 1h", "🔕 Mute 1h"), "/mute?m=60") + btn("🔕 6h", "/mute?m=360"))
+    if guest:  # acesso remoto: so olhar
+        actions = btn("📈 JSON", "/api/status") + btn(t("🗂️ Histórico JSON", "🗂️ History JSON"), "/api/history?hours=6")
+        msg = msg or t("👀 Modo somente leitura (acesso remoto)", "👀 Read-only mode (remote access)")
+    else:
+        actions = (btn(t("🔄 Atualizar agora", "🔄 Refresh now"), "/refresh")
+                   + (btn(t("📤 Raio-X no Discord", "📤 X-Ray on Discord"), "/status") if cfg.b("RAIOX") else "")
+                   + mute_btns + btn("📈 JSON", "/api/status") + btn(t("🗂️ Histórico JSON", "🗂️ History JSON"), "/api/history?hours=6"))
+    qp = quip(cfg, state, s)
+    banner = (f'<div class="msg">{html.escape(msg)}</div>' if msg else "") + \
+        (f'<div class="dim"><i>{html.escape(qp)}</i></div>' if qp else "")
+    mute_txt = (t(" · 🔕 silenciado até ", " · 🔕 muted until ") + time.strftime("%H:%M", time.localtime(muted_until))) if muted else ""
+    sev_txt = [t("tudo certo", "all good"), t("atenção", "attention"), t("crítico", "critical")][sev]
+    return f"""<!doctype html><html lang="{t('pt-BR', 'en')}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(cfg.s('LABEL'))} — labpulse</title>
+<meta http-equiv="refresh" content="30;url=/?{q}"><style>{CSS}</style></head><body><main>
+<h1>{SEV_ICON[sev]} {html.escape(cfg.s('LABEL'))} <span class="pill s{sev}">{sev_txt}</span></h1>
+<div class="dim">{html.escape(cfg.s('DEVICE'))} · {html.escape(cfg.s('SOC'))} · {t('atualizado', 'updated')} {time.strftime('%H:%M:%S', time.localtime(s['t']))}{mute_txt}</div>
+{banner}<div class="row">{actions}</div>
+<div class="grid">{cards}</div>
+<div class="row"></div><div class="grid"><div class="card"><h3>{t('Detalhes', 'Details')}</h3><table>{info_html}</table></div>
+<div class="card"><h3>{t('🚨 Alertas ativos', '🚨 Active alerts')}</h3><ul>{alerts_html}</ul><h3>{t('🗒️ Eventos recentes', '🗒️ Recent events')}</h3><ul>{ev_html}</ul></div></div>
+<div class="row"></div><div class="chartgrid">{charts}</div>
+<p class="dim">labpulse v{VERSION} · {t('página renova a cada 30 s', 'page refreshes every 30 s')}</p></main></body></html>"""
+
+
+def sample_json(ctx, s, state):
+    return {"time": int(s["t"]), "sample": s, "severity": severity(state, s),
+            "alerts": {k: l for k, l in active_alerts(state)},
+            "mute_until": state.get("mute_until", 0), "version": VERSION}
+
+
+def make_handler(ctx):
+    cfg = ctx.cfg
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = f"labpulse/{VERSION}"
+        timeout = 10
+
+        def log_message(self, fmt, *args):
+            log("http " + (fmt % args), debug=True)
+
+        def _send(self, code, body, ctype="text/html; charset=utf-8", headers=None):
+            data = body.encode("utf-8") if isinstance(body, str) else body
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _redirect(self, msg):
+            loc = "/?" + urllib.parse.urlencode({"k": ctx.token, "msg": msg})
+            self._send(303, "", headers={"Location": loc})
+
+        def do_GET(self):  # noqa: N802
+            try:
+                self._route()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as exc:  # noqa: BLE001 - erro de uma requisicao nao derruba o monitor
+                log(t(f"erro no painel web: {exc!r}", f"web panel error: {exc!r}"))
+                with contextlib.suppress(Exception):
+                    self._send(500, t("erro interno", "internal error"), "text/plain; charset=utf-8")
+
+        def _route(self):
+            parts = urllib.parse.urlsplit(self.path)
+            q = urllib.parse.parse_qs(parts.query)
+            path = parts.path
+            if path == "/health":
+                return self._send(200, "ok", "text/plain; charset=utf-8")
+            given = (q.get("k") or [""])[0].encode("utf-8")
+            owner = bool(ctx.token) and hmac.compare_digest(given, str(ctx.token).encode("utf-8"))
+            guest_tok = str(getattr(ctx, "guest", "") or "")
+            guest = (not owner) and bool(guest_tok) and hmac.compare_digest(given, guest_tok.encode("utf-8"))
+            if not (owner or guest):
+                return self._send(403, "forbidden", "text/plain; charset=utf-8")
+            if guest and path not in ("/", "/api/status", "/api/history"):
+                return self._send(403, t("acesso somente leitura (convidado)", "read-only access (guest)"), "text/plain; charset=utf-8")
+            if path == "/status" and not cfg.b("RAIOX"):
+                return self._send(403, t("Raio-X desativado (RAIOX=0 no labpulse.conf)", "X-Ray disabled (RAIOX=0 in labpulse.conf)"), "text/plain; charset=utf-8")
+            if path in ("/refresh", "/status"):
+                gap = 10 if path == "/status" else 3
+                if now() - getattr(ctx, "last_action", 0) < gap:
+                    return self._redirect(t("Calma: aguarde alguns segundos entre ações.", "Easy there: wait a few seconds between actions."))
+                ctx.last_action = now()
+                res = run_cycle(ctx, force_panel=True, post_status=(path == "/status"))
+                return self._redirect(res.get("message", t("Atualizado.", "Updated.")))
+            if path in ("/mute", "/unmute"):
+                minutes = clamp(to_int((q.get("m") or ["60"])[0], 60), 1, 7 * 24 * 60) if path == "/mute" else 0
+                set_mute(ctx, minutes)
+                run_cycle(ctx, force_panel=True, skip_alerts=True)
+                return self._redirect(t(f"Alertas silenciados por {minutes} min.", f"Alerts muted for {minutes} min.") if minutes
+                              else t("Alertas reativados.", "Alerts unmuted."))
+            snap = ensure_snapshot(ctx)
+            s, state = snap["s"], snap["state"]
+            if path == "/":
+                rows = ctx.store.read_history(since=s["t"] - 6 * 3600)
+                return self._send(200, render_dashboard(ctx, s, state, rows, guest_tok if guest else ctx.token,
+                                                        (q.get("msg") or [""])[0][:200], guest=guest))
+            if path == "/api/status":
+                return self._send(200, json.dumps(sample_json(ctx, s, state), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            if path == "/api/history":
+                hours = clamp(to_float((q.get("hours") or ["6"])[0], 6.0), 0.1, 72.0)
+                rows = ctx.store.read_history(since=now() - hours * 3600)
+                return self._send(200, json.dumps({"hours": hours, "points": rows}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            return self._send(404, t("não encontrado", "not found"), "text/plain; charset=utf-8")
+
+    return Handler
+
+
+def ensure_snapshot(ctx):
+    """Ultima amostra do ciclo; se ainda nao existe (ou esta velha), roda um ciclo."""
+    snap = getattr(ctx, "snap", None)
+    max_age = max(2 * ctx.cfg.i("INTERVAL"), 90)
+    if not snap or now() - snap["s"]["t"] > max_age:
+        run_cycle(ctx, skip_alerts=False)
+        snap = getattr(ctx, "snap", None)
+    if not snap:
+        raise RuntimeError(t("sem amostra disponível", "no sample available"))
+    return snap
+
+
+def start_server(ctx):
+    host, port = ctx.cfg.s("SERVE_HOST") or "0.0.0.0", ctx.cfg.i("SERVE_PORT")
+
+    class Server(http.server.ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+        def handle_error(self, request, client_address):
+            # cliente que some no meio (celular dormindo, aba fechada) nao e erro: sem traceback
+            exc = sys.exc_info()[1]
+            if isinstance(exc, (ConnectionError, TimeoutError, BrokenPipeError)):
+                log(t(f"http: {client_address[0]} desconectou ({type(exc).__name__})", f"http: {client_address[0]} disconnected ({type(exc).__name__})"), debug=True)
+            else:
+                log(t(f"http: erro com {client_address[0]}: {exc!r}", f"http: error with {client_address[0]}: {exc!r}"))
+
+        def server_bind(self):
+            # o HTTPServer padrao chama socket.getfqdn() (DNS reverso) e pode travar por segundos sem internet
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+    try:
+        httpd = Server((host, port), make_handler(ctx))
+    except OSError as exc:
+        log(t(f"painel web desativado: não consegui abrir {host}:{port} ({exc})", f"web panel disabled: could not open {host}:{port} ({exc})"))
+        return None
+    threading.Thread(target=httpd.serve_forever, daemon=True, name="labpulse-http").start()
+    ctx.serving = True
+    return httpd
+
+
+# --------------------------------------------------------------------------- #
+# Ciclo principal
+# --------------------------------------------------------------------------- #
+
+
+def set_mute(ctx, minutes):
+    """Silencia (minutes > 0) ou reativa (0) os alertas."""
+    with ctx.store.lock():
+        state = ctx.store.load_state()
+        state["mute_until"] = now() + minutes * 60 if minutes > 0 else 0
+        if not ctx.dry:
+            ctx.store.save_state(state)
+    return state["mute_until"]
+
+
+def update_panel(ctx, state, s, force=False):
+    """Cria (1a vez) ou edita (depois) a mensagem do painel ao vivo. Nunca vai para a fila offline."""
+    cfg, dc = ctx.cfg, ctx.discord
+    if not cfg.b("PANEL") and not force:
+        return None
+    panel = state["panel"]
+    # tolerancia de 2 s: o jitter do ciclo nao pode empurrar a edicao para o ciclo seguinte
+    if not force and s["t"] - to_float(panel.get("last_update"), 0) < cfg.i("PANEL_INTERVAL") - 2:
+        return None
+    payload = payload_panel(ctx, state, s, "panel")
+    mid = panel.get("message_id")
+    res = None
+    if mid:
+        res = dc.edit(mid, edit_payload(payload, bool(payload.get("components"))))
+        if res.status == 404:  # alguem apagou a mensagem: recria
+            panel.pop("message_id", None)
+            mid = None
+        elif not res.ok:
+            log(t(f"painel: edição falhou ({res.error})", f"panel: edit failed ({res.error})"))
+            return res
+    if not mid:
+        res = dc.post(payload, wait=True, spool=False)
+        if res.ok and isinstance(res.data, dict) and res.data.get("id"):
+            panel["message_id"] = str(res.data["id"])
+        elif not res.ok:
+            log(t(f"painel: envio falhou ({res.error})", f"panel: send failed ({res.error})"))
+    if res is not None and res.ok:
+        panel["last_update"] = s["t"]
+    return res
+
+
+def maybe_report(ctx, state, s, force=False):
+    cfg, dc = ctx.cfg, ctx.discord
+    interval, last = cfg.i("REPORT_INTERVAL"), to_float(state.get("last_report"), 0)
+    if not force:
+        if interval <= 0:
+            return None
+        if last <= 0:  # primeira execucao: comeca a contar agora (o painel ja aparece de imediato)
+            state["last_report"] = s["t"]
+            return None
+        if s["t"] - last < interval:
+            return None
+    since = last if last > 0 else s["t"] - max(interval, 3600)
+    rows = ctx.store.read_history(since=since)
+    res = dc.post(payload_report(ctx, state, s, rows, since), spool=True)
+    if res:
+        state["last_report"] = s["t"]
+        log_event(state, s["t"], "report", t("Check-up periódico", "Periodic check-up"))
+    else:
+        log(t(f"check-up não enviado: {res.error}", f"check-up not sent: {res.error}"))
+    return res
+
+
+def run_cycle(ctx, force_panel=False, post_status=False, report_now=False, skip_alerts=False):
+    """Um ciclo completo: coleta -> historico -> alertas -> painel -> check-up -> fila offline.
+
+    Devolve um dict com 'ok', 'message' e os dados do ciclo. Nunca levanta por falha de rede.
+    """
+    cfg, store, dc = ctx.cfg, ctx.store, ctx.discord
+    try:
+        with store.lock():
+            state = store.load_state()
+            dc.state = state
+            if cfg.s("TOKEN") == "" and not state.get("token"):
+                get_token(ctx, state)
+            s = build_sample(cfg, state)
+            if s["bat"] is None:
+                state["fails"] = to_int(state.get("fails"), 0) + 1
+                log(t(f"leitura da bateria falhou ({state['fails']}x): {s['bat_err']}", f"battery reading failed ({state['fails']}x): {s['bat_err']}"), debug=True)
+            else:
+                state["fails"] = 0
+            if not ctx.dry:
+                store.append_history(history_point(s), cfg.i("HISTORY_MAX"))
+            muted = to_float(state.get("mute_until"), 0) > s["t"]
+            out = {"ok": True, "message": t("Painel atualizado.", "Panel updated."), "sent": 0, "failed": 0, "s": s}
+
+            dc.flush_spool()
+            notices = [] if skip_alerts else evaluate(cfg, state, s, muted)
+            for notice in notices:
+                res = dc.post(payload_notice(ctx, state, s, notice), spool=True)
+                if res:
+                    commit_notice(state, notice, s["t"])
+                    out["sent"] += 1
+                else:
+                    out["failed"] += 1
+                    log(t(f"alerta '{notice['title']}' não enviado: {res.error}", f"alert '{notice['title']}' not sent: {res.error}"))
+            if post_status:
+                res = dc.post(payload_panel(ctx, state, s, "status"), spool=False)
+                out["message"] = t("Raio-X enviado ao Discord.", "X-Ray sent to Discord.") if res.ok else \
+                    t(f"Falha ao enviar o Raio-X: {res.error}", f"Failed to send the X-Ray: {res.error}")
+                out["ok"] = bool(res.ok)
+            res = update_panel(ctx, state, s, force=force_panel)
+            if force_panel and not post_status:
+                out["ok"] = bool(res is not None and res.ok)
+                out["message"] = t("Painel atualizado no Discord.", "Panel updated on Discord.") if out["ok"] else \
+                    t(f"Não consegui atualizar o painel: {res.error if res is not None else 'painel desativado'}",
+                      f"Could not update the panel: {res.error if res is not None else 'panel disabled'}")
+            maybe_report(ctx, state, s, force=report_now)
+
+            state["last_cycle"] = s["t"]
+            if not ctx.dry:
+                store.save_state(state)
+            ctx.snap = {"s": s, "state": json.loads(json.dumps(state))}
+            ctx.token = cfg.s("TOKEN") or state.get("token", "")
+            ctx.guest = cfg.s("GUEST_TOKEN") or state.get("guest", "")
+            out["state"] = state
+            return out
+    except TimeoutError as exc:
+        log(t(f"ciclo ignorado: {exc}", f"cycle skipped: {exc}"))
+        return {"ok": False, "message": str(exc), "sent": 0, "failed": 0}
+
+
+# --------------------------------------------------------------------------- #
+# Comandos
+# --------------------------------------------------------------------------- #
+
+
+def need_webhook(ctx):
+    if ctx.dry:
+        return
+    problems = [p for p in ctx.cfg.problems() if p.startswith("WEBHOOK")]
+    if problems:
+        die(problems[0], 2)
+
+
+def cmd_once(ctx, args):
+    need_webhook(ctx)
+    out = run_cycle(ctx, report_now=getattr(args, "report", False))
+    s = out.get("s")
+    return 0 if out["ok"] and (s is None or s.get("bat") is not None) else 1
+
+
+def cmd_status(ctx, args):
+    if not ctx.cfg.b("RAIOX"):
+        print(t("Raio-X desativado (RAIOX=0 no labpulse.conf). Use `labpulse show` para ver a telemetria no terminal.",
+              "X-Ray disabled (RAIOX=0 in labpulse.conf). Use `labpulse show` to see the telemetry in the terminal."))
+        return 1
+    need_webhook(ctx)
+    out = run_cycle(ctx, post_status=True)
+    print(out["message"])
+    return 0 if out["ok"] else 1
+
+
+def cmd_panel(ctx, args):
+    need_webhook(ctx)
+    out = run_cycle(ctx, force_panel=True)
+    print(out["message"])
+    return 0 if out["ok"] else 1
+
+
+def acquire_daemon_lock(store):
+    if fcntl is None:
+        return None
+    fh = open(os.path.join(store.home, "daemon.lock"), "a+")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        die(t("já existe um daemon do labpulse rodando (travou em daemon.lock)", "a labpulse daemon is already running (locked on daemon.lock)"), 3)
+    return fh
+
+
+def cmd_daemon(ctx, args):
+    import signal
+    import traceback
+    cfg = ctx.cfg
+    need_webhook(ctx)
+    for p in cfg.problems():
+        log(t(f"atenção: {p}", f"warning: {p}"))
+    lock_fh = acquire_daemon_lock(ctx.store)  # noqa: F841 - mantido aberto ate o processo sair
+    interval = max(5, args.interval or cfg.i("INTERVAL"))
+    with ctx.store.lock():
+        state = ctx.store.load_state()
+        ctx.token = get_token(ctx, state)
+        ctx.guest = get_guest(ctx, state)
+        if not ctx.dry:
+            ctx.store.save_state(state)
+    httpd = start_server(ctx) if (cfg.b("SERVE") and not args.no_serve) else None
+    where = t(f"porta {cfg.i('SERVE_PORT')}", f"port {cfg.i('SERVE_PORT')}") if httpd else t("desligado", "off")
+    log(t(f"daemon iniciado: coleta a cada {interval}s, painel no Discord a cada {fmt_dur(cfg.i('PANEL_INTERVAL'))}, "
+          f"painel web {where}",
+          f"daemon started: sampling every {interval}s, Discord panel every {fmt_dur(cfg.i('PANEL_INTERVAL'))}, "
+          f"web panel {where}"))
+    if httpd and remote_base(cfg):
+        log(t(f"acesso remoto (Tailscale, somente leitura): {remote_base(cfg)} — rode `labpulse link` para ver o link",
+              f"remote access (Tailscale, read-only): {remote_base(cfg)} — run `labpulse link` to see the link"))
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    while not stop.is_set():
+        started = time.time()
+        try:
+            run_cycle(ctx)
+        except Exception as exc:  # noqa: BLE001 - o daemon nunca morre por um ciclo ruim
+            log(t(f"erro no ciclo: {exc!r}", f"cycle error: {exc!r}"))
+            log(traceback.format_exc(), debug=True)
+        stop.wait(max(1.0, interval - (time.time() - started)))
+    log(t("encerrando...", "shutting down..."))
+    if httpd:
+        httpd.shutdown()
+    return 0
+
+
+def fmt_sample_text(cfg, s):
+    txt = gauges(cfg, s).strip("`\n")
+    b = s.get("bat") or {}
+    lines = [f"== {cfg.s('LABEL')} • {cfg.s('DEVICE')} ==", txt, ""]
+    lines.append(t("Energia : ", "Power   : ") + " | ".join(f_energy(s).replace("**", "").split("\n")))
+    lines.append(t("Saúde   : ", "Health  : ") + " | ".join(f_health(s).replace("**", "").split("\n")))
+    lines.append("CPU     : " + " | ".join(f_cpu(s).split("\n")))
+    lines.append(t("Rede    : ", "Network : ") + " | ".join(f_net(s).replace("`", "").replace("**", "").split("\n")))
+    if s.get("bat_err"):
+        lines.append(t("Aviso   : ", "Warning : ") + s["bat_err"])
+    if s.get("uptime_s") is not None:
+        lines.append(f"Uptime  : {fmt_dur(s['uptime_s'])}")
+    if not b:
+        lines.append(t("(sem dados do battery)", "(no data from battery)"))
+    return "\n".join(lines)
+
+
+def cmd_show(ctx, args):
+    cfg, store = ctx.cfg, ctx.store
+    with store.lock():
+        state = store.load_state()
+        s = build_sample(cfg, state)  # so leitura: nao grava estado nem historico (CPU% prime sozinho)
+    if args.json:
+        print(json.dumps(sample_json(ctx, s, state), ensure_ascii=False, indent=2))
+    else:
+        print(fmt_sample_text(cfg, s))
+    return 0 if s.get("bat") is not None else 1
+
+
+def cmd_history(ctx, args):
+    rows = ctx.store.read_history(limit=args.n)
+    if not rows:
+        print(t("histórico vazio (rode `labpulse once` ou `labpulse daemon`)", "history is empty (run `labpulse once` or `labpulse daemon`)"))
+        return 0
+    print(f"{t('hora', 'time'):<9}{'bat%':>5}{'C':>2}{'temp':>7}{'cpu%':>6}{'load':>6}{'ramMB':>7}")
+    for r in rows:
+        def g(k, fmt):
+            return fmt % r[k] if r.get(k) is not None else "—"
+        print(f"{time.strftime('%H:%M:%S', time.localtime(r['t'])):<9}{g('p', '%d'):>5}"
+              f"{'⚡' if r.get('c') else ' ':>2}{g('T', '%.1f'):>7}{g('u', '%.0f'):>6}{g('l', '%.2f'):>6}{g('a', '%.0f'):>7}")
+    print("bat  " + spark([r.get("p") for r in rows], 40, 0, 100))
+    print("temp " + spark([r.get("T") for r in rows], 40))
+    return 0
+
+
+def cmd_mute(ctx, args):
+    until = set_mute(ctx, args.minutes)
+    print(t(f"Alertas silenciados até {time.strftime('%H:%M', time.localtime(until))}.",
+            f"Alerts muted until {time.strftime('%H:%M', time.localtime(until))}."))
+    return 0
+
+
+def cmd_unmute(ctx, args):
+    set_mute(ctx, 0)
+    print(t("Alertas reativados.", "Alerts unmuted."))
+    return 0
+
+
+def cmd_config(ctx, args):
+    cfg = ctx.cfg
+    print(t(f"# arquivo: {cfg.path} ({'existe' if cfg.exists else 'não existe'})",
+            f"# file   : {cfg.path} ({'exists' if cfg.exists else 'does not exist'})"))
+    print(t(f"# dados  : {ctx.store.home}", f"# data   : {ctx.store.home}"))
+    for key, _d, _c in CONFIG_SPEC:
+        val = cfg.s(key)
+        if key == "WEBHOOK_URL":
+            val = mask_url(val)
+        elif key in ("TOKEN", "GUEST_TOKEN") and val:
+            val = "***"
+        print(f"{key}={val}")
+    for p in cfg.problems():
+        print(t(f"# PROBLEMA: {p}", f"# PROBLEM: {p}"))
+    return 0
+
+
+def cmd_setup(ctx, args):
+    cfg = ctx.cfg
+    url = args.webhook
+    if not url:
+        if not sys.stdin.isatty():
+            die(t("rode `labpulse setup` num terminal, ou use --webhook URL", "run `labpulse setup` in a terminal, or use --webhook URL"), 2)
+        print(t("Crie um webhook no Discord: Configurações do canal > Integrações > Webhooks > Novo webhook > Copiar URL.", "Create a webhook on Discord: Channel Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL."))
+        while True:
+            url = input(t("URL do webhook: ", "Webhook URL: ")).strip()
+            if parse_webhook(url, cfg.allow_any_url):
+                break
+            print(t("URL inválida. Formato: https://discord.com/api/webhooks/ID/TOKEN", "Invalid URL. Format: https://discord.com/api/webhooks/ID/TOKEN"))
+        if args.mention is None:
+            args.mention = input(t("Quem marcar nos alertas críticos (ex.: <@123456789>, @here; vazio = ninguém): ", "Who to ping on critical alerts (e.g. <@123456789>, @here; empty = nobody): ")).strip()
+    elif not parse_webhook(url, cfg.allow_any_url):
+        die(t("URL do webhook inválida (esperado https://discord.com/api/webhooks/ID/TOKEN)", "Invalid webhook URL (expected https://discord.com/api/webhooks/ID/TOKEN)"), 2)
+    over = {"WEBHOOK_URL": url}
+    if args.mention is not None:
+        over["MENTION"] = args.mention
+    atomic_write(cfg.path, cfg.render(over), 0o600)
+    os.chmod(cfg.path, 0o600)
+    print(t(f"Configuração salva em {cfg.path} (permissão 600).", f"Configuration saved to {cfg.path} (permission 600)."))
+    print(t("Próximos passos: `labpulse test` para validar e `labpulse daemon` para rodar.", "Next steps: `labpulse test` to validate and `labpulse daemon` to run."))
+    return 0
+
+
+def cmd_link(ctx, args):
+    """Mostra os links do painel web: o do dono e o SOMENTE LEITURA para o amigo (Tailscale)."""
+    cfg = ctx.cfg
+    port = cfg.i("SERVE_PORT")
+    with ctx.store.lock():
+        state = ctx.store.load_state()
+        tok, guest = get_token(ctx, state), get_guest(ctx, state)
+        if not ctx.dry:
+            ctx.store.save_state(state)
+    ip = local_ip(cfg, state)
+    local = cfg.s("PUBLIC_URL").rstrip("/") or (f"http://{ip}:{port}" if ip else "")
+    rb = remote_base(cfg)
+    if not args.guest:
+        print(t("Painel local (SEU, com todos os botões — não compartilhe):", "Local panel (YOURS, with all the buttons — do not share):"))
+        print(f"  {local}/?k={urllib.parse.quote(tok, safe='')}" if local else t("  (sem IP local detectado)", "  (no local IP detected)"))
+        print()
+    print(t("Acesso remoto via Tailscale (SOMENTE LEITURA — pode mandar para o seu amigo):", "Remote access via Tailscale (READ-ONLY — safe to send to your friend):"))
+    if rb:
+        print(f"  {rb}/?k={urllib.parse.quote(guest, safe='')}")
+    else:
+        print(t("  desligado: defina TAILSCALE_IP no labpulse.conf (ex.: TAILSCALE_IP=100.x.y.z)", "  off: set TAILSCALE_IP in labpulse.conf (e.g. TAILSCALE_IP=100.x.y.z)"))
+    if rb and not args.guest:
+        print()
+        print(t("Para o amigo abrir: ele precisa estar na sua tailnet (ou ter o aparelho compartilhado com ele no", "For your friend to open it: they must be on your tailnet (or have the device shared with them in the"))
+        print(t("painel do Tailscale) e o ACL liberar a porta", "Tailscale admin panel) and the ACL must allow port"), port,
+              t("— o Tailscale já criptografa o tráfego.", "— Tailscale already encrypts the traffic."))
+    return 0
+
+
+def cmd_test(ctx, args):
+    cfg, store = ctx.cfg, ctx.store
+    bad = 0
+
+    def line(ok, text):
+        nonlocal bad
+        bad += 0 if ok else 1
+        print(("✅ " if ok else "❌ ") + text)
+    print(t(f"labpulse v{VERSION} — diagnóstico", f"labpulse v{VERSION} — diagnostics"))
+    for p in cfg.problems():
+        line(False, p)
+    if not cfg.problems():
+        line(True, t(f"configuração ok ({mask_url(cfg.s('WEBHOOK_URL'))})", f"configuration ok ({mask_url(cfg.s('WEBHOOK_URL'))})"))
+    try:
+        mod = load_battery(cfg)
+        line(True, t(f"battery carregado: {_BATTERY['path']}", f"battery loaded: {_BATTERY['path']}"))
+    except DependencyError as exc:
+        mod = None
+        line(False, f"battery: {exc}")
+    with store.lock():
+        state = store.load_state()
+        dc = ctx.discord
+        dc.state = state
+        if mod:
+            d, err = read_battery(cfg, state)
+            line(d is not None, t("leitura da bateria: ", "battery reading: ")
+                 + (f"{d['percent']}% {d['temperature_c']}°C via {d['method']}" if d else str(err)))
+        files = read_files(cfg, state, ["/proc/loadavg", "/proc/meminfo"])
+        line(bool(files), t("leitura de /proc: ", "reading /proc: ")
+             + ("ok" if files else t("falhou (tente ROOT=auto com su liberado no Magisk)",
+                                     "failed (try ROOT=auto with su granted in Magisk)")))
+        s = collect_system(cfg, state)
+        s["bat"], s["bat_err"] = (d, None) if mod and d else (None, t("sem battery", "no battery"))
+        urls = panel_urls(ctx, state, s)
+        print(("✅ " if urls else "ℹ️  ") + (t("botões ativos → ", "buttons active → ") + (urls.get("home") or urls["remote"]).split("?")[0] if urls else
+              t("botões desligados (o painel web só existe com `labpulse daemon` rodando)",
+                "buttons off (the web panel only exists while `labpulse daemon` is running)")))
+        w_on, w_off = t("ligado", "on"), t("desligado", "off")
+        print("ℹ️  " + t("Raio-X", "X-Ray") + f": {w_on if cfg.b('RAIOX') else t('desativado (RAIOX=0)', 'disabled (RAIOX=0)')} · "
+              + t("modo engraçado", "funny mode") + f": {w_on if cfg.b('FUNNY') else w_off} · "
+              + t("acesso remoto", "remote access") + f": {remote_base(cfg) or w_off}")
+        if not cfg.problems() or ctx.dry:
+            embed = {"title": t("✅ labpulse — teste de conexão", "✅ labpulse — connection test"), "color": GREEN,
+                     "description": tone(cfg, t("Se você está lendo isto, o webhook funciona.",
+                                                "If you are reading this, the webhook works."),
+                                         t("Se você está lendo isto, o webhook funciona. Uhuuul! 🎉",
+                                           "If you are reading this, the webhook works. Woohoo! 🎉"))
+                     + t(f"\nVersão `{VERSION}`.", f"\nVersion `{VERSION}`."),
+                     "footer": _footer(cfg), "timestamp": iso_utc()}
+            res = dc.post(_wrap(ctx, [embed], build_components(ctx, state, s, False)), spool=False)
+            line(bool(res.ok), t("mensagem de teste enviada", "test message sent") if res.ok
+                 else t(f"envio falhou: {res.error}", f"send failed: {res.error}"))
+        print(t(f"ℹ️  fila offline: {dc.spool_size()} mensagem(ns)", f"ℹ️  offline queue: {dc.spool_size()} message(s)"))
+        if not ctx.dry:
+            store.save_state(state)
+    return 1 if bad else 0
+
+
+HELP_EPILOG = t("""\
+O que ele faz
+  * Painel ao vivo: UMA mensagem no Discord que é editada a cada ciclo
+    (bateria, temperatura, CPU, RAM, disco, rede, tendência em sparklines).
+  * Alertas com histerese (sem spam), lembrete, "normalizado" e silenciar.
+  * Check-up periódico com estatística do período (padrão: 2 h).
+  * Botões de LINK nas mensagens, apontando para o painel web local
+    (webhook comum do Discord não aceita botão com callback).
+  * Entrega robusta: respeita 429, retenta, guarda na fila (spool) se a rede cair.
+
+Uso rápido
+  labpulse setup            assistente (cria ~/.config/labpulse/labpulse.conf)
+  labpulse test             valida tudo e manda uma mensagem de teste
+  labpulse daemon           loop contínuo + painel web (recomendado)
+  labpulse once             um ciclo (para cron / termux-job-scheduler)
+  labpulse status           Raio-X sob demanda no Discord (como no script antigo)
+  labpulse show             telemetria no terminal, sem enviar nada
+  labpulse link             links do painel web (o seu e o somente leitura do amigo via Tailscale)
+  labpulse mute 60          silencia alertas por 60 min   |  labpulse unmute
+  labpulse --dry-run once   imprime o JSON que seria enviado, sem rede
+
+Configuração: ~/.config/labpulse/labpulse.conf (KEY=VALUE) ou variáveis LABPULSE_<KEY>.
+Sem comando, roda `once` (um ciclo), como o script antigo.
+""", """\
+What it does
+  * Live panel: ONE Discord message that is edited on every cycle
+    (battery, temperature, CPU, RAM, disk, network, trend sparklines).
+  * Alerts with hysteresis (no spam), reminder, "back to normal" and mute.
+  * Periodic check-up with statistics for the period (default: 2 h).
+  * LINK buttons on the messages, pointing to the local web panel
+    (a plain Discord webhook does not accept buttons with callbacks).
+  * Robust delivery: honors 429, retries, queues (spool) if the network drops.
+
+Quick start
+  labpulse setup            wizard (creates ~/.config/labpulse/labpulse.conf)
+  labpulse test             validates everything and sends a test message
+  labpulse daemon           continuous loop + web panel (recommended)
+  labpulse once             one cycle (for cron / termux-job-scheduler)
+  labpulse status           on-demand X-Ray on Discord (like the old script)
+  labpulse show             telemetry in the terminal, sends nothing
+  labpulse link             web panel links (yours and the read-only one for your friend via Tailscale)
+  labpulse mute 60          mutes alerts for 60 min   |  labpulse unmute
+  labpulse --dry-run once   prints the JSON that would be sent, no network
+
+Configuration: ~/.config/labpulse/labpulse.conf (KEY=VALUE) or LABPULSE_<KEY> variables.
+With no command, it runs `once` (one cycle), like the old script.
+""")
+
+
+def build_parser():
+    def common(default):
+        c = argparse.ArgumentParser(add_help=False)
+        c.add_argument("--dry-run", action="store_true", default=default, help=t("imprime os payloads em vez de enviar (nada é gravado)",
+                                                                                         "print the payloads instead of sending (nothing is written)"))
+        c.add_argument("-v", "--verbose", action="store_true", default=default, help=t("logs detalhados em stderr", "verbose logs on stderr"))
+        c.add_argument("--home", default=default, help=t("pasta de config/dados (padrão ~/.config/labpulse)",
+                                                                  "config/data folder (default ~/.config/labpulse)"))
+        return c
+    # as opcoes valem antes OU depois do subcomando (nos subparsers o default e "suprimido")
+    p = argparse.ArgumentParser(prog=APP, description=t("Monitor do Unisoc Lab via webhook do Discord.", "Unisoc Lab monitor via Discord webhook."),
+                                formatter_class=argparse.RawDescriptionHelpFormatter, parents=[common(False)],
+                                epilog=HELP_EPILOG)
+    p.set_defaults(home=None)
+    p.add_argument("--version", action="version", version=f"{APP} {VERSION}")
+    p.add_argument("--lang", choices=("pt", "en"),
+                   help=t("idioma das mensagens (padrão: pt; ou HL_LANG=en)", "message language (default: pt; or HL_LANG=en)"))
+    sub = p.add_subparsers(dest="cmd")
+    kw = {"parents": [common(argparse.SUPPRESS)]}
+    s = sub.add_parser("once", aliases=["run"], help=t("um ciclo (para cron)", "one cycle (for cron)"), **kw)
+    s.add_argument("--report", action="store_true", help=t("força o check-up periódico agora", "forces the periodic check-up now"))
+    s = sub.add_parser("daemon", help=t("loop contínuo + painel web", "continuous loop + web panel"), **kw)
+    s.add_argument("-i", "--interval", type=int, help=t("segundos entre coletas", "seconds between samples"))
+    s.add_argument("--no-serve", action="store_true", help=t("não sobe o painel web", "do not start the web panel"))
+    sub.add_parser("status", help=t("Raio-X sob demanda no Discord", "on-demand X-Ray on Discord"), **kw)
+    sub.add_parser("panel", help=t("cria/atualiza o painel ao vivo agora", "creates/updates the live panel now"), **kw)
+    s = sub.add_parser("show", help=t("telemetria no terminal", "telemetry in the terminal"), **kw)
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("history", help=t("histórico local", "local history"), **kw)
+    s.add_argument("-n", type=int, default=20)
+    s = sub.add_parser("mute", help=t("silencia alertas", "mutes alerts"), **kw)
+    s.add_argument("minutes", type=int, nargs="?", default=60)
+    sub.add_parser("unmute", help=t("reativa alertas", "unmutes alerts"), **kw)
+    sub.add_parser("config", help=t("mostra a configuração efetiva", "shows the effective configuration"), **kw)
+    s = sub.add_parser("setup", help=t("assistente de configuração", "configuration wizard"), **kw)
+    s.add_argument("--webhook", help=t("URL do webhook (modo não interativo)", "webhook URL (non-interactive mode)"))
+    s.add_argument("--mention", help=t("menção nos alertas críticos", "mention on critical alerts"))
+    s = sub.add_parser("link", help=t("mostra os links do painel web (dono e convidado Tailscale)", "shows the web panel links (owner and Tailscale guest)"), **kw)
+    s.add_argument("--guest", action="store_true", help=t("mostra só o link somente leitura do convidado", "shows only the guest read-only link"))
+    sub.add_parser("test", help=t("valida tudo e manda mensagem de teste", "validates everything and sends a test message"), **kw)
+    return p
+
+
+COMMANDS = {"once": cmd_once, "run": cmd_once, "daemon": cmd_daemon, "status": cmd_status, "panel": cmd_panel,
+            "show": cmd_show, "history": cmd_history, "mute": cmd_mute, "unmute": cmd_unmute,
+            "config": cmd_config, "setup": cmd_setup, "test": cmd_test, "link": cmd_link}
+
+
+def main(argv=None):
+    global VERBOSE
+    args = build_parser().parse_args(argv)
+    VERBOSE = args.verbose
+    home = os.path.expanduser(args.home) if args.home else default_home()
+    cfg, store = Config(home), Store(home)
+    ctx = Ctx(cfg, store, dry=args.dry_run or os.environ.get("LABPULSE_DRY") == "1")
+    if not ctx.dry:
+        cfg.migrate()  # conf antigo (v1) -> v2, com backup
+    ctx.token = ctx.guest = ""
+    cmd = args.cmd or "once"
+    if cmd == "once" and not hasattr(args, "report"):
+        args.report = False
+    try:
+        return COMMANDS[cmd](ctx, args)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

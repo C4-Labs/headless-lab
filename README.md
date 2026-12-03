@@ -36,7 +36,7 @@
 
 | | |
 |---|---|
-| **O que é** | 7 ferramentas de linha de comando (Python + Bash) para Android com root rodando no Termux |
+| **O que é** | 8 ferramentas de linha de comando (Python + Bash) para Android com root rodando no Termux |
 | **Para quê** | deixar um celular velho como servidor SSH 24/7 gastando o mínimo de RAM e bateria |
 | **Como é seguro** | mostra o plano antes, faz backup, desfaz sozinho se algo falhar e nunca trava o boot |
 | **Como começar** | baixe o pacote da [release](https://github.com/C4-Labs/headless-lab/releases/latest) ou `git clone` + `./install.sh` (veja a [instalação](#-instalação)) |
@@ -152,7 +152,7 @@ appctl Unisoc Lab
 
 ## ✨ Features
 
-- 🧰 **7 ferramentas, dependência mínima:** Python + [`rich`](https://github.com/Textualize/rich) e Bash puro, inclusive em ARM 32 bits.
+- 🧰 **8 ferramentas, dependência mínima:** Python + [`rich`](https://github.com/Textualize/rich) e Bash puro, inclusive em ARM 32 bits.
 - 🔐 **Root sem dor:** cada script tenta direto, depois `su -c` (Magisk) e depois `sudo`. Você não digita `sudo` e recebe o motivo exato quando o root falha.
 - ⌨️ **Feito para o teclado do Termux:** a TUI do `appctl` funciona só com as setas, <kbd>HOME</kbd>/<kbd>END</kbd>, <kbd>PGUP</kbd>/<kbd>PGDN</kbd>, <kbd>TAB</kbd>, <kbd>ESC</kbd>, <kbd>/</kbd> e <kbd>-</kbd>.
 - 💾 **Backup e desfazer:** o `appctl` grava um backup antes de cada lote; o `createswap` desfaz o que fez se algo falhar no meio.
@@ -216,6 +216,7 @@ Opcional: TAB para o `createswap` com `createswap --completion` (instruções im
 | [`screen-state`](#screen-state--screen-toggle) | Diz se a tela está ligada, por código de saída | sim |
 | [`screen-toggle`](#screen-state--screen-toggle) | Liga, desliga ou alterna a tela lendo o estado antes | sim |
 | [`user-list`](#user-list) | Mapa de UIDs → pacotes → processos → RAM | sim |
+| [`labpulse`](#labpulse) | Telemetria no Discord: painel ao vivo, alertas e painel web local | não |
 
 \* o `battery` mostra o que consegue sem root e completa com root.
 
@@ -344,6 +345,25 @@ user-list -f termux --json   # filtro + JSON
 
 </details>
 
+### labpulse
+
+Telemetria do aparelho no Discord, via webhook, feita para o aparelho fraco (só biblioteca padrão). Uma única mensagem é editada a cada ciclo, com alertas, lembretes e painel web local (link somente leitura via Tailscale). Substitui o antigo `webbat`.
+
+<details>
+<summary>Comandos</summary>
+
+```bash
+labpulse setup               # assistente (webhook do Discord)
+labpulse test                # valida e envia mensagem de teste
+labpulse daemon              # painel ao vivo + alertas + painel web
+labpulse show --json         # telemetria no terminal
+labpulse link                # links do painel web
+```
+
+Guia completo na [documentação](https://c4labs.fefeh.fun/ferramentas/labpulse/).
+
+</details>
+
 ## 📋 Perfis do `appctl`
 
 Um perfil é uma lista pronta de mudanças. **Simule sempre primeiro** com `-n`.
@@ -462,7 +482,7 @@ Pode, mas o repositório no GitHub e o seu aparelho são cópias separadas. As m
 
 ## 🗺️ Roadmap
 
-- [x] `appctl`, `createswap`, `battery`, `touch-ctl`, `screen-state`, `screen-toggle` e `user-list`
+- [x] `appctl`, `createswap`, `battery`, `touch-ctl`, `screen-state`, `screen-toggle`, `user-list` e `labpulse`
 - [x] Instalador com atalhos e desinstalação
 - [x] README em inglês
 - [x] Bloquear só uma região do touch (útil para *ghost touch* localizado) — `touch-ctl area`

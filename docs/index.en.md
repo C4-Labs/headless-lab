@@ -35,7 +35,7 @@ Everything is written with three rules:
 2. **always provide a way back** — automatic backups and native rollback;
 3. **never break the boot** — boot hooks exit `0` and have a kill switch.
 
-## The 7 tools
+## The 8 tools
 
 | Command | What it does | Root |
 |---|---|:--:|

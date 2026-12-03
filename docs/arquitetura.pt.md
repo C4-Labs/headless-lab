@@ -1,6 +1,6 @@
 # Arquitetura
 
-Como as 7 ferramentas se encaixam na stack Android, do shell do Termux até os
+Como as 8 ferramentas se encaixam na stack Android, do shell do Termux até os
 subsystems do kernel. Útil para entender onde cada comando atua e por que
 precisa de root para certas coisas.
 
