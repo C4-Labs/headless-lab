@@ -2839,7 +2839,7 @@ def cmd_link(ctx, args):
     if rb:
         print(f"  {rb}/?k={urllib.parse.quote(guest, safe='')}")
     else:
-        print(t("  desligado: defina TAILSCALE_IP no labpulse.conf (ex.: TAILSCALE_IP=100.93.223.122)", "  off: set TAILSCALE_IP in labpulse.conf (e.g. TAILSCALE_IP=100.93.223.122)"))
+        print(t("  desligado: defina TAILSCALE_IP no labpulse.conf (ex.: TAILSCALE_IP=100.x.y.z)", "  off: set TAILSCALE_IP in labpulse.conf (e.g. TAILSCALE_IP=100.x.y.z)"))
     if rb and not args.guest:
         print()
         print(t("Para o amigo abrir: ele precisa estar na sua tailnet (ou ter o aparelho compartilhado com ele no", "For your friend to open it: they must be on your tailnet (or have the device shared with them in the"))
