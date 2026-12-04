@@ -36,7 +36,7 @@
 
 | | |
 |---|---|
-| **O que é** | 8 ferramentas de linha de comando (Python + Bash) para Android com root rodando no Termux |
+| **O que é** | 9 ferramentas de linha de comando (Python + Bash) para Android com root rodando no Termux |
 | **Para quê** | deixar um celular velho como servidor SSH 24/7 gastando o mínimo de RAM e bateria |
 | **Como é seguro** | mostra o plano antes, faz backup, desfaz sozinho se algo falhar e nunca trava o boot |
 | **Como começar** | baixe o pacote da [release](https://github.com/C4-Labs/headless-lab/releases/latest) ou `git clone` + `./install.sh` (veja a [instalação](#-instalação)) |
@@ -152,7 +152,7 @@ appctl Unisoc Lab
 
 ## ✨ Features
 
-- 🧰 **8 ferramentas, dependência mínima:** Python + [`rich`](https://github.com/Textualize/rich) e Bash puro, inclusive em ARM 32 bits.
+- 🧰 **9 ferramentas, dependência mínima:** Python + [`rich`](https://github.com/Textualize/rich) e Bash puro, inclusive em ARM 32 bits.
 - 🔐 **Root sem dor:** cada script tenta direto, depois `su -c` (Magisk) e depois `sudo`. Você não digita `sudo` e recebe o motivo exato quando o root falha.
 - ⌨️ **Feito para o teclado do Termux:** a TUI do `appctl` funciona só com as setas, <kbd>HOME</kbd>/<kbd>END</kbd>, <kbd>PGUP</kbd>/<kbd>PGDN</kbd>, <kbd>TAB</kbd>, <kbd>ESC</kbd>, <kbd>/</kbd> e <kbd>-</kbd>.
 - 💾 **Backup e desfazer:** o `appctl` grava um backup antes de cada lote; o `createswap` desfaz o que fez se algo falhar no meio.
@@ -217,6 +217,7 @@ Opcional: TAB para o `createswap` com `createswap --completion` (instruções im
 | [`screen-toggle`](#screen-state--screen-toggle) | Liga, desliga ou alterna a tela lendo o estado antes | sim |
 | [`user-list`](#user-list) | Mapa de UIDs → pacotes → processos → RAM | sim |
 | [`labpulse`](#labpulse) | Telemetria no Discord: painel ao vivo, alertas e painel web local | não |
+| [`fk-ctl`](#fk-ctl) | Nomes personalizados de usuário/host (`renato@a03core`) com kernel real | não |
 
 \* o `battery` mostra o que consegue sem root e completa com root.
 
@@ -363,6 +364,14 @@ labpulse link                # links do painel web
 Guia completo na [documentação](https://c4labs.fefeh.fun/ferramentas/labpulse/).
 
 </details>
+
+### fk-ctl
+
+Troca só os **nomes** exibidos de usuário, grupo e hostname via `LD_PRELOAD` (`libfk`, em C); uid, home, shell e o kernel (`uname -r`, fastfetch) continuam reais. Soma-se à `libtermux-exec`, sem substituí-la.
+
+```bash
+fk-ctl install && fk-ctl set host a03core && fk-ctl test
+```
 
 ## 📋 Perfis do `appctl`
 

@@ -52,7 +52,7 @@ momento, sem reinstalar nada.
 
 ### Sem segredos no código
 
-Nenhuma das 8 ferramentas lê, grava ou envia:
+Nenhuma das 9 ferramentas lê, grava ou envia:
 
 - senhas, tokens, chaves SSH;
 - IMEI, número de série, MAC;

@@ -16,6 +16,7 @@ patterns.
 | [`screen-toggle`](tela.md) | Hardware | Bash | Turn screen on/off/toggle using `KEYCODE_WAKEUP`/`SLEEP` |
 | [`user-list`](user-list.md) | Observability | Python | UID → packages → processes → RAM map, with filters and JSON |
 | [`labpulse`](labpulse.md) | Observability | Python | Discord telemetry (live panel, alerts) and a local web panel |
+| [`fk-ctl`](fk-ctl.md) | Identity | C + Python | Custom user/host names (LD_PRELOAD), real kernel |
 
 ## Common patterns
 

@@ -1,6 +1,6 @@
 # Automação
 
-Receitas prontas combinando as 8 ferramentas com `cron`, `tmux`, `jq` e SSH.
+Receitas prontas combinando as 9 ferramentas com `cron`, `tmux`, `jq` e SSH.
 Todas usam `--json` ou códigos de saída para ficar fáceis de orquestrar.
 
 ## Pré-requisitos
