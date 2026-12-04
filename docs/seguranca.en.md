@@ -52,7 +52,7 @@ reinstalling.
 
 ### No secrets in code
 
-None of the 8 tools reads, writes, or sends:
+None of the 9 tools reads, writes, or sends:
 
 - passwords, tokens, SSH keys;
 - IMEI, serial number, MAC;

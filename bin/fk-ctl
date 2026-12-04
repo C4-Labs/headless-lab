@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""fk-ctl - Identidade personalizada do Termux (usuário, grupo e hostname) via libfk.
+
+Compila e instala a libfk (src/fk/fk.c), liga/desliga no shell e edita os nomes.
+Só os NOMES mudam: uid/gid, home, shell e o kernel (uname -r, fastfetch) continuam
+reais. A lib soma-se ao LD_PRELOAD do Termux (libtermux-exec), sem substituí-lo.
+
+Exemplos:
+  fk-ctl install                 compila, instala e liga no ~/.bashrc / ~/.zshrc
+  fk-ctl set user renato         nome do usuário do Termux
+  fk-ctl set host a03core        hostname exibido
+  fk-ctl set root_user a03root   nome exibido para o uid 0 (padrão: root real)
+  fk-ctl status | test [--root]  confere o que está valendo
+  fk-ctl off | on                desliga/religa sem desinstalar (novas sessões)
+  fk-ctl uninstall               remove a lib, a config e o bloco do shell
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+# ---- i18n: pt (padrão) / en ---------------------------------------------------
+def _pick_lang():
+    a = sys.argv
+    v = None
+    for i, x in enumerate(a[1:], 1):
+        if x == "--lang" and i + 1 < len(a):
+            v = a[i + 1]; del a[i:i + 2]; break
+        if x.startswith("--lang="):
+            v = x.split("=", 1)[1]; del a[i]; break
+    if v is None:
+        v = os.environ.get("HL_LANG", "")
+    return "en" if v.strip().lower().startswith("en") else "pt"
+
+LANG_ = _pick_lang()
+os.environ["HL_LANG"] = LANG_
+
+
+def t(pt, en):
+    """Texto bilíngue: devolve `en` só com --lang en / HL_LANG=en."""
+    return en if LANG_ == "en" else pt
+# -------------------------------------------------------------------------------
+
+HOME = os.environ.get("HOME") or "/data/data/com.termux/files/home"  # i18n-ok
+PREFIX = os.environ.get("PREFIX", "")
+CONF = os.environ.get("FK_CONF") or os.path.join(HOME, ".config/fk/fk.conf")
+LIBDIR = os.environ.get("FK_LIBDIR") or (os.path.join(PREFIX, "lib") if PREFIX else os.path.join(HOME, ".local/lib"))
+LIB = os.path.join(LIBDIR, "libfk.so")
+OFF = os.path.join(os.path.dirname(CONF), "disabled")
+SRC = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "src", "fk", "fk.c")
+RCS = [os.path.join(HOME, ".bashrc"), os.path.join(HOME, ".zshrc")]
+BEGIN, END = "# >>> fk (headless-lab) >>>", "# <<< fk (headless-lab) <<<"
+KEYS = ("user", "group", "host", "root_user", "root_group")
+DEFAULTS = {"user": "renato", "group": "renato", "host": "a03core"}
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,63}$")
+
+
+def say(m): print("[+]", m)
+def warn(m): print("[!]", m, file=sys.stderr)
+def die(m, c=1): print("[-]", m, file=sys.stderr); sys.exit(c)
+
+
+def read_conf():
+    d = {}
+    try:
+        for ln in open(CONF):
+            ln = ln.strip()
+            if ln and not ln.startswith("#") and "=" in ln:
+                k, v = ln.split("=", 1); d[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return d
+
+
+def write_conf(d):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF, "w") as f:
+        f.write(t("# libfk: só nomes exibidos; recarrega sozinho (~1s)\n", "# libfk: displayed names only; reloads by itself (~1s)\n"))
+        for k, v in d.items():
+            f.write(f"{k}={v}\n")
+
+
+def block():
+    return (f'{BEGIN}\n[ -r "{LIB}" ] && [ ! -e "{OFF}" ] && case ":$LD_PRELOAD:" in *":{LIB}:"*) ;; '
+            f'*) export LD_PRELOAD="{LIB}${{LD_PRELOAD:+:$LD_PRELOAD}}" ;; esac\n{END}\n')
+
+
+def strip_block(txt):
+    return re.sub(re.escape(BEGIN) + r".*?" + re.escape(END) + r"\n?", "", txt, flags=re.S)
+
+
+def hook_shells(enable):
+    for rc in RCS:
+        txt = open(rc).read() if os.path.exists(rc) else ""
+        if not enable and not txt:
+            continue
+        if rc.endswith(".zshrc") and not txt and not shutil.which("zsh"):
+            continue
+        new = strip_block(txt)
+        if enable:
+            new = new.rstrip("\n") + ("\n\n" if new.strip() else "") + block()
+        if new != txt:
+            open(rc, "w").write(new)
+            say(("%s: %s" % (rc, t("bloco adicionado", "block added"))) if enable else ("%s: %s" % (rc, t("bloco removido", "block removed"))))
+
+
+def cmd_build(a):
+    cc = next((c for c in ("clang", "cc", "gcc") if shutil.which(c)), None)
+    if not cc:
+        die(t("sem compilador: pkg install clang", "no compiler: pkg install clang"))
+    if not os.path.exists(SRC):
+        die(t("fonte não encontrada: " + SRC, "source not found: " + SRC))
+    os.makedirs(LIBDIR, exist_ok=True)
+    tmp = LIB + ".new"
+    r = subprocess.run([cc, "-O2", "-fPIC", "-shared", "-o", tmp, SRC])
+    if r.returncode:
+        die(t("falha ao compilar", "build failed"))
+    os.chmod(tmp, 0o755); os.replace(tmp, LIB)   # troca atômica: sessões abertas não quebram
+    say(t("compilado: " + LIB, "built: " + LIB))
+
+
+def cmd_install(a):
+    cmd_build(a)
+    if not os.path.exists(CONF):
+        write_conf(DEFAULTS)
+        say(t("config criada: " + CONF, "config created: " + CONF))
+    if os.path.exists(OFF):
+        os.remove(OFF)
+    hook_shells(True)
+    say(t("abra uma nova sessão (ou: exec $SHELL) para valer", "open a new session (or: exec $SHELL) to apply"))
+
+
+def cmd_set(a):
+    if a.key not in KEYS and not re.match(r"^(uid|gid)\.\d+$", a.key):
+        die(t("chave inválida. Use: ", "invalid key. Use: ") + ", ".join(KEYS) + ", uid.N, gid.N")
+    if a.value and not NAME_RE.match(a.value):
+        die(t("nome inválido (use letras, números, . _ -; até 63)", "invalid name (letters, digits, . _ -; up to 63)"))
+    d = read_conf() or dict(DEFAULTS)
+    if a.value:
+        d[a.key] = a.value
+    else:
+        d.pop(a.key, None)
+    write_conf(d)
+    say(f"{a.key} = {a.value or t('(padrão real)', '(real default)')}")
+
+
+def hooked():
+    return any(os.path.exists(rc) and BEGIN in open(rc).read() for rc in RCS)
+
+
+def cmd_status(a):
+    d = read_conf()
+    print(f"lib      : {LIB} [{'ok' if os.path.exists(LIB) else t('ausente', 'missing')}]")
+    print(f"config   : {CONF} [{'ok' if d else t('ausente', 'missing')}]")
+    on = hooked() and not os.path.exists(OFF)
+    print(t("shell    : ", "shell    : ") + (t("ligada nas novas sessões", "on for new sessions") if on else t("desligada", "off")))
+    print(t("sessão   : ", "session  : ") + ("LD_PRELOAD=" + os.environ.get("LD_PRELOAD", "") if "libfk" in os.environ.get("LD_PRELOAD", "") else t("libfk não carregada aqui", "libfk not loaded here")))
+    for k, v in d.items():
+        print(f"  {k} = {v}")
+    pre = os.environ.get("LD_PRELOAD", "")
+    if pre and "libfk" in pre and "termux-exec" not in pre:
+        warn(t("LD_PRELOAD sem libtermux-exec: algo substituiu o do Termux", "LD_PRELOAD lacks libtermux-exec: something replaced Termux's"))
+
+
+def cmd_test(a):
+    if not os.path.exists(LIB):
+        die(t("instale antes: fk-ctl install", "install first: fk-ctl install"))
+    pre = LIB + (":" + os.environ["LD_PRELOAD"] if os.environ.get("LD_PRELOAD") and LIB not in os.environ["LD_PRELOAD"] else "")
+    script = 'echo "user : $(id -un)  group: $(id -gn)  uid: $(id -u)"; echo "host : $(hostname)  (uname -n: $(uname -n))"; echo "kernel: $(uname -r)  [real]"'
+    env_ = f"LD_PRELOAD={pre} FK_CONF={CONF} "
+    if a.root:
+        if not shutil.which("su"):
+            die(t("su não encontrado", "su not found"))
+        r = subprocess.run(["su", "-c", env_ + "sh -c '" + script + "'"])
+    else:
+        r = subprocess.run(["sh", "-c", script], env={**os.environ, "LD_PRELOAD": pre})
+    sys.exit(r.returncode)
+
+
+def cmd_off(a):
+    os.makedirs(os.path.dirname(OFF), exist_ok=True); open(OFF, "w").close()
+    say(t("desligada para novas sessões (rápido: FK_DISABLE=1 desliga só uma)", "off for new sessions (quick: FK_DISABLE=1 disables just one)"))
+
+
+def cmd_on(a):
+    if os.path.exists(OFF):
+        os.remove(OFF)
+    hook_shells(True)
+    say(t("ligada para novas sessões", "on for new sessions"))
+
+
+def cmd_uninstall(a):
+    hook_shells(False)
+    for p in (LIB, OFF):
+        if os.path.exists(p):
+            os.remove(p)
+    if a.purge and os.path.exists(CONF):
+        os.remove(CONF)
+    say(t("removida (a config foi mantida; use --purge para apagar)" if not a.purge else "removida", "removed (config kept; use --purge to delete)" if not a.purge else "removed"))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="fk-ctl", description=t("Identidade personalizada do Termux (libfk)", "Custom Termux identity (libfk)"))
+    s = p.add_subparsers(dest="cmd")
+    s.add_parser("build", help=t("só compila", "build only")).set_defaults(f=cmd_build)
+    s.add_parser("install", help=t("compila, instala e liga", "build, install and enable")).set_defaults(f=cmd_install)
+    q = s.add_parser("set", help=t("define um nome (valor vazio = padrão real)", "set a name (empty value = real default)"))
+    q.add_argument("key"); q.add_argument("value", nargs="?", default=""); q.set_defaults(f=cmd_set)
+    s.add_parser("status", help=t("mostra o estado", "show state")).set_defaults(f=cmd_status)
+    q = s.add_parser("test", help=t("testa com a lib carregada", "test with the lib loaded"))
+    q.add_argument("--root", action="store_true", help=t("testa via su", "test through su")); q.set_defaults(f=cmd_test)
+    s.add_parser("on", help=t("liga nas novas sessões", "enable in new sessions")).set_defaults(f=cmd_on)
+    s.add_parser("off", help=t("desliga nas novas sessões", "disable in new sessions")).set_defaults(f=cmd_off)
+    q = s.add_parser("uninstall", help=t("remove tudo", "remove everything"))
+    q.add_argument("--purge", action="store_true", help=t("apaga também a config", "also delete the config")); q.set_defaults(f=cmd_uninstall)
+    a = p.parse_args()
+    if not a.cmd:
+        p.print_help(); return
+    a.f(a)
+
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    main()

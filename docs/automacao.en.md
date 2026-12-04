@@ -1,6 +1,6 @@
 # Automation
 
-Ready-made recipes combining the 8 tools with `cron`, `tmux`, `jq`, and SSH.
+Ready-made recipes combining the 9 tools with `cron`, `tmux`, `jq`, and SSH.
 All use `--json` or exit codes to be easy to orchestrate.
 
 ## Prerequisites

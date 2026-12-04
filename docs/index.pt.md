@@ -37,7 +37,7 @@ Tudo foi escrito com três regras:
 2. **sempre dar um jeito de voltar atrás** — backups automáticos e rollback nativo;
 3. **nunca travar o boot** — hooks de boot terminam em `exit 0` e têm chave de desligamento.
 
-## As 8 ferramentas
+## As 9 ferramentas
 
 | Comando | Para que serve | Root |
 |---|---|:--:|
