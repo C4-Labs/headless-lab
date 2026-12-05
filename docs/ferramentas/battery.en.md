@@ -41,6 +41,26 @@ Fields marked "❌ without root" only appear with `su -c dumpsys battery` —
 without root, `battery` shows what Android lets Termux see via `dumpsys`
 directly or `/sys/class/power_supply/`.
 
+## Sources and temperature
+
+The reading combines several sources and **one** is enough to get the level:
+
+1. `dumpsys battery` (direct → `sudo` → `su`);
+2. `/sys/class/power_supply/*` and the battery thermal zones (without root first, then via root);
+3. `termux-battery-status` (Termux:API), only when the temperature is missing or everything fails.
+
+The **temperature** comes from the first source with a plausible value (−30 to
+120 °C; `0` counts as "sensor gave no reading"). Kernels that report tenths
+(`temp`, `batt_temp`) or millidegrees are recognised. The footer says where it came
+from and, if no source works, how to ask for help.
+
+```bash
+battery --debug     # JSON with what each source returned (no personal data)
+```
+
+If a value is wrong or `N/A` on your device, run `battery --debug` (or
+[`hl-diag`](hl-diag.md)) and paste the output into the [device report](https://github.com/C4-Labs/headless-lab/issues/new/choose).
+
 ## `--watch`
 
 Refreshes the panel in a loop. Use it to:

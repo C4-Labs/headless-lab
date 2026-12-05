@@ -71,15 +71,20 @@ else:
 CMD_TIMEOUT = 20  # segundos (folga para o pop-up de autorização do Magisk)
 POWER_SUPPLY_DIR = "/sys/class/power_supply"
 SYSFS_KEYS = (
-    "capacity cycle_count battery_cycle charge_full charge_full_design "
-    "charge_counter current_now"
+    "capacity status health present technology temp batt_temp battery_temp "
+    "voltage_now batt_vol current_now batt_current_ua_now charge_counter "
+    "charge_full charge_full_design cycle_count battery_cycle batt_cycle_count"
 )
+THERMAL_DIR = "/sys/class/thermal"
+TEMP_KEYS = ("temp", "batt_temp", "battery_temp")   # sysfs: décimos de °C (ou milésimos, em alguns kernels)
+TEMP_MIN, TEMP_MAX = -30.0, 120.0                   # fora disso a leitura é descartada como lixo
 DUMPSYS_BIN = shutil.which("dumpsys") or "/system/bin/dumpsys"
 SH_BIN = "/system/bin/sh" if os.path.exists("/system/bin/sh") else "sh"
 
 # Ordem de tentativas. Já sendo root (uid 0), só a execução direta faz sentido.
 METHODS = ("direto", "sudo", "su")
-METHOD_LABELS = {"direto": t("sem root", "no root"), "sudo": "sudo", "su": "su -c"}
+METHOD_LABELS = {"direto": t("sem root", "no root"), "sudo": "sudo", "su": "su -c",
+                 "sysfs": "sysfs", "termux-api": "termux-api"}
 
 TEMP_ALERTA = 40.0   # °C: acima disso, alerta vermelho piscante
 TEMP_ATENCAO = 35.0  # °C: acima disso, amarelo
@@ -148,6 +153,9 @@ class Battery:
     design_mah: float | None = None        # capacidade de fábrica
     extras_ok: bool = False
     notes: list = field(default_factory=list)
+    temp_source: str | None = None         # de onde veio a temperatura (dumpsys, sysfs:batt_temp, ...)
+    sources: list = field(default_factory=list)   # fontes usadas: dumpsys, sysfs, termux-api
+    debug: dict = field(default_factory=dict)     # o que cada fonte devolveu (battery --debug)
 
 
 # --------------------------------------------------------------------------- #
@@ -280,89 +288,283 @@ def _to_mah(value):
 
 def _sysfs_script():
     # Só builtins do shell (read/echo): zero fork de `cat`, o que importa quando
-    # isto roda como root a cada ciclo no aparelho fraco.
+    # isto roda como root a cada ciclo no aparelho fraco. Prefere o diretório "battery".
     return (
-        f'for d in {POWER_SUPPLY_DIR}/*; do\n'
+        f'for d in {POWER_SUPPLY_DIR}/battery {POWER_SUPPLY_DIR}/*; do\n'
+        f'  [ -d "$d" ] || continue\n'
         f'  ty=; read -r ty < "$d/type" 2>/dev/null\n'
         f'  [ "$ty" = "Battery" ] || continue\n'
+        f'  echo "dir=${{d##*/}}"\n'
         f'  for k in {SYSFS_KEYS}; do\n'
         f'    v=; [ -r "$d/$k" ] && read -r v < "$d/$k" 2>/dev/null\n'
         f'    [ -n "$v" ] && echo "$k=$v"\n'
         f'  done\n'
         f'  break\n'
         f'done\n'
+        f'for z in {THERMAL_DIR}/thermal_zone*; do\n'
+        f'  [ -d "$z" ] || continue\n'
+        f'  ty=; read -r ty < "$z/type" 2>/dev/null\n'
+        f'  case "$ty" in *[Bb][Aa][Tt]*)\n'
+        f'    v=; read -r v < "$z/temp" 2>/dev/null\n'
+        f'    [ -n "$v" ] && echo "thermal:$ty=$v" ;;\n'
+        f'  esac\n'
+        f'done\n'
     )
 
 
-def collect(preferred=None):
-    """Lê `dumpsys battery` (+ sysfs) e devolve um objeto Battery.
+def _readfile(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.readline().strip()
+    except OSError:
+        return ""
 
-    `preferred`: método que já funcionou antes (evita refazer tentativas
+
+def read_sysfs_direct():
+    """Mesma leitura do _sysfs_script, mas direto do Python (sem root, sem subprocesso).
+
+    Muitos aparelhos deixam o Termux ler /sys/class/power_supply; quando deixam, isto é de graça.
+    """
+    out = {}
+    try:
+        names = sorted(os.listdir(POWER_SUPPLY_DIR), key=lambda n: n != "battery")
+    except OSError:
+        names = []
+    for name in names:
+        d = os.path.join(POWER_SUPPLY_DIR, name)
+        if _readfile(os.path.join(d, "type")) != "Battery":
+            continue
+        out["dir"] = name
+        for key in SYSFS_KEYS.split():
+            val = _readfile(os.path.join(d, key))
+            if val:
+                out[key] = val
+        break
+    try:
+        zones = sorted(os.listdir(THERMAL_DIR))
+    except OSError:
+        zones = []
+    for z in zones:
+        if not z.startswith("thermal_zone"):
+            continue
+        ztype = _readfile(os.path.join(THERMAL_DIR, z, "type"))
+        if "bat" in ztype.lower():
+            val = _readfile(os.path.join(THERMAL_DIR, z, "temp"))
+            if val:
+                out[f"thermal:{ztype}"] = val
+    return out
+
+
+# Textos do sysfs / Termux:API -> códigos do BatteryManager
+_STATUS_TXT = {"unknown": 1, "charging": 2, "discharging": 3, "not charging": 4, "not_charging": 4, "full": 5}
+_HEALTH_TXT = {"unknown": 1, "good": 2, "overheat": 3, "dead": 4, "over voltage": 5, "over_voltage": 5,
+               "unspecified failure": 6, "unspecified_failure": 6, "cold": 7}
+
+_TERMUX_API_BAD = False
+_LAST_DEBUG = {}     # o que a última coleta viu, mesmo quando falhou (usado por `battery --debug`)
+
+
+def read_termux_api():
+    """Último recurso: `termux-battery-status` (app Termux:API). Não precisa de root."""
+    global _TERMUX_API_BAD
+    exe = shutil.which("termux-battery-status")
+    if _TERMUX_API_BAD or not exe:
+        return {}
+    try:
+        proc = subprocess.run([exe], capture_output=True, text=True, errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=8)
+        data = json.loads(proc.stdout or "{}")
+        return data if isinstance(data, dict) else {}
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        _TERMUX_API_BAD = True      # app ausente/travado: não trava de novo a cada ciclo do --watch
+        return {}
+
+
+def _temp_from_tenths(value):
+    """Décimos de grau (contrato do BatteryManager) -> °C, ou None se for lixo/0 (= sem sensor)."""
+    n = _int(value)
+    if n is None or n == 0:
+        return None
+    c = n / 10
+    return c if TEMP_MIN <= c <= TEMP_MAX else None
+
+
+def _temp_from_sysfs(value):
+    """sysfs: em geral décimos de °C; alguns kernels usam milésimos. 0 = sem leitura."""
+    n = _int(value)
+    if n is None or n == 0:
+        return None
+    c = n / 1000 if abs(n) >= 1000 else n / 10
+    return c if TEMP_MIN <= c <= TEMP_MAX else None
+
+
+def _temp_from_thermal(value):
+    """thermal_zone: milésimos de °C na maioria; alguns usam décimos ou °C inteiros."""
+    n = _int(value)
+    if n is None or n == 0:
+        return None
+    c = n / 1000 if abs(n) >= 1000 else n / 10 if abs(n) >= 150 else float(n)
+    return c if TEMP_MIN <= c <= TEMP_MAX else None
+
+
+def pick_temperature(dump, sysfs, api):
+    """Escolhe a temperatura: dumpsys > sysfs > Termux:API > thermal_zone da bateria.
+
+    Devolve (°C ou None, fonte, lista de candidatos para o --debug).
+    """
+    cands = [("dumpsys", dump.get("temperature"), _temp_from_tenths(dump.get("temperature")))]
+    for key in TEMP_KEYS:
+        cands.append((f"sysfs:{key}", sysfs.get(key), _temp_from_sysfs(sysfs.get(key))))
+    if api.get("temperature") is not None:
+        try:
+            c = float(api["temperature"])
+            cands.append(("termux-api", api["temperature"], c if TEMP_MIN <= c <= TEMP_MAX and c != 0 else None))
+        except (TypeError, ValueError):
+            cands.append(("termux-api", api.get("temperature"), None))
+    for key, val in sysfs.items():
+        if key.startswith("thermal:"):
+            cands.append((f"sysfs:{key}", val, _temp_from_thermal(val)))
+    for src, _raw, c in cands:
+        if c is not None:
+            return c, src, cands
+    return None, None, cands
+
+
+def _volt(value):
+    """mV ou µV -> V, descartando o que não é uma bateria de lítio (2,5 a 5,5 V)."""
+    n = _int(value)
+    if not n or n <= 0:
+        return None
+    v = n / 1_000_000 if n > 100_000 else n / 1000
+    return v if 2.5 <= v <= 5.5 else None
+
+
+def _cur_ma(sysfs):
+    """Corrente em mA. `batt_current_ua_now` é sempre µA; `current_now` varia (µA ou mA)."""
+    n = _int(sysfs.get("batt_current_ua_now"))
+    if n:
+        return abs(n) / 1000
+    n = _int(sysfs.get("current_now"))
+    if not n:
+        return None
+    return abs(n) / 1000 if abs(n) >= 10_000 else float(abs(n))
+
+
+def collect(preferred=None):
+    """Lê a bateria combinando fontes e devolve um objeto Battery.
+
+    Fontes, da mais confiável à menos: `dumpsys battery` (direto -> sudo -> su), sysfs
+    (direto, ou via root se o Termux não puder ler) e, se faltar a temperatura ou tudo
+    falhar, o Termux:API. Basta UMA fonte dar o nível para a leitura existir; o que cada
+    fonte devolveu fica em Battery.debug (`battery --debug`).
+
+    `preferred`: método de root que já funcionou antes (evita refazer tentativas
     que falham a cada ciclo no --watch).
     """
     methods = _available_methods()
     if preferred in methods:
         methods = methods[methods.index(preferred):]
-    out, method = _run_with_fallback(
-        [DUMPSYS_BIN, "battery"], methods, lambda s: "level" in parse_dumpsys(s)
-    )
-    d = parse_dumpsys(out)
 
-    # Dados extras: começa pelo método que já funcionou e escala se precisar.
-    sysfs = {}
+    dump, method, attempts = {}, None, []
     try:
-        sys_out, _ = _run_with_fallback(
-            [SH_BIN, "-c", _sysfs_script()],
-            methods[methods.index(method):],
-            lambda s: "=" in s,
+        out, method = _run_with_fallback(
+            [DUMPSYS_BIN, "battery"], methods, lambda s: "level" in parse_dumpsys(s)
         )
-        sysfs = parse_sysfs(sys_out)
-    except BatteryError:
-        pass
+        dump = parse_dumpsys(out)
+    except BatteryError as err:
+        attempts = [Attempt(a.method, f"dumpsys: {a.reason}") for a in err.attempts]
 
-    b = Battery(method=method, extras_ok=bool(sysfs))
+    # sysfs: primeiro sem root (grátis); se faltar o essencial, uma chamada root só para isso.
+    sysfs = read_sysfs_direct()
+    root_sysfs_tried = False
+    if not (sysfs.get("capacity") and any(sysfs.get(k) for k in TEMP_KEYS)):
+        root_sysfs_tried = True
+        start = methods.index(method) if method in methods else 0
+        try:
+            sys_out, m2 = _run_with_fallback([SH_BIN, "-c", _sysfs_script()], methods[start:], lambda s: "=" in s)
+            for k, v in parse_sysfs(sys_out).items():
+                sysfs.setdefault(k, v)
+            method = method or m2
+        except BatteryError as err:
+            attempts += [Attempt(a.method, f"sysfs: {a.reason}") for a in err.attempts]
+
+    api = {}
+    if not dump and not sysfs.get("capacity"):
+        api = read_termux_api()
+        if not api:
+            _LAST_DEBUG.clear()
+            _LAST_DEBUG.update(attempts=[{"method": a.method, "reason": a.reason} for a in attempts],
+                               dumpsys=dump, sysfs=sysfs, termux_api=api, root_sysfs_tried=root_sysfs_tried)
+            raise BatteryError(attempts or [Attempt("direto", t("nenhuma fonte respondeu", "no source answered"))])
+
+    temp_c, temp_src, cands = pick_temperature(dump, sysfs, api)
+    if temp_c is None and not api:
+        api = read_termux_api()          # só gasta o Termux:API quando as outras fontes não deram temperatura
+        if api:
+            temp_c, temp_src, cands = pick_temperature(dump, sysfs, api)
+
+    b = Battery(method=method or ("sysfs" if sysfs.get("capacity") else "termux-api"), extras_ok=bool(sysfs))
+    b.temp_c, b.temp_source = temp_c, temp_src
+    b.sources = [name for name, ok in (("dumpsys", bool(dump)), ("sysfs", bool(sysfs)), ("termux-api", bool(api))) if ok]
+    b.debug = {"attempts": [{"method": a.method, "reason": a.reason} for a in attempts],
+               "dumpsys": dump, "sysfs": sysfs, "termux_api": api, "root_sysfs_tried": root_sysfs_tried,
+               "temperature_candidates": [{"source": s_, "raw": r, "celsius": c} for s_, r, c in cands]}
+    _LAST_DEBUG.clear()
+    _LAST_DEBUG.update(b.debug)
+    if not dump:
+        b.notes.append(t("dumpsys indisponível: valores vindos do sysfs/Termux:API.",
+                         "dumpsys unavailable: values come from sysfs/Termux:API."))
+    if _int(dump.get("temperature")) == 0:
+        b.notes.append(t("o dumpsys reporta temperatura 0 (sem leitura do sensor).",
+                         "dumpsys reports temperature 0 (no sensor reading)."))
 
     # Nível (respeita `scale`, normalmente 100)
-    level, scale = _int(d.get("level")), _int(d.get("scale")) or 100
+    level, scale = _int(dump.get("level")), _int(dump.get("scale")) or 100
     if level is None:
         level, scale = _int(sysfs.get("capacity")), 100
+    if level is None and api.get("percentage") is not None:
+        level, scale = _int(api.get("percentage")), 100
     if level is not None:
         b.percent = max(0, min(100, round(level * 100 / scale)))
 
-    b.status, b.health = _int(d.get("status")), _int(d.get("health"))
-    b.present = _bool(d.get("present"))
-    b.technology = d.get("technology")
-    b.ac, b.usb = _bool(d.get("ac_powered")), _bool(d.get("usb_powered"))
-    b.wireless = _bool(d.get("wireless_powered"))
+    b.status, b.health = _int(dump.get("status")), _int(dump.get("health"))
+    if b.status is None:
+        b.status = _STATUS_TXT.get(str(sysfs.get("status") or api.get("status") or "").strip().lower())
+    if b.health is None:
+        b.health = _HEALTH_TXT.get(str(sysfs.get("health") or api.get("health") or "").strip().lower())
+    b.present = _bool(dump.get("present"))
+    if b.present is None and sysfs.get("present") in ("0", "1"):
+        b.present = sysfs["present"] == "1"
+    b.technology = dump.get("technology") or sysfs.get("technology")
+    b.ac, b.usb = _bool(dump.get("ac_powered")), _bool(dump.get("usb_powered"))
+    b.wireless = _bool(dump.get("wireless_powered"))
+    if b.ac is None and api.get("plugged"):
+        plug = str(api["plugged"]).upper()
+        b.ac, b.usb, b.wireless = plug.endswith("AC"), plug.endswith("USB"), plug.endswith("WIRELESS")
 
-    temp = _int(d.get("temperature"))
-    if temp is not None:
-        b.temp_c = temp / 10  # décimos de grau
+    b.voltage_v = _volt(dump.get("voltage")) or _volt(sysfs.get("voltage_now")) or _volt(sysfs.get("batt_vol"))
 
-    volt = _int(d.get("voltage"))
-    if volt:
-        b.voltage_v = volt / 1_000_000 if volt > 100_000 else volt / 1000
-
-    counter = _int(d.get("charge_counter")) or _int(sysfs.get("charge_counter"))
+    # charge_counter: µAh no AOSP, mas alguns kernels já entregam em mAh (mesma heurística das capacidades).
+    counter = _int(dump.get("charge_counter")) or _int(sysfs.get("charge_counter"))
     if counter and counter > 0:
-        b.charge_mah = counter / 1000  # µAh -> mAh
+        b.charge_mah = _to_mah(counter)
 
-    cur = _int(d.get("max_charging_current"))
+    cur = _int(dump.get("max_charging_current"))
     if cur and cur > 0:
         b.max_current_ma = cur / 1000
-    mvolt = _int(d.get("max_charging_voltage"))
+    mvolt = _int(dump.get("max_charging_voltage"))
     if mvolt and mvolt > 0:
         b.max_voltage_v = mvolt / 1_000_000
 
-    now = _int(sysfs.get("current_now"))
-    if now:
-        b.current_ma = abs(now) / 1000
+    b.current_ma = _cur_ma(sysfs)
+    if b.current_ma is None and api.get("current"):
+        b.current_ma = abs(_int(api["current"]) or 0) / 1000 or None
 
     # Ciclos: qualquer chave "*cycle*" no dumpsys, senão sysfs. 0 é tratado como
     # "não suportado" (muitos kernels Unisoc/Samsung devolvem 0 fixo).
-    cycles = next((_int(v) for k, v in d.items() if "cycle" in k), None)
+    cycles = next((_int(v) for k, v in dump.items() if "cycle" in k), None)
     if not cycles:
-        cycles = _int(sysfs.get("cycle_count")) or _int(sysfs.get("battery_cycle"))
+        cycles = _int(sysfs.get("cycle_count")) or _int(sysfs.get("battery_cycle")) or _int(sysfs.get("batt_cycle_count"))
     b.cycles = cycles if cycles and cycles > 0 else None
 
     b.full_mah = _to_mah(_int(sysfs.get("charge_full")))
@@ -544,8 +746,17 @@ def build_view(b, width):
             Text("\n".join(alerts), style="bold red"),
             title=t("Alertas", "Alerts"), border_style="red", expand=False,
         ))
-    footer = t(f"fonte: dumpsys ({METHOD_LABELS[b.method]}) • {time.strftime('%H:%M:%S')}",
-               f"source: dumpsys ({METHOD_LABELS[b.method]}) • {time.strftime('%H:%M:%S')}")
+    srcs = " + ".join(b.sources) or "?"
+    footer = t(f"fontes: {srcs} ({METHOD_LABELS.get(b.method, b.method)}) • {time.strftime('%H:%M:%S')}",
+               f"sources: {srcs} ({METHOD_LABELS.get(b.method, b.method)}) • {time.strftime('%H:%M:%S')}")
+    if b.temp_c is not None and b.temp_source and b.temp_source != "dumpsys":
+        footer += t(f"\ntemperatura via {b.temp_source} (o dumpsys não deu leitura válida)",
+                    f"\ntemperature via {b.temp_source} (dumpsys gave no valid reading)")
+    if b.temp_c is None:
+        footer += t("\ntemperatura: nenhuma fonte deu leitura válida (rode `battery --debug` e me mande a saída)",
+                    "\ntemperature: no source gave a valid reading (run `battery --debug` and send me the output)")
+    for note in b.notes:
+        footer += "\n" + note
     if not b.cycles and not b.full_mah:
         footer += t("\nciclos e capacidade real: não expostos por este aparelho",
                     "\ncycles and actual capacity: not exposed by this device")
@@ -608,6 +819,8 @@ def to_dict(b):
         "present": b.present,
         "technology": b.technology,
         "temperature_c": r(b.temp_c),
+        "temperature_source": b.temp_source,
+        "sources": b.sources,
         "voltage_v": r(b.voltage_v, 3),
         "current_ma": r(signed_current(b), 0),
         "charge_mah": r(b.charge_mah, 0),
@@ -641,12 +854,39 @@ def parse_args(argv=None):
                    help=t("atualiza continuamente (padrão: a cada 2 s). Ctrl+C sai.", "refresh continuously (default: every 2 s). Ctrl+C exits."))
     p.add_argument("-j", "--json", action="store_true",
                    help=t("saída em JSON (com --watch: uma linha JSON por leitura).", "JSON output (with --watch: one JSON line per reading)."))
+    p.add_argument("--debug", action="store_true",
+                   help=t("mostra o que cada fonte (dumpsys, sysfs, Termux:API) devolveu, em JSON, e sai. "
+                          "Cole a saída num relato de aparelho quando algum valor vier errado ou N/A.",
+                          "shows what each source (dumpsys, sysfs, Termux:API) returned, as JSON, and exits. "
+                          "Paste it in a device report when a value is wrong or N/A."))
     p.add_argument("--lang", choices=("pt", "en"),
                    help=t("idioma das mensagens (padrão: pt; ou HL_LANG=en).", "message language (default: pt; or HL_LANG=en)."))
     args = p.parse_args(argv)
     if args.watch is not None and args.watch < 0.5:
         p.error(t("o intervalo do --watch deve ser de pelo menos 0.5 s", "the --watch interval must be at least 0.5 s"))
     return args
+
+
+def run_debug():
+    """`battery --debug`: o que cada fonte devolveu (sem dados pessoais) para diagnosticar leituras erradas."""
+    info = {
+        "tool": "battery",
+        "python": sys.version.split()[0],
+        "euid": getattr(os, "geteuid", lambda: -1)(),
+        "dumpsys_bin": DUMPSYS_BIN,
+        "root_tools": {x: shutil.which(x) for x in ("su", "sudo")},
+        "termux_api": bool(shutil.which("termux-battery-status")),
+        "methods": list(_available_methods()),
+    }
+    try:
+        collect()
+        info["result"] = "ok"
+    except BatteryError as err:
+        info["result"] = "error"
+        info["errors"] = [{"method": a.method, "reason": a.reason} for a in err.attempts]
+    info["collected"] = dict(_LAST_DEBUG)
+    print(json.dumps(info, ensure_ascii=False, indent=2, default=str))
+    return 0 if info["result"] == "ok" else 1
 
 
 def run_json(args):
@@ -692,6 +932,8 @@ def run_watch(console, interval):
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.debug:
+        return run_debug()
     if args.json:
         return run_json(args)
 
