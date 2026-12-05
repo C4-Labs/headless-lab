@@ -69,6 +69,8 @@ A interface tem **5 abas**, trocadas com `TAB`:
 | `restaurar-leve` | Desfaz o `leve` | Voltar ao normal |
 | `restaurar-interface` | Volta SystemUI, launcher, wallpaper, teclado | Recuperar de um `minimo` |
 | `restaurar-tudo` | Reativa tudo que foi desativado por perfis | Reset completo |
+| `extras-seguros` | Só o que o catálogo ampliado marca como **seguro** (AOSP, telefonia, Samsung/Google sistema, ROM) | Limpeza extra, depois do `servidor-seguro` |
+| `restaurar-extras` | Desfaz o `extras-seguros` | Voltar ao normal |
 
 ```bash
 appctl --profile servidor-seguro -n   # só mostra o que seria feito
@@ -91,6 +93,12 @@ O `appctl` **recusa** desativar pacotes críticos:
 Se um perfil tentar mexer nesses, a operação é abortada com a lista do que foi
 bloqueado. Você também não consegue aplicar um plano que deixe o aparelho **sem
 teclado** — proteção para que AnyDesk/ADB continuem funcionando.
+
+!!! note "Acesso root e erros"
+    O `appctl` testa o root uma vez (`id -u`) e roda cada ação **uma só vez**. Se o
+    script falhar ou for encerrado, a mensagem diz "Falhou como root" (e não "Sem
+    root"). Reiniciar a SystemUI usa `pidof`/`kill`, nunca `pkill -f`, que matava o
+    próprio comando (`su: código -15`).
 
 ## Reparo (`--repair`)
 
@@ -137,6 +145,30 @@ appctl --disable "google.android"   # múltiplos matches: aborta e lista
 
 Se o trecho combiver com mais de um pacote, o `appctl` lista as opções e pede
 para refinar. Pacotes bloqueados são recusados mesmo com match exato.
+
+## Catálogo ampliado
+
+Além das categorias dos perfis antigos, o catálogo classifica cerca de **250 pacotes de
+sistema** do A03 Core (Android 13 Go, One UI Core) e de ROMs AOSP/Lineage/Havoc
+(Galaxy J7 Prime, Android 8.1) em quatro níveis:
+
+| Risco | Significado |
+|---|---|
+| **seguro** | opcional; desativar não afeta boot, rede, ligações nem instalação de apps |
+| **cuidado** | tem uma função que você pode usar (SMS, câmera, alertas, MTP...) |
+| **perigo** | pode quebrar interface, rede, telefonia ou instalação (pede confirmação extra) |
+| **bloqueado** | o `appctl` nunca mexe (framework, Settings, telefonia, Magisk, Termux, provedores, overlays) |
+
+As categorias novas (Android, Telefonia/SIM, Serviços, Samsung/Google sistema, ROM,
+Temas, Instalados por você) **não entram nos perfis antigos**; só o perfil
+`extras-seguros` usa, e apenas os itens "seguro". Pacotes ainda sem classificação
+aparecem como `?` em "Outros" (a função de alguns nomes Samsung não foi confirmada: eles
+ficam como cuidado, com a nota "função não confirmada"). Para listar o que falta no seu aparelho:
+
+```bash
+appctl --list --all --filter "" | grep ' ?'
+appctl --list --all --json > ~/apps.json     # catálogo + estado, para anexar a um relato
+```
 
 ## Estado dos apps (`--list`)
 

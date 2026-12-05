@@ -69,6 +69,8 @@ The interface has **5 tabs**, switched with `TAB`:
 | `restaurar-leve` | Undo `leve` | Back to normal |
 | `restaurar-interface` | Restore SystemUI, launcher, wallpaper, keyboard | Recover from `minimo` |
 | `restaurar-tudo` | Re-enable everything disabled by profiles | Full reset |
+| `extras-seguros` | Only what the extended catalog marks **safe** (AOSP, telephony, Samsung/Google system, ROM) | Extra cleanup, after `servidor-seguro` |
+| `restaurar-extras` | Undo `extras-seguros` | Back to normal |
 
 ```bash
 appctl --profile servidor-seguro -n   # show what would happen only
@@ -91,6 +93,12 @@ appctl --profile ui                   # shortcut for restaurar-interface
 If a profile tries to touch these, the operation is aborted with the list of
 what was blocked. You also can't apply a plan that leaves the device **without
 a keyboard** — protection so AnyDesk/ADB keep working.
+
+!!! note "Root access and errors"
+    `appctl` checks root once (`id -u`) and runs each action **only once**. If the
+    script fails or is killed, the message says "Failed as root" (not "No root").
+    Restarting SystemUI uses `pidof`/`kill`, never `pkill -f`, which used to kill
+    its own command (`su: code -15`).
 
 ## Repair (`--repair`)
 
@@ -137,6 +145,30 @@ appctl --disable "google.android"   # multiple matches: aborts and lists
 
 If the substring matches more than one package, `appctl` lists the options and
 asks you to refine. Blocked packages are refused even with exact match.
+
+## Extended catalog
+
+Beyond the categories used by the old profiles, the catalog classifies about **250
+system packages** from the A03 Core (Android 13 Go, One UI Core) and from AOSP/Lineage/Havoc
+ROMs (Galaxy J7 Prime, Android 8.1) in four levels:
+
+| Risk | Meaning |
+|---|---|
+| **safe** | optional; disabling does not affect boot, network, calls or app installs |
+| **caution** | has a function you may use (SMS, camera, alerts, MTP...) |
+| **danger** | may break the UI, network, telephony or installs (asks for extra confirmation) |
+| **blocked** | `appctl` never touches it (framework, Settings, telephony, Magisk, Termux, providers, overlays) |
+
+The new categories (Android, Telephony/SIM, System services, Samsung/Google system, ROM,
+Themes, Installed by you) **are not part of the old profiles**; only the
+`extras-seguros` profile uses them, and only the "safe" items. Packages still unclassified
+show as `?` under "Other" (the function of a few Samsung names was not confirmed: they
+are marked caution with a "function not confirmed" note). To list what is missing on your device:
+
+```bash
+appctl --list --all --filter "" | grep ' ?'
+appctl --list --all --json > ~/apps.json     # catalog + state, to attach to a report
+```
 
 ## App state (`--list`)
 

@@ -84,9 +84,16 @@ KEEP_SNAPSHOTS = 40
 
 CATS = ["Facebook", "Google", "Samsung", "Terceiros", "Interface", "Teclado", "Sistema"]
 APPS_CATS = CATS[:-1]   # "Sistema" só entra nos perfis headless/ui
+# Categorias do catálogo ampliado: não entram nos perfis antigos (só em 'extras-seguros', e só o que é 'safe').
+CATS_EXTRA = ["Android", "Telefonia", "Servicos", "SamsungSys", "GoogleSys", "ROM", "Temas", "Instalados"]
+ALL_CATS = CATS + CATS_EXTRA
 # As categorias são chaves (perfis, filtros); só o texto exibido é traduzido.
 CAT_LABEL = {"Terceiros": t("Terceiros", "Third-party"), "Teclado": t("Teclado", "Keyboard"),
-             "Sistema": t("Sistema", "System"), "Outros": t("Outros", "Other")}
+             "Sistema": t("Sistema", "System"), "Outros": t("Outros", "Other"),
+             "Android": t("Android (AOSP)", "Android (AOSP)"), "Telefonia": t("Telefonia/SIM", "Telephony/SIM"),
+             "Servicos": t("Serviços do sistema", "System services"), "SamsungSys": t("Samsung (sistema)", "Samsung (system)"),
+             "GoogleSys": t("Google (sistema)", "Google (system)"), "ROM": t("ROM (Lineage/Havoc/Omni)", "ROM (Lineage/Havoc/Omni)"),
+             "Temas": t("Temas e relógios", "Themes and clocks"), "Instalados": t("Instalados por você", "Installed by you")}
 
 
 def cat_label(c):
@@ -154,6 +161,514 @@ CATALOG = [
     ("com.sec.android.emergencylauncher", "Samsung", t("Launcher do modo de emergência", "Emergency mode launcher"), "caution"),
     ("com.spotify.lite", "Terceiros", "Spotify Lite", "safe"),
 ]
+# Catálogo ampliado. As categorias novas (CATS_EXTRA) NÃO entram nos perfis antigos: só no
+# perfil 'extras-seguros' (apenas risco 'safe'). Pesquisa própria; listas de terceiros (GPL) só como referência.
+# Descrição com 'função não confirmada' = nome conhecido, função ainda não verificada: trate como cuidado.
+CATALOG += [
+    # --- Interface (já existente)
+    ("com.android.launcher3", "Interface", t("Launcher AOSP/Trebuchet (sem ele a tela inicial some)",
+        "AOSP/Trebuchet launcher (without it the home screen disappears)"), "danger"),
+    ("com.google.android.apps.nexuslauncher", "Interface", t("Pixel Launcher (sem ele a tela inicial some)",
+        "Pixel Launcher (without it the home screen disappears)"), "danger"),
+    ("com.android.wallpaperpicker", "Interface", t("Seletor de wallpaper do launcher",
+        "Launcher wallpaper picker"), "caution"),
+    ("com.android.wallpaper.livepicker", "Interface", t("Seletor de wallpaper animado",
+        "Live wallpaper picker"), "caution"),
+    ("com.google.android.apps.wallpaper", "Interface", t("Wallpapers (Pixel)",
+        "Wallpapers (Pixel)"), "caution"),
+    ("com.android.dreams.phototable", "Interface", t("Protetor de tela: mesa de fotos",
+        "Screensaver: photo table"), "safe"),
+    # --- Teclado (já existente)
+    ("com.android.inputmethod.latin", "Teclado", t("Teclado AOSP (único teclado em ROMs sem Google; o Termux NÃO é teclado)",
+        "AOSP keyboard (the only keyboard on ROMs without Google; Termux is NOT a keyboard)"), "danger"),
+    ("com.google.android.inputmethod.latin", "Teclado", t("Gboard (se for o teclado ativo, não desative)",
+        "Gboard (do not disable it if it is the active keyboard)"), "danger"),
+    # --- Android (AOSP): apps e utilidades
+    ("com.android.calculator2", "Android", t("Calculadora AOSP",
+        "AOSP Calculator"), "safe"),
+    ("com.android.calendar", "Android", t("Calendário AOSP",
+        "AOSP Calendar"), "safe"),
+    ("com.android.email", "Android", t("E-mail AOSP",
+        "AOSP Email"), "safe"),
+    ("com.android.gallery3d", "Android", t("Galeria AOSP",
+        "AOSP Gallery"), "safe"),
+    ("com.android.terminal", "Android", t("Terminal AOSP (não é o Termux)",
+        "AOSP Terminal (not Termux)"), "safe"),
+    ("com.android.development", "Android", t("Ferramentas de desenvolvedor do AOSP",
+        "AOSP developer tools"), "safe"),
+    ("com.android.camera2", "Android", t("Câmera AOSP (a única câmera em ROMs sem Google)",
+        "AOSP Camera (the only camera on ROMs without Google)"), "caution"),
+    ("com.android.deskclock", "Android", t("Relógio/alarmes AOSP",
+        "AOSP Clock/alarms"), "caution"),
+    ("com.android.dialer", "Android", t("Telefone (discador) AOSP",
+        "AOSP Phone (dialer)"), "caution"),
+    ("com.android.messaging", "Android", t("Mensagens (SMS/MMS) AOSP",
+        "AOSP Messaging (SMS/MMS)"), "caution"),
+    ("com.android.contacts", "Android", t("Contatos (usado pelo discador e pelos SMS)",
+        "Contacts (used by the dialer and SMS)"), "caution"),
+    ("com.android.soundpicker", "Android", t("Seletor de toques (Configurações e Relógio usam)",
+        "Ringtone picker (Settings and Clock use it)"), "caution"),
+    ("com.android.provision", "Android", t("Provisionamento do aparelho (assistente de configuração AOSP)",
+        "Device provisioning (AOSP setup wizard)"), "caution"),
+    ("com.android.documentsui", "Android", t("Seletor de arquivos do sistema (todos os apps usam)",
+        "System file picker (every app uses it)"), "danger"),
+    ("com.android.defcontainer", "Android", t("Serviço que copia APKs na instalação de apps (Android 8)",
+        "Service that copies APKs when installing apps (Android 8)"), "danger"),
+    ("com.android.intentresolver", "Android", t("Menu 'Compartilhar'/'Abrir com' (Android 13+)",
+        "'Share'/'Open with' menu (Android 13+)"), "danger"),
+    ("com.android.musicfx", "Android", t("Equalizador de áudio",
+        "Audio equalizer"), "safe"),
+    ("com.android.quicksearchbox", "Android", t("Busca rápida do AOSP",
+        "AOSP quick search box"), "safe"),
+    ("com.android.soundrecorder", "Android", t("Gravador de voz AOSP",
+        "AOSP Sound recorder"), "safe"),
+    ("com.android.browser", "Android", t("Navegador AOSP",
+        "AOSP Browser"), "safe"),
+    ("com.android.apps.tag", "Android", t("Leitor de tags NFC",
+        "NFC tag reader"), "safe"),
+    ("com.android.avatarpicker", "Android", t("Seletor de avatar do usuário",
+        "User avatar picker"), "safe"),
+    ("com.android.healthconnect.controller", "Android", t("Health Connect (saúde)",
+        "Health Connect"), "safe"),
+    ("com.android.backupconfirm", "Android", t("Confirmação de backup (adb backup)",
+        "Backup confirmation (adb backup)"), "safe"),
+    ("com.android.calllogbackup", "Android", t("Backup do registro de chamadas",
+        "Call log backup"), "safe"),
+    ("com.android.sharedstoragebackup", "Android", t("Backup do armazenamento compartilhado",
+        "Shared storage backup"), "safe"),
+    ("com.android.localtransport", "Android", t("Transporte de backup local",
+        "Local backup transport"), "safe"),
+    ("com.android.bips", "Android", t("Serviço de impressão padrão (BIPS)",
+        "Default print service (BIPS)"), "safe"),
+    ("com.android.printspooler", "Android", t("Fila de impressão",
+        "Print spooler"), "safe"),
+    ("com.android.printservice.recommendation", "Android", t("Recomendação de serviços de impressão",
+        "Print service recommendation"), "safe"),
+    ("com.android.bluetoothmidiservice", "Android", t("Bluetooth MIDI",
+        "Bluetooth MIDI"), "safe"),
+    ("com.android.bookmarkprovider", "Android", t("Provedor de favoritos (legado)",
+        "Bookmark provider (legacy)"), "safe"),
+    ("com.android.htmlviewer", "Android", t("Visualizador de HTML",
+        "HTML viewer"), "safe"),
+    ("com.android.companiondevicemanager", "Android", t("Pareamento de dispositivos acompanhantes (relógios)",
+        "Companion device pairing (watches)"), "safe"),
+    ("com.android.mtp", "Android", t("Host MTP (acessar outro aparelho por USB)",
+        "MTP host (access another device over USB)"), "safe"),
+    ("com.android.traceur", "Android", t("System Tracing (diagnóstico de desempenho)",
+        "System Tracing (performance diagnostics)"), "safe"),
+    ("com.android.storagemanager", "Android", t("Gerenciador de armazenamento (liberar espaço)",
+        "Storage manager (free up space)"), "safe"),
+    ("com.android.onetimeinitializer", "Android", t("Inicializador único do Android",
+        "Android one-time initializer"), "safe"),
+    ("com.android.settings.intelligence", "Android", t("Sugestões e busca das Configurações",
+        "Settings suggestions and search"), "caution"),
+    ("com.android.cameraextensions", "Android", t("Extensões da câmera (HDR, retrato)",
+        "Camera extensions (HDR, portrait)"), "caution"),
+    ("com.android.dynsystem", "Android", t("Sistemas Dinâmicos (DSU): o DSU Sideloader precisa",
+        "Dynamic System Updates (DSU): DSU Sideloader needs it"), "caution"),
+    ("com.android.emergency", "Android", t("Informações de emergência",
+        "Emergency information"), "caution"),
+    # --- Telefonia, SIM e operadora
+    ("com.android.carrierconfig", "Telefonia", t("Configuração da operadora (VoLTE, APN, dados)",
+        "Carrier configuration (VoLTE, APN, data)"), "danger"),
+    ("com.android.mms.service", "Telefonia", t("Serviço de MMS (mensagens com mídia)",
+        "MMS service (media messages)"), "caution"),
+    ("com.android.ons", "Telefonia", t("Rede oportunista (ONS)",
+        "Opportunistic network service (ONS)"), "caution"),
+    ("com.android.stk", "Telefonia", t("Toolkit do SIM (menus da operadora)",
+        "SIM Toolkit (carrier menus)"), "caution"),
+    ("com.android.stk2", "Telefonia", t("Toolkit do SIM 2 (menus da operadora)",
+        "SIM Toolkit 2 (carrier menus)"), "caution"),
+    ("com.android.carrierdefaultapp", "Telefonia", t("App padrão da operadora (portal de ativação/sem saldo)",
+        "Carrier default app (activation/no-balance portal)"), "caution"),
+    ("com.android.simappdialog", "Telefonia", t("Diálogo de apps do SIM (provisionamento)",
+        "SIM app dialog (provisioning)"), "safe"),
+    ("com.android.cellbroadcastreceiver", "Telefonia", t("Alertas de emergência (cell broadcast)",
+        "Emergency alerts (cell broadcast)"), "caution"),
+    ("com.google.android.cellbroadcastreceiver", "Telefonia", t("Alertas de emergência (módulo Google)",
+        "Emergency alerts (Google module)"), "caution"),
+    ("com.google.android.cellbroadcastservice", "Telefonia", t("Serviço de alertas de emergência",
+        "Emergency alerts service"), "caution"),
+    ("com.android.smspush", "Telefonia", t("Recebe WAP push / mensagens de serviço",
+        "WAP push / service message receiver"), "caution"),
+    ("com.google.android.apps.carrier.carrierwifi", "Telefonia", t("Wi-Fi da operadora",
+        "Carrier Wi-Fi"), "safe"),
+    ("com.samsung.advp.imssettings", "Telefonia", t("Configurações de IMS (VoLTE/Wi-Fi Calling)",
+        "IMS settings (VoLTE/Wi-Fi Calling)"), "caution"),
+    ("com.samsung.android.app.telephonyui", "Telefonia", t("Interface de telefonia Samsung (chamadas e dados móveis)",
+        "Samsung telephony UI (calls and mobile data)"), "danger"),
+    ("com.samsung.android.incallui", "Telefonia", t("Tela de chamada Samsung (sem ela não atende/liga)",
+        "Samsung in-call screen (without it you cannot answer/dial)"), "danger"),
+    ("com.sec.imsservice", "Telefonia", t("Serviço IMS Samsung (VoLTE, Wi-Fi Calling, RCS)",
+        "Samsung IMS service (VoLTE, Wi-Fi Calling, RCS)"), "danger"),
+    ("com.sec.epdg", "Telefonia", t("ePDG: túnel do Wi-Fi Calling",
+        "ePDG: Wi-Fi Calling tunnel"), "caution"),
+    ("com.sec.unifiedwfc", "Telefonia", t("Wi-Fi Calling unificado",
+        "Unified Wi-Fi Calling"), "caution"),
+    ("com.sec.epdgtestapp", "Telefonia", t("Teste do ePDG (engenharia)",
+        "ePDG test app (engineering)"), "safe"),
+    ("com.sec.imslogger", "Telefonia", t("Registro (log) do IMS",
+        "IMS logger"), "safe"),
+    ("com.sec.app.RilErrorNotifier", "Telefonia", t("Avisos de erro do rádio (RIL)",
+        "Radio (RIL) error notifier"), "safe"),
+    ("com.sec.android.RilServiceModeApp", "Telefonia", t("Menu de serviço do rádio (códigos *#...#)",
+        "Radio service menu (*#...# codes)"), "safe"),
+    # --- Serviços do sistema, módulos, recursos e rede (bloqueados ficam intocáveis)
+    ("com.android.vpndialogs", "Servicos", t("Diálogo de VPN (o Tailscale e outras VPNs precisam)",
+        "VPN dialog (Tailscale and other VPNs need it)"), "danger"),
+    ("com.android.wifi.resources", "Servicos", t("Recursos do módulo Wi-Fi",
+        "Wi-Fi module resources"), "danger"),
+    ("com.android.wifi.dialog", "Servicos", t("Diálogos do Wi-Fi (pedidos de rede)",
+        "Wi-Fi dialogs (network requests)"), "caution"),
+    ("com.google.android.connectivity.resources", "Servicos", t("Recursos do módulo de conectividade",
+        "Connectivity module resources"), "danger"),
+    ("com.samsung.android.wifi.resources", "Servicos", t("Recursos do Wi-Fi (Samsung)",
+        "Wi-Fi resources (Samsung)"), "danger"),
+    ("com.samsung.android.wifi.softap.resources", "Servicos", t("Recursos do roteador Wi-Fi (hotspot)",
+        "Wi-Fi hotspot resources"), "danger"),
+    ("com.samsung.android.wifi.softapwpathree.resources", "Servicos", t("Recursos do hotspot WPA3",
+        "WPA3 hotspot resources"), "danger"),
+    ("com.google.mainline.go.primary", "Servicos", t("Módulos principais do Android Go (Mainline)",
+        "Android Go main modules (Mainline)"), "danger"),
+    ("com.google.mainline.go.telemetry", "Servicos", t("Telemetria dos módulos Mainline Go",
+        "Mainline Go telemetry"), "caution"),
+    ("com.google.android.go.documentsui", "Servicos", t("Seletor de arquivos do sistema (Go)",
+        "System file picker (Go)"), "danger"),
+    ("com.google.android.go.captiveportallogin", "Servicos", t("Login de Wi-Fi com portal (hotéis, lojas)",
+        "Captive portal login (hotels, shops)"), "caution"),
+    ("com.google.android.captiveportallogin", "Servicos", t("Login de Wi-Fi com portal (hotéis, lojas)",
+        "Captive portal login (hotels, shops)"), "caution"),
+    ("com.google.android.ext.services", "Servicos", t("Serviços extras do Android (ranking de notificações, autofill)",
+        "Android extra services (notification ranking, autofill)"), "caution"),
+    ("com.google.android.ext.shared", "Servicos", t("Biblioteca compartilhada dos serviços extras",
+        "Extra services shared library"), "caution"),
+    ("android.ext.services", "Servicos", t("Serviços extras do Android (ranking de notificações, autofill)",
+        "Android extra services (notification ranking, autofill)"), "caution"),
+    ("android.ext.shared", "Servicos", t("Biblioteca compartilhada dos serviços extras",
+        "Extra services shared library"), "caution"),
+    ("com.google.android.configupdater", "Servicos", t("Atualizador de configurações do sistema (certificados, listas)",
+        "System config updater (certificates, lists)"), "caution"),
+    ("com.google.android.safetycenter.resources", "Servicos", t("Recursos da Central de Segurança",
+        "Safety Center resources"), "caution"),
+    ("com.android.uwb.resources", "Servicos", t("Recursos de banda ultralarga (UWB)",
+        "Ultra-wideband (UWB) resources"), "caution"),
+    ("com.google.android.sdksandbox", "Servicos", t("Ambiente isolado de SDKs (Privacy Sandbox)",
+        "SDK runtime sandbox (Privacy Sandbox)"), "caution"),
+    ("com.google.android.modulemetadata", "Servicos", t("Metadados dos módulos Mainline",
+        "Mainline modules metadata"), "caution"),
+    ("com.google.android.trichromelibrary", "Servicos", t("Biblioteca Trichrome (Chrome e WebView usam)",
+        "Trichrome library (Chrome and WebView use it)"), "danger"),
+    ("com.android.pacprocessor", "Servicos", t("Processador de proxy PAC",
+        "PAC proxy processor"), "caution"),
+    ("com.android.proxyhandler", "Servicos", t("Tratador de proxy HTTP",
+        "HTTP proxy handler"), "caution"),
+    ("com.android.statementservice", "Servicos", t("Verificação de links de apps (App Links)",
+        "App Links verification"), "caution"),
+    ("com.android.hotspot2.osulogin", "Servicos", t("Login de hotspot Passpoint (Hotspot 2.0)",
+        "Passpoint (Hotspot 2.0) login"), "safe"),
+    ("com.android.cts.ctsshim", "Servicos", t("Casca do CTS (placeholder de segurança; não faz nada)",
+        "CTS shim (security placeholder; does nothing)"), "caution"),
+    ("com.android.cts.priv.ctsshim", "Servicos", t("Casca privilegiada do CTS (placeholder; não faz nada)",
+        "Privileged CTS shim (placeholder; does nothing)"), "caution"),
+    ("com.android.rkpdapp", "Servicos", t("Provisionamento remoto de chaves (Android 13+)",
+        "Remote key provisioning (Android 13+)"), "caution"),
+    ("lineageos.platform", "Servicos", t("Plataforma LineageOS (recursos do sistema)",
+        "LineageOS platform (system resources)"), "blocked"),
+    ("android", "Servicos", t("Framework do Android",
+        "Android framework"), "blocked"),
+    ("com.android.settings", "Servicos", t("Configurações",
+        "Settings"), "blocked"),
+    ("com.android.shell", "Servicos", t("Shell do sistema (adb)",
+        "System shell (adb)"), "blocked"),
+    ("com.android.phone", "Servicos", t("Serviços de telefonia",
+        "Telephony services"), "blocked"),
+    ("com.android.server.telecom", "Servicos", t("Telecom (chamadas)",
+        "Telecom (calls)"), "blocked"),
+    ("com.android.bluetooth", "Servicos", t("Bluetooth",
+        "Bluetooth"), "blocked"),
+    ("com.android.keychain", "Servicos", t("Chaveiro de certificados",
+        "Certificate keychain"), "blocked"),
+    ("com.android.certinstaller", "Servicos", t("Instalador de certificados",
+        "Certificate installer"), "blocked"),
+    ("com.android.externalstorage", "Servicos", t("Armazenamento externo",
+        "External storage"), "blocked"),
+    ("com.android.inputdevices", "Servicos", t("Dispositivos de entrada",
+        "Input devices"), "blocked"),
+    ("com.android.location.fused", "Servicos", t("Localização combinada (fused)",
+        "Fused location"), "blocked"),
+    ("com.android.managedprovisioning", "Servicos", t("Provisionamento gerenciado",
+        "Managed provisioning"), "blocked"),
+    ("com.android.packageinstaller", "Servicos", t("Instalador de pacotes",
+        "Package installer"), "blocked"),
+    ("com.google.android.packageinstaller", "Servicos", t("Instalador de pacotes (Google)",
+        "Package installer (Google)"), "blocked"),
+    ("com.google.android.permissioncontroller", "Servicos", t("Controle de permissões",
+        "Permission controller"), "blocked"),
+    ("com.google.android.webview", "Servicos", t("Android System WebView",
+        "Android System WebView"), "blocked"),
+    ("com.android.webview", "Servicos", t("Android System WebView (AOSP)",
+        "Android System WebView (AOSP)"), "blocked"),
+    ("com.google.android.gms", "Servicos", t("Google Play Services",
+        "Google Play Services"), "blocked"),
+    ("com.google.android.gsf", "Servicos", t("Estrutura de serviços do Google",
+        "Google Services Framework"), "blocked"),
+    ("com.google.android.networkstack.tethering", "Servicos", t("Pilha de rede: compartilhamento de internet",
+        "Network stack: tethering"), "blocked"),
+    ("com.google.android.go.networkstack", "Servicos", t("Pilha de rede (Go)",
+        "Network stack (Go)"), "blocked"),
+    ("com.samsung.android.networkstack", "Servicos", t("Pilha de rede (Samsung)",
+        "Network stack (Samsung)"), "blocked"),
+    ("com.samsung.android.kgclient", "Servicos", t("Cliente Knox Guard",
+        "Knox Guard client"), "blocked"),
+    ("com.topjohnwu.magisk", "Servicos", t("Magisk (seu root)",
+        "Magisk (your root)"), "blocked"),
+    ("org.lineageos.lineagesettings", "Servicos", t("Provedor de configurações do Lineage",
+        "Lineage settings provider"), "blocked"),
+    # --- Samsung: sistema e apps extras
+    ("com.osp.app.signin", "SamsungSys", t("Conta Samsung (login)",
+        "Samsung account (sign-in)"), "safe"),
+    ("com.sec.android.usermanual", "SamsungSys", t("Manual do usuário",
+        "User manual"), "safe"),
+    ("com.sec.android.app.servicemodeapp", "SamsungSys", t("Modo de serviço (códigos *#0*#)",
+        "Service mode (*#0*# codes)"), "safe"),
+    ("com.sec.android.app.setupwizardlegalprovider", "SamsungSys", t("Termos legais do assistente de configuração",
+        "Setup wizard legal terms"), "safe"),
+    ("com.wssyncmldm", "SamsungSys", t("Atualização de software (FOTA): desativar evita OTA",
+        "Software update (FOTA): disabling avoids OTA"), "safe"),
+    ("com.longcheer.midtest", "SamsungSys", t("Teste de fábrica (Longcheer, fabricante do aparelho)",
+        "Factory test (Longcheer, the device maker)"), "safe"),
+    ("android.autoinstalls.config.samsung", "SamsungSys", t("Instalação automática de apps no primeiro boot",
+        "Auto-install of apps on first boot"), "safe"),
+    ("com.samsung.android.bixby.agent", "SamsungSys", t("Bixby",
+        "Bixby"), "safe"),
+    ("com.samsung.android.bixby.service", "SamsungSys", t("Serviço do Bixby",
+        "Bixby service"), "safe"),
+    ("com.samsung.android.bixbyvision.framework", "SamsungSys", t("Bixby Vision",
+        "Bixby Vision"), "safe"),
+    ("com.samsung.android.app.spage", "SamsungSys", t("Samsung Free / página à esquerda",
+        "Samsung Free / left page"), "safe"),
+    ("com.samsung.android.game.gamehome", "SamsungSys", t("Game Launcher",
+        "Game Launcher"), "safe"),
+    ("com.samsung.android.stickercenter", "SamsungSys", t("Central de adesivos",
+        "Sticker center"), "safe"),
+    ("com.samsung.android.livestickers", "SamsungSys", t("Adesivos animados",
+        "Live stickers"), "safe"),
+    ("com.samsung.android.aremoji", "SamsungSys", t("AR Emoji",
+        "AR Emoji"), "safe"),
+    ("com.samsung.android.arzone", "SamsungSys", t("AR Zone",
+        "AR Zone"), "safe"),
+    ("com.samsung.android.visionintelligence", "SamsungSys", t("Visão inteligente (Bixby Vision)",
+        "Vision intelligence (Bixby Vision)"), "safe"),
+    ("com.samsung.android.voc", "SamsungSys", t("Samsung Members",
+        "Samsung Members"), "safe"),
+    ("com.samsung.android.app.tips", "SamsungSys", t("Dicas",
+        "Tips"), "safe"),
+    ("com.samsung.android.app.reminder", "SamsungSys", t("Lembretes",
+        "Reminder"), "safe"),
+    ("com.samsung.android.app.notes", "SamsungSys", t("Samsung Notes",
+        "Samsung Notes"), "safe"),
+    ("com.samsung.android.app.watchmanager", "SamsungSys", t("Galaxy Wearable (relógios)",
+        "Galaxy Wearable (watches)"), "safe"),
+    ("com.samsung.android.themestore", "SamsungSys", t("Loja de temas",
+        "Theme store"), "safe"),
+    ("com.samsung.android.smartcallprovider", "SamsungSys", t("Smart Call (identificação de chamadas)",
+        "Smart Call (caller ID)"), "safe"),
+    ("com.samsung.android.app.taskedge", "SamsungSys", t("Painel Edge (atalhos laterais)",
+        "Edge panel (side shortcuts)"), "safe"),
+    ("com.samsung.android.app.cocktailbarservice", "SamsungSys", t("Serviço do painel Edge",
+        "Edge panel service"), "safe"),
+    ("com.samsung.android.dqagent", "SamsungSys", t("Agente de qualidade do aparelho (telemetria)",
+        "Device quality agent (telemetry)"), "safe"),
+    ("com.sec.android.diagmonagent", "SamsungSys", t("Monitor de diagnóstico (telemetria)",
+        "Diagnostic monitor (telemetry)"), "safe"),
+    ("com.samsung.android.rubin.app", "SamsungSys", t("Sugestões personalizadas (Rubin)",
+        "Personalised suggestions (Rubin)"), "safe"),
+    ("com.sec.android.app.voicenote", "SamsungSys", t("Gravador de voz Samsung",
+        "Samsung Voice Recorder"), "safe"),
+    ("com.sec.android.app.sbrowser", "SamsungSys", t("Samsung Internet",
+        "Samsung Internet"), "safe"),
+    ("com.sec.android.daemonapp", "SamsungSys", t("Clima Samsung",
+        "Samsung Weather"), "safe"),
+    ("com.sec.android.app.shealth", "SamsungSys", t("Samsung Health",
+        "Samsung Health"), "safe"),
+    ("com.sec.android.app.vepreload", "SamsungSys", t("Editor de vídeo Samsung",
+        "Samsung Video Editor"), "safe"),
+    ("com.samsung.android.email.provider", "SamsungSys", t("E-mail Samsung",
+        "Samsung Email"), "safe"),
+    ("com.sec.android.app.billing", "SamsungSys", t("Cobrança da Galaxy Store",
+        "Galaxy Store billing"), "safe"),
+    ("com.sec.android.easyonehand", "SamsungSys", t("Modo uma mão",
+        "One-handed mode"), "safe"),
+    ("com.sec.android.app.myfiles", "SamsungSys", t("Meus Arquivos (Samsung)",
+        "My Files (Samsung)"), "caution"),
+    ("com.sec.android.gallery3d", "SamsungSys", t("Galeria Samsung",
+        "Samsung Gallery"), "caution"),
+    ("com.samsung.android.dialer", "SamsungSys", t("Telefone Samsung",
+        "Samsung Phone"), "caution"),
+    ("com.samsung.android.contacts", "SamsungSys", t("Contatos Samsung",
+        "Samsung Contacts"), "caution"),
+    ("com.samsung.android.app.contacts", "SamsungSys", t("Contatos Samsung",
+        "Samsung Contacts"), "caution"),
+    ("com.samsung.android.fmm", "SamsungSys", t("Encontre meu celular (sem ele não localiza o aparelho)",
+        "Find My Mobile (without it you cannot locate the device)"), "caution"),
+    ("com.samsung.android.mobileservice", "SamsungSys", t("Serviços Samsung (integração da conta)",
+        "Samsung services (account integration)"), "caution"),
+    ("com.samsung.android.themecenter", "SamsungSys", t("Central de temas",
+        "Theme center"), "caution"),
+    ("com.samsung.android.scpm", "SamsungSys", t("Gerenciador de políticas Samsung (SCPM)",
+        "Samsung policy manager (SCPM)"), "caution"),
+    ("com.samsung.android.lool", "SamsungSys", t("Cuidados do dispositivo (bateria, memória)",
+        "Device care (battery, memory)"), "caution"),
+    ("com.sec.android.sdhms", "SamsungSys", t("Gerência de saúde do aparelho (bateria e temperatura)",
+        "Device health manager (battery and temperature)"), "caution"),
+    ("com.samsung.android.authfw", "SamsungSys", t("Framework de autenticação (biometria, Samsung Pass)",
+        "Authentication framework (biometrics, Samsung Pass)"), "caution"),
+    ("com.samsung.android.emergency", "SamsungSys", t("Emergência: informações médicas e SOS",
+        "Emergency: medical info and SOS"), "caution"),
+    ("com.sec.android.emergencymode.service", "SamsungSys", t("Modo de emergência Samsung",
+        "Samsung emergency mode"), "caution"),
+    ("com.sec.android.app.SecSetupWizard", "SamsungSys", t("Assistente de configuração Samsung (necessário após reset)",
+        "Samsung setup wizard (needed after a reset)"), "caution"),
+    ("com.sec.android.app.factorykeystring", "SamsungSys", t("Códigos secretos de fábrica (*#06# etc.)",
+        "Factory secret codes (*#06# etc.)"), "caution"),
+    ("com.samsung.android.mtp", "SamsungSys", t("MTP: transferir arquivos por USB com o PC",
+        "MTP: transfer files over USB with a PC"), "caution"),
+    ("com.sec.usbsettings", "SamsungSys", t("Configurações de USB (modo de conexão)",
+        "USB settings (connection mode)"), "caution"),
+    ("com.samsung.android.container", "SamsungSys", t("Contêiner Knox / Pasta Segura",
+        "Knox container / Secure Folder"), "caution"),
+    ("com.samsung.sec.android.application.csc", "SamsungSys", t("CSC: região e operadora (APN, idioma, apps regionais)",
+        "CSC: region and carrier (APN, language, regional apps)"), "caution"),
+    ("com.wsomacp", "SamsungSys", t("OMACP: configuração de operadora por SMS (APN)",
+        "OMACP: carrier configuration over SMS (APN)"), "caution"),
+    ("com.sec.location.nfwlocationprivacy", "SamsungSys", t("Privacidade de localização iniciada pela rede",
+        "Network-initiated location privacy"), "caution"),
+    ("com.samsung.android.cidmanager", "SamsungSys", t("Gerenciador de CID (função não confirmada)",
+        "CID manager (function not confirmed)"), "caution"),
+    ("com.samsung.android.sdm.config", "SamsungSys", t("Configuração SDM Samsung (função não confirmada)",
+        "Samsung SDM config (function not confirmed)"), "caution"),
+    ("com.samsung.memorysaver", "SamsungSys", t("Memory saver Samsung (função não confirmada)",
+        "Samsung memory saver (function not confirmed)"), "caution"),
+    ("com.sec.phone", "SamsungSys", t("Serviço de telefonia Samsung (rádio)",
+        "Samsung telephony service (radio)"), "blocked"),
+    # --- Google: sistema e apps extras
+    ("com.google.android.gms.location.history", "GoogleSys", t("Histórico de localização (Timeline)",
+        "Location History (Timeline)"), "safe"),
+    ("com.google.android.nearby.halfsheet", "GoogleSys", t("Compartilhamento por proximidade (Nearby)",
+        "Nearby sharing"), "safe"),
+    ("com.google.android.ondevicepersonalization.services", "GoogleSys", t("Personalização no aparelho (ads/sugestões)",
+        "On-device personalization (ads/suggestions)"), "safe"),
+    ("com.google.android.tts", "GoogleSys", t("Fala do Google (texto para fala)",
+        "Google Text-to-speech"), "safe"),
+    ("com.svox.pico", "GoogleSys", t("Pico TTS (texto para fala)",
+        "Pico TTS (text-to-speech)"), "safe"),
+    ("com.google.android.markup", "GoogleSys", t("Markup (editor de capturas de tela)",
+        "Markup (screenshot editor)"), "safe"),
+    ("com.google.android.apps.photos", "GoogleSys", t("Google Fotos",
+        "Google Photos"), "safe"),
+    ("com.google.android.apps.mapslite", "GoogleSys", t("Maps Go",
+        "Maps Go"), "safe"),
+    ("com.google.android.gm.lite", "GoogleSys", t("Gmail Go",
+        "Gmail Go"), "safe"),
+    ("com.google.android.calendar", "GoogleSys", t("Google Agenda",
+        "Google Calendar"), "safe"),
+    ("com.google.android.keep", "GoogleSys", t("Google Keep",
+        "Google Keep"), "safe"),
+    ("com.google.android.music", "GoogleSys", t("Google Play Música",
+        "Google Play Music"), "safe"),
+    ("com.google.android.talk", "GoogleSys", t("Hangouts",
+        "Hangouts"), "safe"),
+    ("com.google.android.apps.podcasts", "GoogleSys", t("Google Podcasts",
+        "Google Podcasts"), "safe"),
+    ("com.google.android.projection.gearhead", "GoogleSys", t("Android Auto",
+        "Android Auto"), "safe"),
+    ("com.google.android.apps.work.oobconfig", "GoogleSys", t("Configuração de dispositivo corporativo",
+        "Work device setup"), "safe"),
+    ("com.google.android.apps.kids.familylinkhelper", "GoogleSys", t("Family Link (ajudante)",
+        "Family Link helper"), "safe"),
+    ("com.google.android.calculator", "GoogleSys", t("Calculadora Google",
+        "Google Calculator"), "safe"),
+    ("com.google.android.googlequicksearchbox", "GoogleSys", t("App Google / Assistente (a busca da tela inicial)",
+        "Google app / Assistant (home-screen search)"), "caution"),
+    ("com.google.android.dialer", "GoogleSys", t("Telefone (Google)",
+        "Phone (Google)"), "caution"),
+    ("com.google.android.contacts", "GoogleSys", t("Contatos (Google)",
+        "Contacts (Google)"), "caution"),
+    ("com.google.android.deskclock", "GoogleSys", t("Relógio (Google)",
+        "Clock (Google)"), "caution"),
+    ("com.google.android.apps.turbo", "GoogleSys", t("Device Health Services (bateria adaptativa)",
+        "Device Health Services (adaptive battery)"), "caution"),
+    ("com.google.android.marvin.talkback", "GoogleSys", t("TalkBack (leitor de tela, acessibilidade)",
+        "TalkBack (screen reader, accessibility)"), "caution"),
+    ("com.google.android.syncadapters.contacts", "GoogleSys", t("Sincronização de contatos Google",
+        "Google contacts sync"), "caution"),
+    ("com.google.android.setupwizard", "GoogleSys", t("Assistente de configuração Google (necessário após reset)",
+        "Google setup wizard (needed after a reset)"), "caution"),
+    # --- ROM: LineageOS / Havoc / OmniROM
+    ("org.lineageos.eleven", "ROM", t("Eleven (player de música do Lineage)",
+        "Eleven (Lineage music player)"), "safe"),
+    ("org.lineageos.jelly", "ROM", t("Jelly (navegador do Lineage)",
+        "Jelly (Lineage browser)"), "safe"),
+    ("org.lineageos.lockclock", "ROM", t("LockClock (widget de relógio/clima)",
+        "LockClock (clock/weather widget)"), "safe"),
+    ("org.lineageos.recorder", "ROM", t("Gravador do Lineage",
+        "Lineage Recorder"), "safe"),
+    ("org.lineageos.weather.provider", "ROM", t("Provedor de clima do Lineage",
+        "Lineage weather provider"), "safe"),
+    ("org.lineageos.profiles", "ROM", t("Perfis do sistema (Lineage)",
+        "System profiles (Lineage)"), "caution"),
+    ("org.lineageos.lineageparts", "ROM", t("LineageParts: configurações extras do Lineage/Havoc",
+        "LineageParts: extra Lineage/Havoc settings"), "danger"),
+    ("org.omnirom.omniswitch", "ROM", t("OmniSwitch (barra de recentes)",
+        "OmniSwitch (recents sidebar)"), "safe"),
+    ("org.omnirom.omnijaws", "ROM", t("OmniJaws (clima)",
+        "OmniJaws (weather)"), "safe"),
+    ("org.omnirom.omnibrain", "ROM", t("OmniBrain (recursos inteligentes do Omni)",
+        "OmniBrain (Omni smart features)"), "caution"),
+    ("com.havoc.ota", "ROM", t("Atualizador OTA do Havoc (sem ele não há updates)",
+        "Havoc OTA updater (without it there are no updates)"), "safe"),
+    ("com.havoc.fonts", "ROM", t("Fontes do Havoc",
+        "Havoc fonts"), "caution"),
+    ("android.substratum.service", "ROM", t("Substratum (serviço de temas)",
+        "Substratum (theme service)"), "caution"),
+    # --- Temas e relógios
+    ("com.analog.clocks.avengers", "Temas", t("Relógio analógico: Avengers",
+        "Analog clock: Avengers"), "safe"),
+    ("com.analog.clocks.deadpool", "Temas", t("Relógio analógico: Deadpool",
+        "Analog clock: Deadpool"), "safe"),
+    ("com.analog.clocks.deepnightclock", "Temas", t("Relógio analógico: Deep Night",
+        "Analog clock: Deep Night"), "safe"),
+    ("com.analog.clocks.spiderman", "Temas", t("Relógio analógico: Spider-Man",
+        "Analog clock: Spider-Man"), "safe"),
+    ("com.analog.clocks.transparent", "Temas", t("Relógio analógico: Transparent",
+        "Analog clock: Transparent"), "safe"),
+    ("com.analog.clocks.white", "Temas", t("Relógio analógico: White",
+        "Analog clock: White"), "safe"),
+    ("com.android.settings.black", "Temas", t("Tema preto das Configurações",
+        "Settings black theme"), "caution"),
+    ("com.android.settings.dark", "Temas", t("Tema escuro das Configurações",
+        "Settings dark theme"), "caution"),
+    ("com.android.system.black", "Temas", t("Tema preto do sistema",
+        "System black theme"), "caution"),
+    ("com.android.system.dark", "Temas", t("Tema escuro do sistema",
+        "System dark theme"), "caution"),
+    ("com.android.systemui.black", "Temas", t("Tema preto da SystemUI",
+        "SystemUI black theme"), "caution"),
+    ("com.android.systemui.dark", "Temas", t("Tema escuro da SystemUI",
+        "SystemUI dark theme"), "caution"),
+    ("com.android.systemui.theme.dark", "Temas", t("Tema escuro da SystemUI (Android)",
+        "SystemUI dark theme (Android)"), "caution"),
+    # --- Instalados por você (nunca entram em perfil)
+    ("ru.zdevs.zarchiver", "Instalados", t("ZArchiver (compactador)",
+        "ZArchiver (archiver)"), "safe"),
+    ("vegabobo.dsusideloader", "Instalados", t("DSU Sideloader (instala GSIs; precisa do com.android.dynsystem)",
+        "DSU Sideloader (installs GSIs; needs com.android.dynsystem)"), "safe"),
+    ("com.nightlynexus.touchblocker", "Instalados", t("Touch Blocker (bloqueia o toque na tela; ligado ao seu fluxo de tela)",
+        "Touch Blocker (blocks screen touch; tied to your screen workflow)"), "caution"),
+    ("app.revanced.android.gms", "Instalados", t("GmsCore do ReVanced (o YouTube ReVanced precisa para entrar na conta)",
+        "ReVanced GmsCore (ReVanced YouTube needs it to sign in)"), "caution"),
+]
+
 CAT_INDEX = {p: (c, d, r) for p, c, d, r in CATALOG}
 OLD_LIGHT = [  # listas do antigo ativar-apps / desativar-apps
     "com.facebook.appmanager", "com.facebook.services", "com.facebook.system",
@@ -174,6 +689,7 @@ BLOCKED_EXACT = {
     "com.google.android.networkstack", "com.android.networkstack", "com.samsung.android.networkstack",
     "com.google.android.gms", "com.google.android.gsf", "com.samsung.android.kgclient",
     "com.topjohnwu.magisk", "com.android.captiveportallogin", "com.android.se",
+    "lineageos.platform", "org.lineageos.lineagesettings", "com.google.android.go.networkstack", "com.sec.phone",
 }
 BLOCKED_PREFIX = (
     "com.termux", "com.android.providers.", "com.android.internal.", "com.google.android.overlay.",
@@ -183,7 +699,23 @@ BLOCKED_PREFIX = (
 
 
 def is_blocked(pkg):
-    return pkg in BLOCKED_EXACT or pkg.startswith(BLOCKED_PREFIX) or "overlay" in pkg or ".auto_generated_" in pkg
+    return pkg in BLOCKED_EXACT or pkg.startswith(BLOCKED_PREFIX) or "overlay" in pkg.lower() or ".auto_generated_" in pkg
+
+
+def blocked_desc(pkg):
+    """Descrição genérica para bloqueados que não estão no catálogo por nome."""
+    low = pkg.lower()
+    if "overlay" in low or ".auto_generated_" in low or pkg.startswith(("com.android.theme.", "com.android.internal.")):
+        return t("Sobreposição (RRO): ajusta aparência/configuração do sistema", "Overlay (RRO): tweaks system look/config")
+    if pkg.startswith("com.android.providers."):
+        return t("Provedor de dados do sistema (mídia, contatos, downloads...)", "System data provider (media, contacts, downloads...)")
+    if pkg.startswith("com.termux"):
+        return t("Termux (seu terminal)", "Termux (your terminal)")
+    if pkg.startswith(("com.samsung.android.knox", "com.sec.android.provider.")):
+        return t("Knox / provedores Samsung", "Knox / Samsung providers")
+    if "networkstack" in low:
+        return t("Pilha de rede", "Network stack")
+    return t("Bloqueado: o appctl nunca mexe", "Blocked: appctl never touches it")
 
 
 def risk_of(pkg):
@@ -209,6 +741,11 @@ PROFILES = {
     "restaurar-leve": (t("Reativar a lista do antigo ativar-apps", "Re-enable the old ativar-apps list"), "on", OLD_LIGHT),
     "restaurar-interface": (t("Restaurar interface (SystemUI, launcher, wallpaper, teclado)", "Restore interface (SystemUI, launcher, wallpaper, keyboard)"), "on",
                             _cat("Sistema", "Interface", "Teclado")),
+    "extras-seguros": (t("Extras seguros: só o que o catálogo ampliado marca como 'seguro' (AOSP, telefonia, Samsung/Google sistema, ROM)",
+                         "Safe extras: only what the extended catalog marks 'safe' (AOSP, telephony, Samsung/Google system, ROM)"), "off",
+                       [p for p, c, _, r in CATALOG if c in CATS_EXTRA and c != "Instalados" and r == "safe"]),
+    "restaurar-extras": (t("Reativar os extras seguros", "Re-enable the safe extras"), "on",
+                         [p for p, c, _, r in CATALOG if c in CATS_EXTRA and c != "Instalados" and r == "safe"]),
     "restaurar-tudo": (t("Reativar TUDO do catálogo", "Re-enable EVERYTHING in the catalog"), "on", [p for p, *_ in CATALOG]),
 }
 ALIASES = {"ativar-apps": "restaurar-leve", "desativar-apps": "leve",  # i18n-ok
@@ -221,41 +758,93 @@ ALIASES = {"ativar-apps": "restaurar-leve", "desativar-apps": "leve",  # i18n-ok
 # --------------------------------------------------------------------------- #
 
 class RootError(Exception):
-    def __init__(self, attempts):
-        super().__init__(t("sem root", "no root"))
-        self.attempts = attempts
+    """Falha ao usar root.
+
+    kind="noroot": não deu para virar root (Magisk negou, su/sudo ausentes, tempo esgotado).
+    kind="script": virou root, mas o script falhou ou foi encerrado no meio.
+    Separar os dois evita o falso "Sem root" quando o erro foi do script.
+    """
+
+    def __init__(self, attempts, kind="noroot"):
+        super().__init__(t("sem root", "no root") if kind == "noroot" else t("o script falhou", "the script failed"))
+        self.attempts, self.kind = attempts, kind
+
+    def title(self):
+        return t("Sem root", "No root") if self.kind == "noroot" else t("Falhou como root", "Failed as root")
+
+    def hint(self):
+        if self.kind == "noroot":
+            return t("Abra o Magisk > Superuser e libere o Termux.", "Open Magisk > Superuser and grant access to Termux.")
+        return t("O acesso root está funcionando; o erro foi no comando acima.",
+                 "Root access is working; the error came from the command above.")
 
 
 _ROOT_METHOD = None
+_ROOT_PREFIX = {"root": ["sh", "-c"], "su": ["su", "-c"], "sudo": ["sudo", "-n", "sh", "-c"]}
 
 
-def run_root(script, timeout=90):
-    """Executa um script sh como root (direto, su -c, sudo). Retorna a saída."""
+def probe_root(force=False):
+    """Descobre como virar root testando `id -u` (não o script de verdade).
+
+    Antes, o script inteiro era tentado com `su` e, se saísse com erro, repetido com `sudo`:
+    um erro do próprio script virava "Sem root" e as ações podiam rodar duas vezes.
+    """
     global _ROOT_METHOD
+    if _ROOT_METHOD and not force:
+        return _ROOT_METHOD
+    _ROOT_METHOD = None
+    names = ["root"] if os.geteuid() == 0 else ["su", "sudo"]
     attempts = []
-    if os.geteuid() == 0:
-        order = [("root", ["sh", "-c", script])]
-    else:
-        order = [("su", ["su", "-c", script]), ("sudo", ["sudo", "sh", "-c", script])]
-        if _ROOT_METHOD:
-            order.sort(key=lambda m: m[0] != _ROOT_METHOD)
-    for name, cmd in order:
-        if shutil.which(cmd[0]) is None:
+    for name in names:
+        prefix = _ROOT_PREFIX[name]
+        if shutil.which(prefix[0]) is None:
             attempts.append(t(f"{name}: não encontrado", f"{name}: not found"))
             continue
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                                  stdin=subprocess.DEVNULL, timeout=timeout)
+            proc = subprocess.run(prefix + ["id -u"], capture_output=True, text=True, errors="replace",
+                                  stdin=subprocess.DEVNULL, timeout=30)
         except subprocess.TimeoutExpired:
-            attempts.append(t(f"{name}: tempo esgotado (autorizou no Magisk?)", f"{name}: timed out (did you authorize it in Magisk?)"))
+            attempts.append(t(f"{name}: tempo esgotado (autorizou no Magisk?)",
+                              f"{name}: timed out (did you authorize it in Magisk?)"))
             continue
-        if proc.returncode == 0 or proc.stdout.strip():
+        except OSError as exc:
+            attempts.append(f"{name}: {exc.strerror or exc}")
+            continue
+        if proc.returncode == 0 and "0" in proc.stdout.split():
             _ROOT_METHOD = name
-            return proc.stdout
-        why = (proc.stderr or "").strip().splitlines()
-        code = t(f"código {proc.returncode}", f"code {proc.returncode}")
-        attempts.append(f"{name}: {why[0][:70] if why else code}")
-    raise RootError(attempts)
+            return name
+        why = [ln.strip() for ln in (proc.stderr or proc.stdout or "").splitlines() if ln.strip()]
+        attempts.append(f"{name}: {why[0][:70] if why else t(f'código {proc.returncode}', f'code {proc.returncode}')}")
+    raise RootError(attempts, "noroot")
+
+
+def run_root(script, timeout=90):
+    """Executa um script sh como root. Retorna a saída (stdout).
+
+    O root é verificado antes (probe_root) e o script roda UMA vez. Levanta RootError:
+    kind="noroot" se não há root; kind="script" se o script foi morto, estourou o tempo
+    ou falhou sem imprimir nada.
+    """
+    name = probe_root()
+    try:
+        proc = subprocess.run(_ROOT_PREFIX[name] + [script], capture_output=True, text=True, errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RootError([t(f"{name}: o script passou de {timeout}s e foi interrompido", f"{name}: the script ran past {timeout}s and was stopped")],
+                        "script")
+    out = proc.stdout or ""
+    rc = proc.returncode
+    if rc < 0 or (rc in (137, 143) and not out.strip()):
+        sig = -rc if rc < 0 else rc - 128
+        raise RootError([t(f"{name}: o script foi encerrado pelo sinal {sig} (um 'pkill -f' pode ter casado com o próprio comando)",
+                           f"{name}: the script was terminated by signal {sig} (a 'pkill -f' may have matched its own command line)")],
+                        "script")
+    if rc != 0 and not out.strip():
+        # O root pode ter sido revogado depois do primeiro uso: confirma antes de culpar o script.
+        probe_root(force=True)
+        why = [ln.strip() for ln in (proc.stderr or "").splitlines() if ln.strip()]
+        raise RootError([f"{name}: {why[0][:90] if why else t(f'código {rc}', f'code {rc}')}"], "script")
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -279,7 +868,7 @@ class Pkg:
 
 
 COLLECT = (
-    "pm list packages -U; echo '@@SYS'; pm list packages -s; echo '@@DIS'; pm list packages -d; "
+    "pm list packages -U 2>/dev/null || pm list packages; echo '@@SYS'; pm list packages -s; echo '@@DIS'; pm list packages -d; "
     "echo '@@IME'; ime list -s 2>/dev/null"
 )
 
@@ -298,14 +887,16 @@ def collect():
     disabled = {l[8:] for l in sec["dis"] if l.startswith("package:")}
     pkgs = {}
     for line in sec["pkg"]:
-        m = re.match(r"package:(\S+)\s+uid:(\d+)", line)
+        m = re.match(r"package:(\S+)(?:\s+uid:(\d+))?", line)   # Android antigo pode não ter -U (sem uid)
         if not m:
             continue
         name = m.group(1)
         cat, desc, risk = CAT_INDEX.get(name, ("Outros", "", "unknown"))
         if is_blocked(name):
             risk = "blocked"
-        pkgs[name] = Pkg(name, int(m.group(2)), name in system, name in disabled, cat, desc, risk)
+        if not desc and risk == "blocked":
+            desc = blocked_desc(name)
+        pkgs[name] = Pkg(name, int(m.group(2) or 0), name in system, name in disabled, cat, desc, risk)
     imes = [l.split("/")[0] for l in sec["ime"] if "/" in l]
     return pkgs, imes
 
@@ -572,13 +1163,13 @@ class App:
 
     def rows_apps(self):
         f = self.filter.lower()
-        groups = {c: [] for c in CATS + ["Outros"]}
+        groups = {c: [] for c in ALL_CATS + ["Outros"]}
         for p in sorted(self.pkgs.values(), key=lambda x: x.name):
             groups[p.cat if p.cat in groups else "Outros"].append(p)
         rows = []
-        for c in CATS + ["Outros"]:
+        for c in ALL_CATS + ["Outros"]:
             items = groups[c]
-            if c == "Outros" and not f:
+            if not f:   # bloqueados (nunca tocados) só aparecem quando você filtra
                 items = [p for p in items if p.risk != "blocked"]
             if f:
                 items = [p for p in items if f in p.name.lower() or f in p.desc.lower()]
@@ -793,8 +1384,7 @@ class App:
             if any(p.name == "com.android.systemui" and a == "on" for p, a in changes):
                 run_root(RESTART_UI, timeout=30)
         except RootError as e:
-            self.info(t("Sem root", "No root"), Text("\n".join(e.attempts) + t("\n\nAbra o Magisk > Superuser e libere o Termux.",
-                      "\n\nOpen Magisk > Superuser and grant access to Termux."), style="red"), "red")
+            self.info(e.title(), Text("\n".join(e.attempts) + "\n\n" + e.hint(), style="red"), "red")
             return
         res = parse_apply(out)
         self.reload()
@@ -882,9 +1472,8 @@ class App:
         try:
             self.checks = diagnose()
         except RootError as e:
-            self.checks = [Check("root", t("Acesso root", "Root access"), "fail",
-                                 "; ".join(e.attempts) or t("sem root", "no root"), "",
-                                 t("Abra o Magisk > Superuser e libere o Termux", "Open Magisk > Superuser and grant access to Termux"))]
+            self.checks = [Check("root", t("Acesso root", "Root access") if e.kind == "noroot" else t("Diagnóstico como root", "Diagnosis as root"),
+                                 "fail", "; ".join(e.attempts) or str(e), "", e.hint())]
 
     def rows_reparar(self):
         if self.checks is None:
@@ -913,8 +1502,7 @@ class App:
         try:
             return run_root(script, timeout=timeout)
         except RootError as e:
-            self.info(t("Sem root", "No root"), Text("\n".join(e.attempts) + t("\n\nAbra o Magisk > Superuser e libere o Termux.",
-                      "\n\nOpen Magisk > Superuser and grant access to Termux."), style="red"), "red")
+            self.info(e.title(), Text("\n".join(e.attempts) + "\n\n" + e.hint(), style="red"), "red")
             return None
 
     def run_fix(self, checks, label):
@@ -1183,7 +1771,7 @@ class App:
                 except QuitApp:
                     return
                 except RootError as e:
-                    self.info(t("Sem root", "No root"), Text("\n".join(e.attempts), style="red"), "red")
+                    self.info(e.title(), Text("\n".join(e.attempts) + "\n\n" + e.hint(), style="red"), "red")
 
 
 # --------------------------------------------------------------------------- #
@@ -1203,9 +1791,14 @@ class Check:
 ST_ICON = {"ok": ("✔", "green"), "warn": ("⚠", "yellow"), "fail": ("✖", "bold red"), "info": ("ℹ", "cyan")}
 LAUNCHERS = ["com.sec.android.app.launcher", "com.android.launcher3", "com.sec.android.app.easylauncher",
              "com.google.android.apps.nexuslauncher"]
-WALLPAPER_PKGS = [p for p, c, _, _ in CATALOG if c == "Interface" and "wallpaper" in p]
-IME_PKGS = ["com.sec.android.inputmethod", "com.google.android.inputmethod.latin"]
-RESTART_UI = ("pkill -f com.android.systemui 2>/dev/null || killall com.android.systemui 2>/dev/null; sleep 2; "
+WALLPAPER_PKGS = ["com.android.wallpapercropper", "com.android.wallpaperbackup",
+                  "com.sec.android.app.wallpaperchooser", "com.android.wallpaperpicker"]
+IME_PKGS = ["com.sec.android.inputmethod", "com.google.android.inputmethod.latin", "com.android.inputmethod.latin"]
+# Atenção: nunca use `pkill -f com.android.systemui` aqui. O `su -c "<script>"` carrega o script
+# inteiro na linha de comando, então o padrão casa com o próprio su/sh e o script se mata
+# (código -15, "Terminated"). `pidof`/`killall` comparam só o NOME do processo.
+RESTART_UI = ("P=$(pidof com.android.systemui 2>/dev/null); "
+              "if [ -n \"$P\" ]; then kill $P 2>/dev/null; else killall com.android.systemui 2>/dev/null; fi; sleep 2; "
               "am startservice --user 0 -n com.android.systemui/.SystemUIService >/dev/null 2>&1; true")
 TOUCH_STATE = "/data/local/tmp/touch-ctl.state"
 
@@ -1217,7 +1810,7 @@ echo '@@OVL'; cmd overlay list --user 0 2>/dev/null | grep -i navbar
 echo '@@PROV'; settings get global device_provisioned 2>&1; settings get secure user_setup_complete 2>&1
 echo '@@WMS'; wm size 2>&1; wm density 2>&1
 echo '@@SUIPS'; if pidof com.android.systemui >/dev/null 2>&1 || ps -A -o NAME 2>/dev/null | grep -qx com.android.systemui; then echo 1; else echo 0; fi
-echo '@@HOME'; cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1 | tail -n 3
+echo '@@HOME'; H=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1 | tail -n 3); case "$H" in */*) echo "$H" ;; *) pm resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1 | tail -n 3 ;; esac
 echo '@@WALL'; ls -l /data/system/users/0/ 2>&1 | grep -i wallpaper
 echo '@@IME'; ime list -s 2>&1
 echo '@@TOUCH'; [ -e /data/local/tmp/touch-ctl.state ] && echo hijacked; [ -e /data/data/com.termux/files/home/event_touch ] && echo legacy; true
@@ -1231,7 +1824,7 @@ LAB_SCRIPTS = [
     (t("🔋 Bateria ao vivo", "🔋 Live battery"), "battery", ["--watch"], "py"),
     (t("📦 Swap / ZRAM (menu)", "📦 Swap / ZRAM (menu)"), "createswap", [], "py"),
     (t("🤖 Apps e UIDs (user-list)", "🤖 Apps and UIDs (user-list)"), "user-list", [], "py"),
-    (t("💡 Tela: estado", "💡 Screen: state"), "screen-state", ["-v"], "sh"),
+    (t("💡 Tela: estado completo", "💡 Screen: full state"), "screen-state", ["--all"], "sh"),
     (t("💡 Tela: ligar", "💡 Screen: on"), "screen-toggle", ["--on"], "sh"),
     (t("💡 Tela: desligar", "💡 Screen: off"), "screen-toggle", ["--off"], "sh"),
     (t("👆 Touch: painel", "👆 Touch: panel"), "touch-ctl", ["panel"], "py"),
@@ -1255,11 +1848,9 @@ LAB_ROOT = [
      "cmd statusbar collapse"),
     (t("🔊 Volume +", "🔊 Volume +"), t("Sobe o volume.", "Raises the volume."), "input keyevent 24"),
     (t("🔉 Volume -", "🔉 Volume -"), t("Baixa o volume.", "Lowers the volume."), "input keyevent 25"),
-    (t("🌙 Apagar tela (SLEEP)", "🌙 Turn screen off (SLEEP)"),
-     t("Apaga a tela sem travar o aparelho.", "Turns the screen off without locking the device."), "input keyevent 223"),
-    (t("☀ Acender tela (WAKEUP)", "☀ Turn screen on (WAKEUP)"), t("Acende a tela.", "Turns the screen on."),
-     "input keyevent 224"),
 ]
+# Tela ligar/desligar/estado ficam só em LAB_SCRIPTS (screen-toggle / screen-state): antes havia
+# também "Apagar/Acender tela" aqui, que fazia a mesma coisa sem conferir o estado.
 
 
 def sections(out):
@@ -1432,8 +2023,8 @@ def diagnose():
     wake = first(s.get("WAKE"), "")
     if "Asleep" in wake or "Dozing" in wake:
         out.append(Check("wake", t("Tela", "Screen"), "info",
-                         t("A tela está APAGADA (por isso nada aparece). Use a aba Lab > Acender tela.",
-                           "The screen is OFF (that is why nothing shows up). Use the Lab tab > Turn screen on."), "", ""))
+                         t("A tela está APAGADA (por isso nada aparece). Use a aba Lab > Tela: ligar.",
+                           "The screen is OFF (that is why nothing shows up). Use the Lab tab > Screen: on."), "", ""))
     else:
         out.append(Check("wake", t("Tela", "Screen"), "ok",
                          t("Tela acesa.", "Screen on.") if wake else t("Estado da tela não lido.", "Screen state not read."), "", ""))
@@ -1554,7 +2145,7 @@ def cmd_list(pkgs, show_all, as_json, text):
     items = [p for p in pkgs.values() if show_all or p.name in CAT_INDEX]
     if text:
         items = [p for p in items if text.lower() in p.name.lower() or text.lower() in p.desc.lower()]
-    order = {c: i for i, c in enumerate(CATS + ["Outros"])}
+    order = {c: i for i, c in enumerate(ALL_CATS + ["Outros"])}
     items.sort(key=lambda p: (order.get(p.cat, 99), p.name))
     if as_json:
         print(json.dumps([{"package": p.name, "category": p.cat, "disabled": p.disabled, "risk": p.risk,
@@ -1759,9 +2350,11 @@ def main(argv=None):
                     changes.append((p, act))
         return cli_apply(pkgs, imes, changes, "Manual", args.yes, args.dry_run, args.force)
     except RootError as e:
-        console.print(t("[bold red]Sem acesso root.[/] ", "[bold red]No root access.[/] ") + "; ".join(e.attempts))
-        console.print(t("Abra o Magisk > Superuser e libere o Termux.", "Open Magisk > Superuser and grant access to Termux."))
-        return EXIT_ROOT
+        head = t("[bold red]Sem acesso root.[/] ", "[bold red]No root access.[/] ") if e.kind == "noroot" else \
+            t("[bold red]Falhou como root.[/] ", "[bold red]Failed as root.[/] ")
+        console.print(head + "; ".join(e.attempts))
+        console.print(e.hint())
+        return EXIT_ROOT if e.kind == "noroot" else EXIT_FAIL
     except KeyboardInterrupt:
         console.print(t("\n[yellow]interrompido[/]", "\n[yellow]interrupted[/]"))
         return EXIT_CANCEL
