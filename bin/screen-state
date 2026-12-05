@@ -199,7 +199,8 @@ ago() {  # extrai "(NNN ms ago)" da linha mLast...Time
 }
 
 # Alinha pela contagem de CARACTERES (printf %-Ns conta bytes e desalinha acentos).
-kv() { local l="$1" pad; pad=$((34 - ${#l})); [ "$pad" -ge 1 ] || pad=1; printf '  %s%s%s%*s%s\n' "$C_C" "$l" "$C_N" "$pad" "" "$2"; }
+kv() { local l="$1" pad; [ "$2" = "?" ] && [ "$ALL" = 1 ] && return 0;   # --all: omite o que a ROM não expõe
+  pad=$((34 - ${#l})); [ "$pad" -ge 1 ] || pad=1; printf '  %s%s%s%*s%s\n' "$C_C" "$l" "$C_N" "$pad" "" "$2"; }
 head_() { printf '\n%s%s%s\n' "$C_B" "$1" "$C_N"; }
 
 # ---- saída -------------------------------------------------------------------------------
