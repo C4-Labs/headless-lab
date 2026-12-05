@@ -6,6 +6,7 @@
 #   -o ARQUIVO          grava em ARQUIVO
 #   --stdout            imprime em vez de gravar
 #   --with-user-apps    inclui os nomes dos apps instalados por você (padrão: só a contagem)
+#   --full              despejo COMPLETO, SEM filtro de privacidade (uso pessoal; ver aviso abaixo)
 #   --no-root           não pede root (o relatório fica sem pacotes/bateria/sensores)
 #
 # O que entra: modelo, Android/ROM, kernel, RAM, tipo de root, SELinux, bateria
@@ -15,6 +16,9 @@
 # O que NUNCA entra: serial, IMEI, MAC, IP, SSID, e-mail, conta, apps de usuário
 # (a menos que você peça). Mesmo assim, o texto passa por um filtro que troca
 # IPs, MACs e e-mails por <ip>, <mac>, <email>: leia o arquivo antes de colar.
+#
+# ATENÇÃO: --full inclui serial, IPs, MACs, todos os apps e as propriedades inteiras.
+# Guarde só para você; nunca cole em issue pública.
 #
 # Código de saída: 0 = ok | 2 = sem root (relatório parcial gerado) | 64 = uso inválido
 
@@ -42,6 +46,7 @@ Usage:  hl-diag [-o FILE | --stdout] [--with-user-apps] [--no-root] [--lang en|p
   -o FILE             writes to FILE
   --stdout            prints instead of writing
   --with-user-apps    includes the names of apps you installed (default: count only)
+  --full              COMPLETE dump, NO privacy filter (personal use; see warning below)
   --no-root           does not ask for root (report lacks packages/battery/sensors)
 
 Goes in: model, Android/ROM, kernel, RAM, root type, SELinux, battery (sources and
@@ -51,18 +56,22 @@ NEVER goes in: serial, IMEI, MAC, IP, SSID, e-mail, account, user apps (unless y
 ask). The text also goes through a filter that swaps IPs, MACs and e-mails for
 <ip>, <mac>, <email>: read the file before pasting it.
 
+WARNING: --full includes serial, IPs, MACs, every app and all properties.
+Keep it to yourself; never paste it in a public issue.
+
 Exit code: 0 = ok | 2 = no root (partial report written) | 64 = invalid usage
 EOT
 }
 
-OUT=""; STDOUT=0; USERAPPS=0; ROOT=1
+OUT=""; STDOUT=0; USERAPPS=0; ROOT=1; FULL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) shift; OUT="${1:-}"; [ -n "$OUT" ] || { echo "$(t "-o precisa de um arquivo" "-o needs a file")" >&2; exit 64; } ;;
     --stdout) STDOUT=1 ;;
     --with-user-apps) USERAPPS=1 ;;
+    --full) FULL=1; USERAPPS=1 ;;
     --no-root) ROOT=0 ;;
-    -h|--help) if [ "$LANG_" = en ]; then usage_en; else sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; fi; exit 0 ;;
+    -h|--help) if [ "$LANG_" = en ]; then usage_en; else sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; fi; exit 0 ;;
     *) echo "$(t "argumento desconhecido: $1 (use -h)" "unknown argument: $1 (use -h)")" >&2; exit 64 ;;
   esac
   shift
@@ -119,6 +128,15 @@ echo "@@HOME"; cmd package resolve-activity --brief -a android.intent.action.MAI
 echo "@@IME"; ime list -s 2>/dev/null
 true
 '
+if [ "$FULL" = 1 ]; then
+  ROOT_SCRIPT="$ROOT_SCRIPT"'
+echo "@@FULL_PKG"; pm list packages -f -U -u 2>/dev/null || pm list packages -f -u 2>/dev/null
+echo "@@FULL_BATT"; dumpsys battery 2>&1
+echo "@@FULL_POWER"; dumpsys power 2>&1
+echo "@@FULL_DISPLAY"; dumpsys display 2>&1 | head -n 200
+true
+'
+fi
 ROOT_OUT=""; ROOT_HOW=""
 if [ "$ROOT" = 1 ]; then
   info "$(t "Pedindo root uma vez (aprove no Magisk se aparecer o pop-up)..." "Asking for root once (approve it in Magisk if the pop-up shows)...")"
@@ -138,7 +156,7 @@ fi
 rsec() { printf '%s\n' "$ROOT_OUT" | tr '\r' '\n' | awk -v s="@@$1" '$0 ~ /^@@/ {on = ($0 == s); next} on'; }
 
 MODEL="$(prop ro.product.model)"; MODEL_SAFE="$(printf '%s' "${MODEL:-device}" | tr -c 'A-Za-z0-9._-' '_')"
-[ -n "$OUT" ] || OUT="$HOME/hl-diag-${MODEL_SAFE}.txt"
+[ -n "$OUT" ] || { if [ "$FULL" = 1 ]; then OUT="$HOME/hl-diag-full-${MODEL_SAFE}.txt"; else OUT="$HOME/hl-diag-${MODEL_SAFE}.txt"; fi; }
 
 report() {
   echo "# hl-diag  $(date '+%Y-%m-%d %H:%M')  ($(t "sem dados pessoais" "no personal data"))"
@@ -217,13 +235,22 @@ report() {
   fi
   rm -f "${TMPDIR:-/tmp}/.hl-diag-all.$$" "${TMPDIR:-/tmp}/.hl-diag-sys.$$"
   if [ "$USERAPPS" = 1 ]; then echo; echo "-- user apps --"; rsec PKG_USER | sed 's/^package://' | sort; fi
+  if [ "$FULL" = 1 ]; then
+    sec "FULL: getprop (all)"; getprop 2>/dev/null
+    sec "FULL: pm list packages -f -U -u"; rsec FULL_PKG
+    sec "FULL: dumpsys battery"; rsec FULL_BATT
+    sec "FULL: dumpsys power"; rsec FULL_POWER
+    sec "FULL: dumpsys display (200 lines)"; rsec FULL_DISPLAY
+  fi
 }
+if [ "$FULL" = 1 ]; then redact() { cat; }; fi
 
 if [ "$STDOUT" = 1 ]; then
   report | redact
 else
   report | redact > "$OUT" || { echo "$(t "não consegui gravar $OUT" "could not write $OUT")" >&2; exit 1; }
   info "$(t "Relatório gravado em" "Report written to") $OUT ($(wc -l < "$OUT") $(t "linhas" "lines"))"
+  [ "$FULL" = 1 ] && warn "$(t "--full: SEM filtro de privacidade (serial, IPs, MACs, apps). Não publique este arquivo." "--full: NO privacy filter (serial, IPs, MACs, apps). Do not publish this file.")"
   info "$(t "Leia antes de compartilhar. Para mandar: cole o conteúdo no relato de aparelho do GitHub." "Read it before sharing. To send it: paste the content into the GitHub device report.")"
 fi
 [ -n "$ROOT_OUT" ] || [ "$ROOT" = 0 ] && exit 0 || exit 2

@@ -10,7 +10,11 @@ hl-diag --stdout             # prints instead of writing
 hl-diag -o report.txt        # choose the file
 hl-diag --with-user-apps     # include the names of apps you installed
 hl-diag --no-root            # do not ask for root (partial report)
+hl-diag --full               # complete dump with NO filter, for you only
 ```
+
+!!! warning "`--full`"
+    Writes everything (all properties, `dumpsys`, every app) **without** the privacy filter, to `~/hl-diag-full-<model>.txt`. It contains serial, IPs and MACs: keep it to yourself and never paste it in a public issue.
 
 ## What goes in
 

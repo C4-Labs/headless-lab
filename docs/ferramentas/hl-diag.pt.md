@@ -10,7 +10,11 @@ hl-diag --stdout             # imprime em vez de gravar
 hl-diag -o relatorio.txt     # escolhe o arquivo
 hl-diag --with-user-apps     # inclui os nomes dos apps que você instalou
 hl-diag --no-root            # não pede root (relatório parcial)
+hl-diag --full               # despejo completo SEM filtro, só para você
 ```
+
+!!! warning "`--full`"
+    Grava tudo (propriedades inteiras, `dumpsys`, todos os apps) **sem** o filtro de privacidade, em `~/hl-diag-full-<modelo>.txt`. Contém serial, IPs e MACs: guarde para você e nunca cole em issue pública.
 
 ## O que entra
 

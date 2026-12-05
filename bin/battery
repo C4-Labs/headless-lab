@@ -370,6 +370,18 @@ def read_termux_api():
     exe = shutil.which("termux-battery-status")
     if _TERMUX_API_BAD or not exe:
         return {}
+    # O pacote `termux-api` só traz o comando; quem responde é o APP Termux:API. Confere se ele está
+    # instalado (pm path); se o pm não responder, tenta mesmo assim e confia no timeout.
+    pm = shutil.which("pm")
+    if pm:
+        try:
+            chk = subprocess.run([pm, "path", "com.termux.api"], capture_output=True, text=True,
+                                 stdin=subprocess.DEVNULL, timeout=6)
+            if chk.returncode == 0 and not chk.stdout.strip().startswith("package:"):
+                _TERMUX_API_BAD = True
+                return {}
+        except (subprocess.TimeoutExpired, OSError):
+            pass
     try:
         proc = subprocess.run([exe], capture_output=True, text=True, errors="replace",
                               stdin=subprocess.DEVNULL, timeout=8)

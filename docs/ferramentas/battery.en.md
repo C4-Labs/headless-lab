@@ -47,7 +47,7 @@ The reading combines several sources and **one** is enough to get the level:
 
 1. `dumpsys battery` (direct → `sudo` → `su`);
 2. `/sys/class/power_supply/*` and the battery thermal zones (without root first, then via root);
-3. `termux-battery-status` (Termux:API), only when the temperature is missing or everything fails.
+3. `termux-battery-status` (Termux:API), only when the temperature is missing or everything fails. Before using it, it checks that the Termux:API **app** is installed (`pm path`); without it the source is skipped.
 
 The **temperature** comes from the first source with a plausible value (−30 to
 120 °C; `0` counts as "sensor gave no reading"). Kernels that report tenths
