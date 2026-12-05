@@ -18,9 +18,30 @@ Lê o estado da tela e devolve como **código de saída** — para uso em `if` e
 ```bash
 screen-state                # imprime "Tela Ligada" / "Tela Desligada"
 screen-state -q             # não imprime nada; só o código de saída
-screen-state -v             # mostra também mWakefulness / mHolding
+screen-state -v             # + estado do sistema explicado em português
+screen-state --all          # + brilho, bloqueio, timeout, energia, wake locks, resolução
+screen-state --raw          # + as linhas originais do dumpsys (mWakefulness, mHolding...)
+screen-state -j             # uma linha JSON (scripts, labpulse)
 screen-state --help
 ```
+
+O `-v` não mostra mais as chaves cruas do `dumpsys`. Antes saía
+`mWakefulness=Asleep` e `mHoldingWakeLockSuspendBlocker=false`; agora:
+
+```text
+Tela Desligada
+
+  Estado do sistema                  Dormindo (tela apagada, sistema em repouso)
+  Mudando de estado agora            não
+  CPU presa por wake lock            não
+  Display impedindo a suspensão      não
+```
+
+O `--all` acrescenta as seções **Display** (energia do display, timeout, brilho,
+luz de fundo em `/sys/class/backlight`, resolução, rotação), **Bloqueio** (tela
+de bloqueio e PIN), **Energia** (na tomada, sensor de proximidade, última vez que
+acordou/dormiu) e **Wake locks** (resumo decodificado e os primeiros nomes). Tudo
+vem de **uma única chamada root**; o que a ROM não expõe é simplesmente omitido.
 
 ### Códigos de saída
 

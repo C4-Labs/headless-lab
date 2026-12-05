@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # screen-state - diz se a tela está ligada, e devolve isso como código de saída.
 #
-# Uso:  screen-state [-q] [-v] [--lang en|pt] [-h]
+# Uso:  screen-state [-q] [-v] [--all] [--raw] [-j] [--lang en|pt] [-h]
 #   (sem opções)  imprime "Tela Ligada" ou "Tela Desligada"
 #   -q, --quiet   não imprime nada; só o código de saída
-#   -v, --verbose mostra também mWakefulness / mHolding (o que o script antigo cuspia)
+#   -v, --verbose + o estado do sistema, explicado em português
+#   -a, --all     + brilho, bloqueio, timeout, energia, wake locks, resolução (inclui -v)
+#   --raw         + as linhas originais do dumpsys (mWakefulness, mHolding...)
+#   -j, --json    uma linha JSON (para scripts e para o labpulse)
 #
 # Código de saída (use em scripts):
 #   0 = tela ligada      1 = tela desligada
@@ -13,7 +16,7 @@
 #   if screen-state -q; then echo "ligada"; else echo "desligada"; fi
 #
 # Obs.: 'Dozing' (AOD/Doze) conta como desligada; 'Dreaming' (protetor de tela) como ligada.
-# O dumpsys precisa de root; o script usa su -c e, se falhar, sudo.
+# O dumpsys precisa de root; o script usa su -c e, se falhar, sudo (uma única chamada).
 
 set -u
 
@@ -34,10 +37,13 @@ t() { if [ "$LANG_" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 usage_en() { cat <<'EOT'
 screen-state - tells whether the screen is on, and returns it as the exit code.
 
-Usage:  screen-state [-q] [-v] [--lang en|pt] [-h]
+Usage:  screen-state [-q] [-v] [--all] [--raw] [-j] [--lang en|pt] [-h]
   (no options)  prints "Screen On" or "Screen Off"
   -q, --quiet   prints nothing; only the exit code
-  -v, --verbose also shows mWakefulness / mHolding (what the old script dumped)
+  -v, --verbose + the system state, explained in plain words
+  -a, --all     + brightness, lock, timeout, power, wake locks, resolution (includes -v)
+  --raw         + the original dumpsys lines (mWakefulness, mHolding...)
+  -j, --json    one JSON line (for scripts and labpulse)
   --lang LANG   message language (default: pt; or HL_LANG=en)
 
 Exit code (use it in scripts):
@@ -47,59 +53,93 @@ Exit code (use it in scripts):
   if screen-state -q; then echo "on"; else echo "off"; fi
 
 Note: 'Dozing' (AOD/Doze) counts as off; 'Dreaming' (screen saver) counts as on.
-dumpsys needs root; the script uses su -c and, if that fails, sudo.
+dumpsys needs root; the script uses su -c and, if that fails, sudo (a single call).
 EOT
 }
 
 if [ -n "${SCREEN_COLOR:-}" ]; then COLOR="$SCREEN_COLOR"
 elif [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then COLOR=1; else COLOR=0; fi
-if [ "$COLOR" = 1 ]; then C_R=$'\e[1;31m'; C_G=$'\e[1;32m'; C_D=$'\e[2m'; C_N=$'\e[0m'
-else C_R=; C_G=; C_D=; C_N=; fi
+if [ "$COLOR" = 1 ]; then C_R=$'\e[1;31m'; C_G=$'\e[1;32m'; C_Y=$'\e[33m'; C_C=$'\e[36m'; C_D=$'\e[2m'; C_B=$'\e[1m'; C_N=$'\e[0m'
+else C_R=; C_G=; C_Y=; C_C=; C_D=; C_B=; C_N=; fi
 
-QUIET=0; VERBOSE=0
+QUIET=0; VERBOSE=0; ALL=0; RAW=0; JSON=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -q|--quiet) QUIET=1 ;;
     -v|--verbose) VERBOSE=1 ;;
-    -h|--help) if [ "$LANG_" = en ]; then usage_en; else sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; fi; exit 0 ;;
+    -a|--all) ALL=1; VERBOSE=1 ;;
+    --raw) RAW=1 ;;
+    -j|--json) JSON=1 ;;
+    -h|--help) if [ "$LANG_" = en ]; then usage_en; else sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; fi; exit 0 ;;
     *) echo "$(t "argumento desconhecido: $1 (use -h)" "unknown argument: $1 (use -h)")" >&2; exit 64 ;;
   esac
   shift
 done
 
-# Roda um comando como root (direto, su -c, sudo). Saída em ROOT_OUT.
-ROOT_OUT=""; ROOT_WHY=""
-run_root() {
-  local cmd="$1" out rc m
-  ROOT_WHY=""
-  if [ "$(id -u)" = "0" ]; then
-    ROOT_OUT="$(sh -c "$cmd" 2>&1 </dev/null)"; return $?
-  fi
-  for m in su sudo; do
-    command -v "$m" >/dev/null 2>&1 || { ROOT_WHY="$ROOT_WHY $m: $(t "não encontrado" "not found");"; continue; }
-    if [ "$m" = su ]; then out="$(timeout 20 su -c "$cmd" 2>&1 </dev/null)"; rc=$?
-    else out="$(timeout 20 sudo sh -c "$cmd" 2>&1 </dev/null)"; rc=$?; fi
-    if [ $rc -eq 0 ] && [ -n "$out" ]; then ROOT_OUT="$out"; return 0; fi
-    ROOT_WHY="$ROOT_WHY $m: ${out:-rc=$rc};"
-  done
-  return 1
-}
-
 fail() { [ "$QUIET" = 1 ] || printf '%s[-]%s %s\n' "$C_R" "$C_N" "$1" >&2; exit 2; }
 
-if ! run_root "dumpsys power"; then
-  fail "$(t "não consegui rodar 'dumpsys power' como root (${ROOT_WHY# }). Abra o Magisk > Superuser e conceda acesso ao Termux." "could not run 'dumpsys power' as root (${ROOT_WHY# }). Open Magisk > Superuser and grant access to Termux.")"
+# ---- uma única chamada root: tudo que interessa vem em seções @@NOME ---------------------
+# Só `dumpsys power` é obrigatório; o resto é opcional e falha em silêncio (varia por ROM).
+# Atenção: este texto vai inteiro na linha de comando do `su -c`; por isso nada de `pkill -f`.
+if [ "$ALL" = 1 ] || [ "$JSON" = 1 ]; then
+  EXTRA=1
+else
+  EXTRA=0
 fi
-POWER="$(printf '%s' "$ROOT_OUT" | tr '\r' '\n')"
+SCRIPT="echo '@@POWER'; dumpsys power 2>&1"
+if [ "$EXTRA" = 1 ]; then
+  SCRIPT="$SCRIPT
+echo '@@POLICY'; dumpsys window policy 2>/dev/null | grep -E 'showing=|mAwake|mScreenOnFully|mScreenOnEarly|isKeyguard'
+echo '@@SET'
+for k in screen_brightness screen_brightness_mode screen_off_timeout accelerometer_rotation; do echo \"\$k=\$(settings get system \$k 2>/dev/null)\"; done
+echo \"stay_on=\$(settings get global stay_on_while_plugged_in 2>/dev/null)\"
+echo '@@WM'; wm size 2>/dev/null; wm density 2>/dev/null
+echo '@@BL'
+for d in /sys/class/backlight/*; do
+  [ -d \"\$d\" ] || continue
+  b=; m=; read -r b < \"\$d/brightness\" 2>/dev/null; read -r m < \"\$d/max_brightness\" 2>/dev/null
+  echo \"\${d##*/} \$b \$m\"
+done"
+fi
+SCRIPT="$SCRIPT
+true"
 
-WAKE="$(printf '%s\n' "$POWER" | sed -n 's/^[[:space:]]*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -n1)"
+ROOT_OUT=""; ROOT_WHY=""
+try_root() {  # $1 = su|sudo
+  local out rc pre=""
+  command -v "$1" >/dev/null 2>&1 || { ROOT_WHY="$ROOT_WHY $1: $(t "não encontrado" "not found");"; return 1; }
+  command -v timeout >/dev/null 2>&1 && pre="timeout 25"
+  if [ "$1" = su ]; then out="$($pre su -c "$SCRIPT" 2>&1 </dev/null)"; rc=$?
+  else out="$($pre sudo -n sh -c "$SCRIPT" 2>&1 </dev/null)"; rc=$?; fi
+  case "$out" in
+    *'@@POWER'*) ROOT_OUT="$out"; return 0 ;;     # chegou até o dumpsys: o root funcionou
+  esac
+  ROOT_WHY="$ROOT_WHY $1: $(printf '%s' "${out:-rc=$rc}" | head -n1 | cut -c1-80);"
+  return 1
+}
+if [ "$(id -u)" = "0" ]; then
+  ROOT_OUT="$(sh -c "$SCRIPT" 2>&1 </dev/null)"
+else
+  try_root su || try_root sudo || \
+    fail "$(t "não consegui rodar 'dumpsys power' como root (${ROOT_WHY# }). Abra o Magisk > Superuser e conceda acesso ao Termux." "could not run 'dumpsys power' as root (${ROOT_WHY# }). Open Magisk > Superuser and grant access to Termux.")"
+fi
+
+# Divide a saída em seções.
+sect() { printf '%s\n' "$ROOT_OUT" | tr '\r' '\n' | awk -v s="@@$1" '$0 ~ /^@@/ {on = ($0 == s); next} on'; }
+POWER="$(sect POWER)"
+[ -n "$POWER" ] || fail "$(t "'dumpsys power' não devolveu nada." "'dumpsys power' returned nothing.")"
+
+# Valor de uma chave "mChave=valor" do dumpsys power (primeira ocorrência).
+pv() { printf '%s\n' "$POWER" | sed -n "s/^[[:space:]]*$1=\([^ ]*\).*/\1/p" | head -n1; }
+
+WAKE="$(pv mWakefulness)"
+DISP="$(printf '%s\n' "$POWER" | sed -n 's/.*Display Power: state=\([A-Z_]*\).*/\1/p' | head -n1)"
 if [ -z "$WAKE" ]; then
   # Plano B: estado do display
-  DISP="$(printf '%s\n' "$POWER" | sed -n 's/.*Display Power: state=\([A-Z_]*\).*/\1/p' | head -n1)"
   case "$DISP" in
     ON) WAKE=Awake ;;
     OFF|DOZE*) WAKE=Asleep ;;
-    *) fail "$(t "não achei mWakefulness nem 'Display Power' na saída do dumpsys (${ROOT_OUT:0:60}..." "found neither mWakefulness nor 'Display Power' in the dumpsys output (${ROOT_OUT:0:60}...")." ;;
+    *) fail "$(t "não achei mWakefulness nem 'Display Power' na saída do dumpsys (${POWER:0:60}..." "found neither mWakefulness nor 'Display Power' in the dumpsys output (${POWER:0:60}...")." ;;
   esac
 fi
 
@@ -109,11 +149,141 @@ case "$WAKE" in
   *) fail "$(t "estado de tela desconhecido: '$WAKE'." "unknown screen state: '$WAKE'.")" ;;
 esac
 
+# ---- tradução ----------------------------------------------------------------------------
+yn() { case "$1" in true) t sim yes ;; false) t não no ;; *) t "?" "?" ;; esac; }
+
+wake_txt() {
+  case "$1" in
+    Awake)    t "Acordado (tela e sistema ativos)" "Awake (screen and system active)" ;;
+    Asleep)   t "Dormindo (tela apagada, sistema em repouso)" "Asleep (screen off, system resting)" ;;
+    Dreaming) t "Protetor de tela ativo (conta como ligada)" "Screen saver active (counts as on)" ;;
+    Dozing)   t "Cochilando: Doze/tela sempre ativa (conta como desligada)" "Dozing: Doze/always-on display (counts as off)" ;;
+    *)        printf '%s' "$1" ;;
+  esac
+}
+disp_txt() {
+  case "$1" in
+    ON)  t "ligado" "on" ;;
+    OFF) t "desligado" "off" ;;
+    DOZE_SUSPEND) t "modo soneca (suspenso)" "doze (suspended)" ;;
+    DOZE) t "modo soneca" "doze" ;;
+    "")  t "?" "?" ;;
+    *)   printf '%s' "$1" ;;
+  esac
+}
+# Bits de mWakeLockSummary -> palavras.
+locks_txt() {
+  local v=$(( $1 )) o="" ; [ "$v" -ne 0 ] || { t "nenhum" "none"; return; }
+  (( v & 0x01 )) && o="$o, $(t "CPU" "CPU")"
+  (( v & 0x02 )) && o="$o, $(t "tela forte" "bright screen")"
+  (( v & 0x04 )) && o="$o, $(t "tela fraca" "dim screen")"
+  (( v & 0x08 )) && o="$o, $(t "luz dos botões" "button light")"
+  (( v & 0x10 )) && o="$o, $(t "sensor de proximidade" "proximity sensor")"
+  (( v & 0x20 )) && o="$o, $(t "mantém acordado" "stay awake")"
+  (( v & 0x40 )) && o="$o, $(t "doze" "doze")"
+  (( v & 0x80 )) && o="$o, $(t "desenho (draw)" "draw")"
+  printf '%s' "${o#, }"
+}
+# ms -> "2 min 05 s".
+dur() {
+  local ms="$1" s m h
+  case "$ms" in ''|*[!0-9]*) printf '?'; return ;; esac
+  s=$((ms / 1000)); m=$((s / 60)); h=$((m / 60))
+  if [ "$h" -gt 0 ]; then printf '%dh %02dmin' "$h" $((m % 60))
+  elif [ "$m" -gt 0 ]; then printf '%dmin %02ds' "$m" $((s % 60))
+  else printf '%ds' "$s"; fi
+}
+ago() {  # extrai "(NNN ms ago)" da linha mLast...Time
+  local ms; ms="$(printf '%s\n' "$POWER" | sed -n "s/^[[:space:]]*$1=.*(\([0-9][0-9]*\) ms ago).*/\1/p" | head -n1)"
+  [ -n "$ms" ] && { dur "$ms"; printf ' %s' "$(t "atrás" "ago")"; }
+}
+
+# Alinha pela contagem de CARACTERES (printf %-Ns conta bytes e desalinha acentos).
+kv() { local l="$1" pad; pad=$((34 - ${#l})); [ "$pad" -ge 1 ] || pad=1; printf '  %s%s%s%*s%s\n' "$C_C" "$l" "$C_N" "$pad" "" "$2"; }
+head_() { printf '\n%s%s%s\n' "$C_B" "$1" "$C_N"; }
+
+# ---- saída -------------------------------------------------------------------------------
+if [ "$JSON" = 1 ]; then
+  SET="$(sect SET)"; BL="$(sect BL)"; POL="$(sect POLICY)"
+  sv() { printf '%s\n' "$SET" | sed -n "s/^$1=//p" | head -n1; }
+  num() { case "$1" in ''|*[!0-9-]*) printf 'null' ;; *) printf '%s' "$1" ;; esac; }
+  bool() { case "$1" in true|false) printf '%s' "$1" ;; *) printf 'null' ;; esac; }
+  KG="$(printf '%s\n' "$POL" | sed -n 's/.*[ {]showing=\([a-z]*\).*/\1/p' | head -n1)"
+  BRIGHT="$(printf '%s\n' "$BL" | awk 'NR==1 && $3>0 {printf "%d", $2*100/$3}')"
+  NWL="$(printf '%s\n' "$POWER" | sed -n 's/^[[:space:]]*Wake Locks: size=\([0-9]*\).*/\1/p' | head -n1)"
+  [ "$QUIET" = 1 ] || printf '{"screen_on":%s,"wakefulness":"%s","display_state":"%s","keyguard_showing":%s,"brightness_setting":%s,"backlight_pct":%s,"screen_off_timeout_ms":%s,"wake_locks":%s}\n' \
+    "$([ "$ON" = 1 ] && echo true || echo false)" "$WAKE" "${DISP:-}" "$(bool "$KG")" \
+    "$(num "$(sv screen_brightness)")" "$(num "$BRIGHT")" "$(num "$(sv screen_off_timeout)")" "$(num "$NWL")"
+  [ "$ON" = 1 ] && exit 0 || exit 1
+fi
+
 if [ "$QUIET" = 0 ]; then
   if [ "$ON" = 1 ]; then printf '%s%s%s\n' "$C_G" "$(t "Tela Ligada" "Screen On")" "$C_N"
   else printf '%s%s%s\n' "$C_R" "$(t "Tela Desligada" "Screen Off")" "$C_N"; fi
+
   if [ "$VERBOSE" = 1 ]; then
-    printf '%s%s%s\n' "$C_D" "$(printf '%s\n' "$POWER" | grep -E 'mHolding|mWakefulness' | sed 's/^[[:space:]]*//')" "$C_N"
+    echo
+    kv "$(t "Estado do sistema" "System state")" "$(wake_txt "$WAKE")"
+    kv "$(t "Mudando de estado agora" "Changing state now")" "$(yn "$(pv mWakefulnessChanging)")"
+    kv "$(t "CPU presa por wake lock" "CPU held by a wake lock")" "$(yn "$(pv mHoldingWakeLockSuspendBlocker)")"
+    kv "$(t "Display impedindo a suspensão" "Display blocking suspend")" "$(yn "$(pv mHoldingDisplaySuspendBlocker)")"
+  fi
+
+  if [ "$ALL" = 1 ]; then
+    SET="$(sect SET)"; BL="$(sect BL)"; POL="$(sect POLICY)"; WM="$(sect WM)"
+    sv() { printf '%s\n' "$SET" | sed -n "s/^$1=//p" | head -n1; }
+
+    head_ "$(t "Display" "Display")"
+    kv "$(t "Energia do display" "Display power")" "$(disp_txt "$DISP")"
+    to="$(sv screen_off_timeout)"; [ -n "$to" ] || to="$(pv mScreenOffTimeoutSetting)"
+    kv "$(t "Apaga sozinha após" "Turns off after")" "$(case "$to" in ''|*[!0-9]*) printf '?' ;; *) dur "$to" ;; esac)"
+    br="$(sv screen_brightness)"; [ -n "$br" ] && [ "$br" != null ] || br="$(pv mScreenBrightnessSetting)"
+    bm="$(sv screen_brightness_mode)"
+    kv "$(t "Brilho (ajuste, 0-255)" "Brightness (setting, 0-255)")" "${br:-?}$([ "$bm" = 1 ] && t " (automático)" " (auto)")"
+    if [ -n "$BL" ]; then
+      printf '%s\n' "$BL" | while read -r name b m; do
+        [ -n "$m" ] && [ "$m" -gt 0 ] 2>/dev/null || continue
+        kv "$(t "Luz de fundo" "Backlight") ($name)" "$b / $m ($((b * 100 / m))%)"
+      done
+    fi
+    sz="$(printf '%s\n' "$WM" | sed -n 's/^Physical size: *//p' | head -n1)"
+    ov="$(printf '%s\n' "$WM" | sed -n 's/^Override size: *//p' | head -n1)"
+    dn="$(printf '%s\n' "$WM" | sed -n 's/^Physical density: *//p' | head -n1)"
+    [ -n "$sz" ] && kv "$(t "Resolução" "Resolution")" "$sz${ov:+ ($(t "ajustada para" "set to") $ov)}${dn:+, ${dn} dpi}"
+    kv "$(t "Rotação automática" "Auto-rotate")" "$(case "$(sv accelerometer_rotation)" in 1) t sim yes ;; 0) t não no ;; *) printf '?' ;; esac)"
+
+    head_ "$(t "Bloqueio" "Lock")"
+    kg="$(printf '%s\n' "$POL" | sed -n 's/.*[ {]showing=\([a-z]*\).*/\1/p' | head -n1)"
+    sec="$(printf '%s\n' "$POL" | sed -n 's/.*[ {]secure=\([a-z]*\).*/\1/p' | head -n1)"
+    kv "$(t "Tela de bloqueio visível" "Lock screen showing")" "$(yn "$kg")"
+    kv "$(t "Bloqueio com senha/PIN" "Secured by PIN/password")" "$(yn "$sec")"
+    sof="$(printf '%s\n' "$POL" | sed -n 's/.*mScreenOnFully=\([a-z]*\).*/\1/p' | head -n1)"
+    [ -n "$sof" ] && kv "$(t "Tela totalmente acesa" "Screen fully on")" "$(yn "$sof")"
+
+    head_ "$(t "Energia" "Power")"
+    pw="$(pv mIsPowered)"; pt="$(pv mPlugType)"
+    case "$pt" in 1) pn=AC ;; 2) pn=USB ;; 4) pn="$(t "sem fio" "wireless")" ;; 8) pn=dock ;; *) pn= ;; esac
+    kv "$(t "Na tomada" "Plugged in")" "$(yn "$pw")${pn:+ ($pn)}"
+    kv "$(t "Manter acesa carregando" "Stay on while charging")" "$(case "$(sv stay_on)" in 0|"") t não no ;; null) printf '?' ;; *) t sim yes ;; esac)"
+    kv "$(t "Sensor de proximidade bloqueando" "Proximity sensor blocking")" "$(yn "$(pv mProximityPositive)")"
+    lw="$(ago mLastWakeTime)"; ls_="$(ago mLastSleepTime)"
+    [ -n "$lw" ] && kv "$(t "Última vez que acordou" "Last woke up")" "$lw"
+    [ -n "$ls_" ] && kv "$(t "Última vez que dormiu" "Last went to sleep")" "$ls_"
+
+    head_ "Wake locks"
+    ws="$(pv mWakeLockSummary)"; us="$(pv mUserActivitySummary)"
+    kv "$(t "Resumo (o que está pedindo)" "Summary (what is requested)")" "$(locks_txt "${ws:-0}")"
+    [ -n "$us" ] && kv "$(t "Atividade do usuário" "User activity")" "$([ $((us)) -ne 0 ] && t "recente" "recent" || t "nenhuma" "none")"
+    nwl="$(printf '%s\n' "$POWER" | sed -n 's/^[[:space:]]*Wake Locks: size=\([0-9]*\).*/\1/p' | head -n1)"
+    kv "$(t "Quantidade" "Count")" "${nwl:-?}"
+    printf '%s\n' "$POWER" | awk '/^[[:space:]]*Wake Locks: size=/ {on=1; next} on && NF==0 {exit} on' | \
+      sed -n "s/^[[:space:]]*\([A-Z_]*WAKE_LOCK\)[[:space:]]*'\([^']*\)'.*/\1 \2/p" | head -n 8 | \
+      while read -r kind tag; do printf '    %s%s%s %s\n' "$C_D" "${kind%_WAKE_LOCK}" "$C_N" "$tag"; done
+  fi
+
+  if [ "$RAW" = 1 ]; then
+    head_ "$(t "Linhas originais do dumpsys" "Original dumpsys lines")"
+    printf '%s%s%s\n' "$C_D" "$(printf '%s\n' "$POWER" | grep -E 'mHolding|mWakefulness|Display Power' | sed 's/^[[:space:]]*/  /')" "$C_N"
   fi
 fi
 [ "$ON" = 1 ] && exit 0 || exit 1

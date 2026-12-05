@@ -17,9 +17,30 @@ and `&&`/`||` in scripts.
 ```bash
 screen-state                # prints "Tela Ligada" / "Tela Desligada"
 screen-state -q             # no output; just exit code
-screen-state -v             # also shows mWakefulness / mHolding
+screen-state -v             # + system state explained in plain words
+screen-state --all          # + brightness, lock, timeout, power, wake locks, resolution
+screen-state --raw          # + the original dumpsys lines (mWakefulness, mHolding...)
+screen-state -j             # one JSON line (scripts, labpulse)
 screen-state --help
 ```
+
+`-v` no longer prints raw `dumpsys` keys. It used to print
+`mWakefulness=Asleep` and `mHoldingWakeLockSuspendBlocker=false`; now:
+
+```text
+Screen Off
+
+  System state                       Asleep (screen off, system resting)
+  Changing state now                 no
+  CPU held by a wake lock            no
+  Display blocking suspend           no
+```
+
+`--all` adds **Display** (display power, timeout, brightness, backlight from
+`/sys/class/backlight`, resolution, rotation), **Lock** (lock screen and PIN),
+**Power** (plugged in, proximity sensor, last wake/sleep) and **Wake locks**
+(decoded summary and the first names). It all comes from a **single root call**;
+whatever the ROM does not expose is simply left out.
 
 ### Exit codes
 
