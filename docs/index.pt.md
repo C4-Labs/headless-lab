@@ -37,7 +37,7 @@ Tudo foi escrito com três regras:
 2. **sempre dar um jeito de voltar atrás** — backups automáticos e rollback nativo;
 3. **nunca travar o boot** — hooks de boot terminam em `exit 0` e têm chave de desligamento.
 
-## As 9 ferramentas
+## As 10 ferramentas
 
 | Comando | Para que serve | Root |
 |---|---|:--:|
@@ -49,8 +49,10 @@ Tudo foi escrito com três regras:
 | [`screen-toggle`](ferramentas/tela.md) | Liga, desliga ou alterna a tela lendo o estado antes | sim |
 | [`user-list`](ferramentas/user-list.md) | Mapa de UIDs → pacotes → processos → RAM | sim |
 | [`labpulse`](ferramentas/labpulse.md) | Telemetria da bateria, temperatura e recursos no Discord, com alertas e painel web | não |
+| [`fk-ctl`](ferramentas/fk-ctl.md) | Nomes personalizados de usuário/host (kernel real preservado) | não |
+| [`hl-diag`](ferramentas/hl-diag.md) | Relatório do aparelho sem dados pessoais, para portar o catálogo e a bateria a um modelo novo | sim\* |
 
-\* o `battery` mostra o que consegue sem root e completa com root.
+\* o `battery` e o `hl-diag` mostram o que conseguem sem root e completam com root.
 
 ## Início rápido
 

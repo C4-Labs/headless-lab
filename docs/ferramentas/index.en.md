@@ -1,7 +1,7 @@
 # Tools — overview
 
-Headless Lab has **7 commands** covering four areas: app management, memory,
-hardware (screen and touch), and observability. All follow the same safety
+Headless Lab has **10 commands** covering five areas: app management, memory,
+hardware (screen and touch), observability and identity. All follow the same safety
 patterns.
 
 ## Quick map
@@ -17,6 +17,7 @@ patterns.
 | [`user-list`](user-list.md) | Observability | Python | UID → packages → processes → RAM map, with filters and JSON |
 | [`labpulse`](labpulse.md) | Observability | Python | Discord telemetry (live panel, alerts) and a local web panel |
 | [`fk-ctl`](fk-ctl.md) | Identity | C + Python | Custom user/host names (LD_PRELOAD), real kernel |
+| [`hl-diag`](hl-diag.md) | Portability | Bash | Device report with no personal data (to port catalog and battery) |
 
 ## Common patterns
 

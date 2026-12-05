@@ -334,7 +334,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 </header>
 
 <div class="marq" aria-hidden="true"><div>
-  {% for i in range(2) %}<span><b>$</b> appctl</span><span><b>$</b> createswap</span><span><b>$</b> battery</span><span><b>$</b> touch-ctl</span><span><b>$</b> screen-state</span><span><b>$</b> screen-toggle</span><span><b>$</b> user-list</span><span><b>$</b> labpulse</span><span><b>$</b> fk-ctl</span>{% endfor %}
+  {% for i in range(2) %}<span><b>$</b> appctl</span><span><b>$</b> createswap</span><span><b>$</b> battery</span><span><b>$</b> touch-ctl</span><span><b>$</b> screen-state</span><span><b>$</b> screen-toggle</span><span><b>$</b> user-list</span><span><b>$</b> labpulse</span><span><b>$</b> fk-ctl</span><span><b>$</b> hl-diag</span>{% endfor %}
 </div></div>
 
 <section id="numeros">
@@ -343,7 +343,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
     <h2 class="reveal">{{ t('Pouco hardware, <em>muito servidor</em>.', 'Little hardware, <em>plenty of server</em>.') }}</h2>
     <p class="lead reveal">{{ t('O projeto nasceu para manter um <b>Galaxy A03 Core</b> vivo como servidor. Se roda em 2 GB de RAM e ARM de 32 bits, roda em muita coisa por aí.', 'The project was born to keep a <b>Galaxy A03 Core</b> alive as a server. If it runs on 2 GB of RAM and 32-bit ARM, it runs on plenty of other things.') }}</p>
     <div class="stats">
-      <div class="card stat reveal"><strong data-count="9">0</strong><span>{{ t('ferramentas', 'tools') }}</span></div>
+      <div class="card stat reveal"><strong data-count="10">0</strong><span>{{ t('ferramentas', 'tools') }}</span></div>
       <div class="card stat reveal" style="--d:.08s"><strong><span data-count="2" style="display:inline;color:inherit;margin:0;font:inherit">0</span> GB</strong><span>{{ t('de RAM bastam', 'of RAM is enough') }}</span></div>
       <div class="card stat reveal" style="--d:.16s"><strong>24/7</strong><span>{{ t('servidor SSH', 'SSH server') }}</span></div>
       <div class="card stat reveal" style="--d:.24s"><strong data-count="0">0</strong><span>{{ t('apps desinstalados (só desativados)', 'apps uninstalled (only disabled)') }}</span></div>

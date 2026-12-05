@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# hl-diag - gera um relatório do aparelho (sem dados pessoais) para portar o Headless Lab.
+#
+# Uso:  hl-diag [-o ARQUIVO | --stdout] [--with-user-apps] [--no-root] [--lang en|pt] [-h]
+#   (sem opções)        grava ~/hl-diag-<modelo>.txt e mostra o caminho
+#   -o ARQUIVO          grava em ARQUIVO
+#   --stdout            imprime em vez de gravar
+#   --with-user-apps    inclui os nomes dos apps instalados por você (padrão: só a contagem)
+#   --no-root           não pede root (o relatório fica sem pacotes/bateria/sensores)
+#
+# O que entra: modelo, Android/ROM, kernel, RAM, tipo de root, SELinux, bateria
+# (fontes e temperatura), sensores térmicos, tela, launcher/teclado e a lista de
+# pacotes de SISTEMA com UID e estado. É para ajustar o catálogo do appctl e o
+# battery ao seu aparelho.
+# O que NUNCA entra: serial, IMEI, MAC, IP, SSID, e-mail, conta, apps de usuário
+# (a menos que você peça). Mesmo assim, o texto passa por um filtro que troca
+# IPs, MACs e e-mails por <ip>, <mac>, <email>: leia o arquivo antes de colar.
+#
+# Código de saída: 0 = ok | 2 = sem root (relatório parcial gerado) | 64 = uso inválido
+
+set -u
+
+# Idioma: --lang en|pt (em qualquer posição) ou HL_LANG=en|pt. Padrão: pt.
+LANG_="${HL_LANG:-pt}"; _a=("$@"); set --; _i=0
+while [ "$_i" -lt "${#_a[@]}" ]; do
+  case "${_a[$_i]}" in
+    --lang) _i=$((_i+1)); LANG_="${_a[$_i]:-pt}" ;;
+    --lang=*) LANG_="${_a[$_i]#--lang=}" ;;
+    *) set -- "$@" "${_a[$_i]}" ;;
+  esac
+  _i=$((_i+1))
+done
+case "$LANG_" in en*|EN*) LANG_=en ;; *) LANG_=pt ;; esac
+export HL_LANG="$LANG_"
+t() { if [ "$LANG_" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
+usage_en() { cat <<'EOT'
+hl-diag - builds a device report (no personal data) to port Headless Lab.
+
+Usage:  hl-diag [-o FILE | --stdout] [--with-user-apps] [--no-root] [--lang en|pt] [-h]
+  (no options)        writes ~/hl-diag-<model>.txt and prints the path
+  -o FILE             writes to FILE
+  --stdout            prints instead of writing
+  --with-user-apps    includes the names of apps you installed (default: count only)
+  --no-root           does not ask for root (report lacks packages/battery/sensors)
+
+Goes in: model, Android/ROM, kernel, RAM, root type, SELinux, battery (sources and
+temperature), thermal sensors, screen, launcher/keyboard and the list of SYSTEM
+packages with UID and state. It is meant to tune the appctl catalog and battery.
+NEVER goes in: serial, IMEI, MAC, IP, SSID, e-mail, account, user apps (unless you
+ask). The text also goes through a filter that swaps IPs, MACs and e-mails for
+<ip>, <mac>, <email>: read the file before pasting it.
+
+Exit code: 0 = ok | 2 = no root (partial report written) | 64 = invalid usage
+EOT
+}
+
+OUT=""; STDOUT=0; USERAPPS=0; ROOT=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) shift; OUT="${1:-}"; [ -n "$OUT" ] || { echo "$(t "-o precisa de um arquivo" "-o needs a file")" >&2; exit 64; } ;;
+    --stdout) STDOUT=1 ;;
+    --with-user-apps) USERAPPS=1 ;;
+    --no-root) ROOT=0 ;;
+    -h|--help) if [ "$LANG_" = en ]; then usage_en; else sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; fi; exit 0 ;;
+    *) echo "$(t "argumento desconhecido: $1 (use -h)" "unknown argument: $1 (use -h)")" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then C_G=$'\e[1;32m'; C_Y=$'\e[1;33m'; C_C=$'\e[1;36m'; C_N=$'\e[0m'; else C_G=; C_Y=; C_C=; C_N=; fi
+info() { printf '%s[*]%s %s\n' "$C_C" "$C_N" "$*" >&2; }
+warn() { printf '%s[!]%s %s\n' "$C_Y" "$C_N" "$*" >&2; }
+
+# Filtro de privacidade: IPs, MACs e e-mails viram marcadores; seriais são apagados.
+redact() {
+  sed -E \
+    -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g' \
+    -e 's/\b([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b/<mac>/g' \
+    -e 's/[[:alnum:]._+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/<email>/g' \
+    -e 's/([Ss]erial[A-Za-z_.]*[=: ]+)[A-Za-z0-9]{6,}/\1<redacted>/g'
+}
+
+prop() { getprop "$1" 2>/dev/null; }
+sec() { printf '\n== %s ==\n' "$1"; }
+kvp() { printf '%-28s %s\n' "$1" "$2"; }
+HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+findtool() { if [ -x "$HERE/$1" ]; then echo "$HERE/$1"; else command -v "$1" 2>/dev/null; fi; }
+
+# ---- uma chamada root com tudo que precisa dela, em seções @@NOME ------------------------
+ROOT_SCRIPT='
+echo "@@ID"; id -u
+echo "@@SU"; su -v 2>/dev/null; magisk -V 2>/dev/null
+echo "@@SELINUX"; getenforce 2>/dev/null
+echo "@@PKG_SYS"; pm list packages -s -U 2>/dev/null || pm list packages -s 2>/dev/null
+echo "@@PKG_SYS_ALL"; pm list packages -s -u 2>/dev/null
+echo "@@PKG_DIS"; pm list packages -d 2>/dev/null
+echo "@@PKG_USER"; pm list packages -3 2>/dev/null
+echo "@@DUMP_BATT"; dumpsys battery 2>&1
+echo "@@PS"
+for d in /sys/class/power_supply/*; do
+  [ -d "$d" ] || continue
+  ty=; read -r ty < "$d/type" 2>/dev/null
+  echo "[${d##*/}] type=$ty"
+  for k in capacity status health present technology temp batt_temp battery_temp voltage_now batt_vol current_now batt_current_ua_now charge_counter charge_full charge_full_design cycle_count battery_cycle; do
+    v=; [ -r "$d/$k" ] && read -r v < "$d/$k" 2>/dev/null
+    [ -n "$v" ] && echo "  $k=$v"
+  done
+done
+echo "@@THERMAL"
+for z in /sys/class/thermal/thermal_zone*; do
+  [ -d "$z" ] || continue
+  ty=; v=; read -r ty < "$z/type" 2>/dev/null; read -r v < "$z/temp" 2>/dev/null
+  echo "${z##*/} $ty $v"
+done
+echo "@@POWER"; dumpsys power 2>/dev/null | grep -E "mWakefulness=|Display Power|mHolding"
+echo "@@WM"; wm size 2>/dev/null; wm density 2>/dev/null
+echo "@@HOME"; cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 2 || pm resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 2
+echo "@@IME"; ime list -s 2>/dev/null
+true
+'
+ROOT_OUT=""; ROOT_HOW=""
+if [ "$ROOT" = 1 ]; then
+  info "$(t "Pedindo root uma vez (aprove no Magisk se aparecer o pop-up)..." "Asking for root once (approve it in Magisk if the pop-up shows)...")"
+  pre=""; command -v timeout >/dev/null 2>&1 && pre="timeout 60"
+  if [ "$(id -u)" = 0 ]; then ROOT_OUT="$(sh -c "$ROOT_SCRIPT" 2>/dev/null </dev/null)"; ROOT_HOW=root
+  else
+    for m in su sudo; do
+      command -v "$m" >/dev/null 2>&1 || continue
+      if [ "$m" = su ]; then ROOT_OUT="$($pre su -c "$ROOT_SCRIPT" 2>/dev/null </dev/null)"
+      else ROOT_OUT="$($pre sudo -n sh -c "$ROOT_SCRIPT" 2>/dev/null </dev/null)"; fi
+      case "$ROOT_OUT" in *'@@ID'*) ROOT_HOW="$m"; break ;; esac
+      ROOT_OUT=""
+    done
+  fi
+  [ -n "$ROOT_OUT" ] || warn "$(t "Sem root: o relatório sairá parcial." "No root: the report will be partial.")"
+fi
+rsec() { printf '%s\n' "$ROOT_OUT" | tr '\r' '\n' | awk -v s="@@$1" '$0 ~ /^@@/ {on = ($0 == s); next} on'; }
+
+MODEL="$(prop ro.product.model)"; MODEL_SAFE="$(printf '%s' "${MODEL:-device}" | tr -c 'A-Za-z0-9._-' '_')"
+[ -n "$OUT" ] || OUT="$HOME/hl-diag-${MODEL_SAFE}.txt"
+
+report() {
+  echo "# hl-diag  $(date '+%Y-%m-%d %H:%M')  ($(t "sem dados pessoais" "no personal data"))"
+  sec "Device"
+  kvp "manufacturer" "$(prop ro.product.manufacturer)"
+  kvp "model" "$MODEL"
+  kvp "device (codename)" "$(prop ro.product.device)"
+  kvp "board / platform" "$(prop ro.board.platform) / $(prop ro.hardware)"
+  kvp "cpu abi" "$(prop ro.product.cpu.abi) ($(prop ro.product.cpu.abilist))"
+  kvp "android" "$(prop ro.build.version.release) (sdk $(prop ro.build.version.sdk), patch $(prop ro.build.version.security_patch))"
+  kvp "build id / display" "$(prop ro.build.id) / $(prop ro.build.display.id)"
+  kvp "fingerprint" "$(prop ro.build.fingerprint)"
+  kvp "build type / tags" "$(prop ro.build.type) / $(prop ro.build.tags)"
+  for p in ro.havoc.version ro.lineage.version ro.modversion ro.omni.version ro.csc.sales_code ro.config.low_ram ro.boot.verifiedbootstate ro.crypto.state; do
+    v="$(prop "$p")"; [ -n "$v" ] && kvp "$p" "$v"
+  done
+  sec "Kernel / RAM"
+  kvp "uname" "$(uname -srm 2>/dev/null)"
+  case "${LD_PRELOAD:-}" in *libfk*) kvp "persona (libfk)" "$(t "ativa: uname acima é o nome fictício" "active: the uname above is the fake name")" ;; *) kvp "persona (libfk)" "no" ;; esac
+  kvp "cpu cores" "$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)"
+  kvp "cpu hardware" "$(grep -m1 -i '^Hardware' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ *//')"
+  kvp "MemTotal / SwapTotal" "$(awk '/^MemTotal/ {m=$2} /^SwapTotal/ {s=$2} END {printf "%d MiB / %d MiB", m/1024, s/1024}' /proc/meminfo 2>/dev/null)"
+  sec "Root / SELinux / Termux"
+  kvp "root access" "${ROOT_HOW:-$(t "não obtido" "not obtained")}"
+  kvp "su -v / magisk -V" "$(rsec SU | tr '\n' ' ')"
+  kvp "getenforce (root)" "$(rsec SELINUX | tr '\n' ' ')"
+  kvp "getenforce (user)" "$(getenforce 2>/dev/null)"
+  kvp "uid (Termux)" "$(id -u)"
+  kvp "TERMUX_VERSION" "${TERMUX_VERSION:-?}"
+  kvp "python3" "$(python3 -V 2>&1 | head -n1)"
+  kvp "rich" "$(python3 -c 'import importlib.metadata as m; print(m.version("rich"))' 2>/dev/null || echo "$(t "não instalado" "not installed")")"
+  kvp "bash" "${BASH_VERSION}"
+  kvp "PATH has /system/bin" "$(case ":$PATH:" in *:/system/bin:*) echo yes ;; *) echo no ;; esac)"
+  kvp "termux-battery-status" "$(command -v termux-battery-status >/dev/null 2>&1 && echo yes || echo no)"
+
+  sec "Battery: power_supply (sysfs, root)"
+  rsec PS
+  sec "Battery: dumpsys battery (root)"
+  rsec DUMP_BATT
+  sec "Thermal zones (root): zone type raw"
+  rsec THERMAL
+  B="$(findtool battery)"
+  sec "battery --debug"
+  if [ -n "$B" ]; then "$B" --debug --lang en 2>&1 | head -n 120; else echo "(battery: $(t "não encontrado" "not found"))"; fi
+
+  sec "Screen"
+  rsec POWER
+  rsec WM
+  S="$(findtool screen-state)"
+  [ -n "$S" ] && { printf 'screen-state -j: '; "$S" -j 2>&1 | head -n 3; }
+  sec "Launcher / keyboard"
+  echo "HOME:"; rsec HOME
+  echo "IME:"; rsec IME
+
+  sec "Packages"
+  nsys="$(rsec PKG_SYS | grep -c '^package:')"; nall="$(rsec PKG_SYS_ALL | grep -c '^package:')"
+  ndis="$(rsec PKG_DIS | grep -c '^package:')"; nusr="$(rsec PKG_USER | grep -c '^package:')"
+  kvp "system packages" "$nsys"
+  kvp "system incl. uninstalled (-u)" "$nall"
+  kvp "disabled" "$ndis"
+  kvp "user apps" "$nusr$([ "$USERAPPS" = 1 ] || t " (nomes omitidos; use --with-user-apps)" " (names omitted; use --with-user-apps)")"
+  echo
+  echo "-- system packages: name uid [D = disabled] --"
+  rsec PKG_SYS | sed -n 's/^package:\([^ ]*\) uid:\([0-9]*\).*/\1 \2/p; t; s/^package:\([^ ]*\)$/\1 ?/p' | sort | \
+  while read -r pkg uid; do
+    flags=""
+    rsec PKG_DIS | grep -qx "package:$pkg" && flags="D"
+    echo "$pkg $uid${flags:+ $flags}"
+  done
+  # pacotes de sistema que sumiram do usuário 0 (aparecem só em -s -u)
+  rsec PKG_SYS_ALL | sed -n 's/^package:\([^ ]*\).*/\1/p' | sort > "${TMPDIR:-/tmp}/.hl-diag-all.$$" 2>/dev/null
+  rsec PKG_SYS | sed -n 's/^package:\([^ ]*\).*/\1/p' | sort > "${TMPDIR:-/tmp}/.hl-diag-sys.$$" 2>/dev/null
+  if [ -s "${TMPDIR:-/tmp}/.hl-diag-all.$$" ]; then
+    echo; echo "-- uninstalled for user 0 (U) --"
+    comm -23 "${TMPDIR:-/tmp}/.hl-diag-all.$$" "${TMPDIR:-/tmp}/.hl-diag-sys.$$"
+  fi
+  rm -f "${TMPDIR:-/tmp}/.hl-diag-all.$$" "${TMPDIR:-/tmp}/.hl-diag-sys.$$"
+  if [ "$USERAPPS" = 1 ]; then echo; echo "-- user apps --"; rsec PKG_USER | sed 's/^package://' | sort; fi
+}
+
+if [ "$STDOUT" = 1 ]; then
+  report | redact
+else
+  report | redact > "$OUT" || { echo "$(t "não consegui gravar $OUT" "could not write $OUT")" >&2; exit 1; }
+  info "$(t "Relatório gravado em" "Report written to") $OUT ($(wc -l < "$OUT") $(t "linhas" "lines"))"
+  info "$(t "Leia antes de compartilhar. Para mandar: cole o conteúdo no relato de aparelho do GitHub." "Read it before sharing. To send it: paste the content into the GitHub device report.")"
+fi
+[ -n "$ROOT_OUT" ] || [ "$ROOT" = 0 ] && exit 0 || exit 2

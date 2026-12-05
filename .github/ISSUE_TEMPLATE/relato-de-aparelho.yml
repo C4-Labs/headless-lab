@@ -24,7 +24,7 @@ body:
     id: ferramenta
     attributes:
       label: Ferramenta
-      options: [appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list, labpulse, install.sh]
+      options: [appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list, labpulse, hl-diag, install.sh]
     validations:
       required: true
   - type: textarea

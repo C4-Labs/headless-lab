@@ -89,6 +89,8 @@ nav:
   - ferramentas/user-list.md
   - ferramentas/labpulse.md
   - ferramentas/fk-ctl.md
+  - ferramentas/hl-diag.md
+  - dispositivos.md
   - seguranca.md
   - troubleshooting.md
   - automacao.md

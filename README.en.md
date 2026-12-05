@@ -154,7 +154,7 @@ appctl Unisoc Lab
 
 ## ✨ Features
 
-- 🧰 **9 tools, minimal dependencies:** Python + [`rich`](https://github.com/Textualize/rich) and plain Bash, even on 32-bit ARM.
+- 🧰 **10 tools, minimal dependencies:** Python + [`rich`](https://github.com/Textualize/rich) and plain Bash, even on 32-bit ARM.
 - 🔐 **Painless root:** each script tries directly, then `su -c` (Magisk), then `sudo`. You never type `sudo`, and you get the exact reason when root fails.
 - ⌨️ **Built for the Termux keyboard:** the `appctl` TUI works with just the arrows, <kbd>HOME</kbd>/<kbd>END</kbd>, <kbd>PGUP</kbd>/<kbd>PGDN</kbd>, <kbd>TAB</kbd>, <kbd>ESC</kbd>, <kbd>/</kbd> and <kbd>-</kbd>.
 - 💾 **Backup and undo:** `appctl` writes a backup before every batch; `createswap` rolls back what it did if something fails midway.
@@ -220,6 +220,7 @@ Optional: TAB completion for `createswap` with `createswap --completion` (instru
 | [`user-list`](#user-list) | Map of UIDs → packages → processes → RAM | yes |
 | [`labpulse`](#labpulse) | Discord telemetry: live panel, alerts and a local web panel | no |
 | [`fk-ctl`](#fk-ctl) | Custom user/host names (`renato@a03core`) with the real kernel | no |
+| [`hl-diag`](docs/ferramentas/hl-diag.en.md) | Device report with no personal data, to port the catalog and battery to a new model | yes* |
 
 \* `battery` shows what it can without root and completes the picture with root.
 

@@ -1,7 +1,7 @@
 # Ferramentas — visão geral
 
-O Headless Lab tem **7 comandos** que cobrem quatro áreas: gestão de apps,
-memória, hardware (tela e touch) e observabilidade. Todos seguem os mesmos
+O Headless Lab tem **10 comandos** que cobrem cinco áreas: gestão de apps,
+memória, hardware (tela e touch), observabilidade e identidade. Todos seguem os mesmos
 padrões de segurança.
 
 ## Mapa rápido
@@ -17,6 +17,7 @@ padrões de segurança.
 | [`user-list`](user-list.md) | Observabilidade | Python | Mapa UID → pacotes → processos → RAM, com filtros e JSON |
 | [`labpulse`](labpulse.md) | Observabilidade | Python | Telemetria no Discord (painel ao vivo, alertas) e painel web local |
 | [`fk-ctl`](fk-ctl.md) | Identidade | C + Python | Nomes personalizados de usuário/host (LD_PRELOAD), kernel real |
+| [`hl-diag`](hl-diag.md) | Portabilidade | Bash | Relatório do aparelho sem dados pessoais (para portar catálogo e bateria) |
 
 ## Padrões comuns
 
