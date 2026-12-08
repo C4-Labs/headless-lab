@@ -1552,6 +1552,18 @@ def completion_snippet():
               f"# Tip: put the script in PATH (e.g. ~/../usr/bin) and use '{name}' without './'"))
 
 
+def smart_root_hint(fallback):
+    """Dica de root conforme o que o hl-env detecta (Magisk, KernelSU, APatch, sem su); se falhar, usa `fallback`."""
+    try:
+        here = os.path.dirname(os.path.realpath(__file__))
+        r = subprocess.run(["bash", os.path.join(here, "hl-env"), "root-hint"], capture_output=True, text=True, timeout=12)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except Exception:
+        pass
+    return fallback
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
@@ -1585,10 +1597,8 @@ def main(argv=None):
         reasons = reexec_as_root(argv)  # se der certo, não retorna
         interactive_ok = args.status or args.dry_run or not action_requested(args)
         if not interactive_ok:
-            console.print(Panel(Text("\n".join(reasons) + t("\n\nAbra o Magisk > Superuser e conceda acesso ao Termux.\n"
-                                                           "Teste com: su -c id",
-                                                           "\n\nOpen Magisk > Superuser and grant access to Termux.\n"
-                                                           "Test with: su -c id"), style="red"),
+            console.print(Panel(Text("\n".join(reasons) + "\n\n" + smart_root_hint(t("Abra o Magisk > Superuser e conceda acesso ao Termux.\nTeste com: su -c id",
+                                                                                          "Open Magisk > Superuser and grant access to Termux.\nTest with: su -c id")), style="red"),
                                 title=t("[bold red]Sem root[/bold red]", "[bold red]No root[/bold red]"),
                                 border_style="red", expand=False))
             return 1

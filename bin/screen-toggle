@@ -29,6 +29,10 @@ done
 case "$LANG_" in en*|EN*) LANG_=en ;; *) LANG_=pt ;; esac
 export HL_LANG="$LANG_"
 t() { if [ "$LANG_" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+root_hint() {   # dica conforme o root detectado (hl-env); cai no texto padrão
+  local h; h="$(bash "$(dirname "$(readlink -f "$0")")/hl-env" root-hint 2>/dev/null)"
+  if [ -n "$h" ]; then printf '%s' "$h"; else t "Abra o Magisk > Superuser e conceda acesso ao Termux." "Open Magisk > Superuser and grant access to Termux."; fi
+}
 
 usage_en() { cat <<'EOT'
 screen-toggle - turns the screen on, off or toggles it, reading the state before acting.
@@ -119,7 +123,7 @@ wait_for() {
 
 send_key() { run_root "input keyevent $1"; }
 
-CUR="$(screen_state)" || { run_root "dumpsys power" >/dev/null 2>&1; die 2 "$(t "não consegui ler o estado da tela (root/dumpsys falhou:${ROOT_WHY:- sem detalhes}). Abra o Magisk > Superuser e conceda acesso ao Termux." "could not read the screen state (root/dumpsys failed:${ROOT_WHY:- no details}). Open Magisk > Superuser and grant access to Termux.")"; }
+CUR="$(screen_state)" || { run_root "dumpsys power" >/dev/null 2>&1; die 2 "$(t "não consegui ler o estado da tela (root/dumpsys falhou:${ROOT_WHY:- sem detalhes})." "could not read the screen state (root/dumpsys failed:${ROOT_WHY:- no details}).") $(root_hint)"; }
 
 case "$MODE" in
   on) WANT=on ;;

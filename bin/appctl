@@ -757,6 +757,18 @@ ALIASES = {"ativar-apps": "restaurar-leve", "desativar-apps": "leve",  # i18n-ok
 # Root
 # --------------------------------------------------------------------------- #
 
+def smart_root_hint(fallback):
+    """Dica de root conforme o que o hl-env detecta (Magisk, KernelSU, APatch, sem su); se falhar, usa `fallback`."""
+    try:
+        here = os.path.dirname(os.path.realpath(__file__))
+        r = subprocess.run(["bash", os.path.join(here, "hl-env"), "root-hint"], capture_output=True, text=True, timeout=12)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except Exception:
+        pass
+    return fallback
+
+
 class RootError(Exception):
     """Falha ao usar root.
 
@@ -774,7 +786,7 @@ class RootError(Exception):
 
     def hint(self):
         if self.kind == "noroot":
-            return t("Abra o Magisk > Superuser e libere o Termux.", "Open Magisk > Superuser and grant access to Termux.")
+            return smart_root_hint(t("Abra o Magisk > Superuser e libere o Termux.", "Open Magisk > Superuser and grant access to Termux."))
         return t("O acesso root está funcionando; o erro foi no comando acima.",
                  "Root access is working; the error came from the command above.")
 
