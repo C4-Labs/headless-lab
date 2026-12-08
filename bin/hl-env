@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# hl-env - detecta o ambiente (Android, Termux, arquitetura, root, termux-exec) e diz o que fazer.
+#
+# Uso:  hl-env [show]          resumo legível (padrão)
+#       hl-env --json          tudo em JSON (para scripts)
+#       hl-env --sh            variáveis HLE_* prontas para `eval "$(hl-env --sh)"`
+#       hl-env root-hint       dica de root adequada ao que foi detectado (Magisk, KernelSU, APatch, sem su...)
+#       hl-env probe-root      testa `su -c id` de verdade (o app de root pode mostrar um pop-up)
+#       hl-env --lang en|pt    idioma (ou HL_LANG)
+# Não usa root, não grava nada e não demora: só lê propriedades e arquivos.
+# `su -v` é a única execução de su e só roda com um limite de 5 s; probe-root só quando você pede.
+# Também pode ser carregado por outro script:  . hl-env --source
+# shellcheck disable=SC2034,SC2209
+set -u
+
+_hle_lang="${HL_LANG:-pt}"
+case "$_hle_lang" in en*|EN*) _hle_lang=en ;; *) _hle_lang=pt ;; esac
+_t() { if [ "$_hle_lang" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
+_prop() { command -v getprop >/dev/null 2>&1 && getprop "$1" 2>/dev/null | head -n 1; }
+_to() {  # _to SEGUNDOS comando...
+  local s="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"; return $?; fi
+  "$@"
+}
+_elf_bits() {  # 32 ou 64, lendo o cabeçalho ELF do bash em execução
+  local f b; f="$(readlink -f "${BASH:-/bin/sh}" 2>/dev/null || echo "${BASH:-/bin/sh}")"
+  b="$(od -An -tu1 -j4 -N1 -- "$f" 2>/dev/null | tr -d ' ')"
+  case "$b" in 1) echo 32 ;; 2) echo 64 ;; *) echo "" ;; esac
+}
+
+hl_env_detect() {
+  HLE_android=0; HLE_termux=0
+  { [ -d /data/data/com.termux ] || [ -n "${TERMUX_VERSION:-}" ]; } && HLE_termux=1
+  { command -v getprop >/dev/null 2>&1 || [ -d /system/app ]; } && HLE_android=1
+  HLE_prefix="${PREFIX:-}"; HLE_home="${HOME:-}"
+  HLE_termux_version="${TERMUX_VERSION:-}"
+  HLE_release="$(_prop ro.build.version.release)"; HLE_sdk="$(_prop ro.build.version.sdk)"
+  HLE_model="$(_prop ro.product.model)"; HLE_brand="$(_prop ro.product.brand)"
+  HLE_device="$(_prop ro.product.device)"; HLE_abi="$(_prop ro.product.cpu.abi)"
+  HLE_arch="$(uname -m 2>/dev/null)"; HLE_kernel="$(uname -r 2>/dev/null)"
+  HLE_userland_bits="$(_elf_bits)"
+  HLE_rom="aosp"
+  if [ -n "$(_prop ro.lineage.version)" ]; then HLE_rom=lineageos
+  elif [ -n "$(_prop ro.miui.ui.version.name)" ]; then HLE_rom=miui
+  elif [ -n "$(_prop ro.build.version.oneui)" ] || [ -n "$(_prop ro.build.version.sem)" ] || [ "$(_prop ro.product.system.manufacturer)" = samsung ] || [ "$HLE_brand" = samsung ]; then HLE_rom=oneui
+  elif [ -n "$(_prop ro.havoc.version)" ]; then HLE_rom=havoc; fi
+  HLE_low_ram="$(_prop ro.config.low_ram)"; [ "$HLE_low_ram" = true ] || HLE_low_ram=false
+  HLE_ram_mb=0; [ -r /proc/meminfo ] && HLE_ram_mb=$(( $(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024 ))
+  HLE_selinux="$(getenforce 2>/dev/null || echo unknown)"
+  # root: só olha, sem executar su (exceto `su -v`, limitado a 5 s)
+  HLE_uid="$(id -u 2>/dev/null)"
+  HLE_su=""; local c
+  for c in "$(command -v su 2>/dev/null)" /system/bin/su /system/xbin/su /sbin/su /su/bin/su /debug_ramdisk/su /data/adb/ksu/bin/su; do
+    [ -n "$c" ] && [ -x "$c" ] && { HLE_su="$c"; break; }
+  done
+  HLE_su_kind=none; HLE_su_version=""
+  if [ "$HLE_uid" = 0 ]; then HLE_su_kind=already-root
+  elif [ -n "$HLE_su" ]; then
+    HLE_su_version="$(_to 5 "$HLE_su" -v </dev/null 2>/dev/null | head -n 1)"
+    case "$HLE_su_version" in
+      *MAGISK*|*magisk*) HLE_su_kind=magisk ;;
+      *KernelSU*|*KERNELSU*|*kernelsu*|*KSU*) HLE_su_kind=kernelsu ;;
+      *APatch*|*APATCH*|*apatch*) HLE_su_kind=apatch ;;
+      *SUPERSU*|*supersu*) HLE_su_kind=supersu ;;
+      *) HLE_su_kind=unknown ;;
+    esac
+  fi
+  HLE_root_works=unknown; [ "$HLE_uid" = 0 ] && HLE_root_works=yes; [ "$HLE_su_kind" = none ] && HLE_root_works=no
+  # termux-exec e o problema do #!/usr/bin/env
+  HLE_usr_bin_env=no; [ -x /usr/bin/env ] && HLE_usr_bin_env=yes
+  HLE_ld_preload="${LD_PRELOAD:-}"
+  HLE_termux_exec_lib=""
+  for c in "${PREFIX:-/nonexistent}/lib/libtermux-exec-ld-preload.so" "${PREFIX:-/nonexistent}/lib/libtermux-exec.so"; do
+    [ -e "$c" ] && { HLE_termux_exec_lib="$c"; break; }
+  done
+  HLE_termux_exec_loaded=no
+  case "$HLE_ld_preload" in *termux-exec*) HLE_termux_exec_loaded=yes ;; esac
+  # sem /usr/bin/env, os atalhos precisam chamar o interpretador pelo caminho absoluto
+  HLE_need_abs_shebang=no; [ "$HLE_usr_bin_env" = no ] && HLE_need_abs_shebang=yes
+  HLE_python=""; HLE_rich=no; HLE_cc=""; HLE_git=no
+  if command -v python3 >/dev/null 2>&1; then
+    HLE_python="$(python3 -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])' 2>/dev/null)"
+    python3 -c 'import rich' >/dev/null 2>&1 && HLE_rich=yes
+  fi
+  for c in clang cc gcc; do command -v "$c" >/dev/null 2>&1 && { HLE_cc="$c"; break; }; done
+  command -v git >/dev/null 2>&1 && HLE_git=yes
+  HLE_keys="android termux termux_version prefix home release sdk brand model device abi arch kernel userland_bits rom low_ram ram_mb selinux uid su su_kind su_version root_works usr_bin_env ld_preload termux_exec_lib termux_exec_loaded need_abs_shebang python rich cc git"
+}
+
+hl_env_root_hint() {
+  case "${HLE_su_kind:-none}" in
+    none) _t "Este aparelho não parece ter root (nenhum 'su' encontrado). Instale Magisk, KernelSU ou APatch; sem root a ferramenta só mostra o que o Android permite." \
+             "This device does not look rooted (no 'su' found). Install Magisk, KernelSU or APatch; without root the tool only shows what Android allows." ;;
+    magisk) _t "Abra o Magisk > Superuser e libere o Termux. Teste: su -c id" "Open Magisk > Superuser and grant Termux. Test: su -c id" ;;
+    kernelsu) _t "Abra o KernelSU Manager > Superusuário e libere o Termux. Teste: su -c id" "Open KernelSU Manager > Superuser and grant Termux. Test: su -c id" ;;
+    apatch) _t "Abra o APatch > Superusuário e libere o Termux. Teste: su -c id" "Open APatch > Superuser and grant Termux. Test: su -c id" ;;
+    supersu) _t "Abra o SuperSU e libere o Termux. Teste: su -c id" "Open SuperSU and grant Termux. Test: su -c id" ;;
+    already-root) _t "Você já está como root; se algo falhou, o erro não é de permissão de root." "You are already root; if something failed, it is not a root-permission error." ;;
+    *) _t "Libere o Termux no app de root do aparelho (Magisk, KernelSU, APatch...). Teste: su -c id" "Grant Termux in the device's root app (Magisk, KernelSU, APatch...). Test: su -c id" ;;
+  esac
+}
+
+_hle_json() {
+  local k v first=1 body
+  printf '{'
+  for k in $HLE_keys; do
+    v="HLE_$k"; v="${!v:-}"
+    body="$(printf '%s' "$v" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\000-\037')"
+    [ "$first" = 1 ] || printf ','; first=0
+    case "$v" in
+      [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]) printf '"%s":%s' "$k" "$v" ;;
+      *) printf '"%s":"%s"' "$k" "$body" ;;
+    esac
+  done
+  printf '}\n'
+}
+
+_hle_show() {
+  local B="" N=""; [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && { B=$'\e[1m'; N=$'\e[0m'; }
+  printf '%s%s%s\n' "$B" "$(_t "Ambiente" "Environment")" "$N"
+  printf '  Android   : %s (sdk %s) | %s %s | ROM: %s\n' "${HLE_release:-?}" "${HLE_sdk:-?}" "${HLE_brand:-?}" "${HLE_model:-?}" "$HLE_rom"
+  printf '  CPU       : %s | %s-bit %s | kernel %s | %s MB RAM%s\n' "${HLE_abi:-?}" "${HLE_userland_bits:-?}" "$HLE_arch" "$HLE_kernel" "$HLE_ram_mb" "$([ "$HLE_low_ram" = true ] && echo ' (Go)')"
+  printf '  Termux    : %s | PREFIX=%s\n' "$([ "$HLE_termux" = 1 ] && echo "${HLE_termux_version:-sim/yes}" || echo "$(_t 'não' 'no')")" "${HLE_prefix:-?}"
+  printf '  Root      : %s%s | SELinux: %s\n' "$HLE_su_kind" "${HLE_su_version:+ ($HLE_su_version)}" "$HLE_selinux"
+  printf '  /usr/bin/env: %s | termux-exec: %s%s\n' "$HLE_usr_bin_env" "$HLE_termux_exec_loaded" "$([ "$HLE_need_abs_shebang" = yes ] && echo " | $(_t 'atalhos usam o interpretador absoluto' 'shortcuts use the absolute interpreter')")"
+  printf '  Python    : %s | rich: %s | %s: %s | git: %s\n' "${HLE_python:-$(_t 'ausente' 'missing')}" "$HLE_rich" "$(_t 'compilador' 'compiler')" "${HLE_cc:-$(_t 'ausente' 'missing')}" "$HLE_git"
+}
+
+hl_env_main() {
+  local cmd=show
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --lang) shift; _hle_lang="${1:-pt}"; case "$_hle_lang" in en*) _hle_lang=en ;; *) _hle_lang=pt ;; esac ;;
+      --lang=*) _hle_lang="${1#--lang=}"; case "$_hle_lang" in en*) _hle_lang=en ;; *) _hle_lang=pt ;; esac ;;
+      --json) cmd=json ;; --sh) cmd=sh ;; show|root-hint|probe-root) cmd="$1" ;;
+      -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
+      *) echo "$(_t "argumento desconhecido: $1" "unknown argument: $1")" >&2; return 64 ;;
+    esac
+    shift
+  done
+  hl_env_detect
+  case "$cmd" in
+    show) _hle_show ;;
+    json) _hle_json ;;
+    sh) local k v; for k in $HLE_keys; do v="HLE_$k"; printf 'HLE_%s=%q\n' "$k" "${!v:-}"; done ;;
+    root-hint) hl_env_root_hint; echo ;;
+    probe-root)
+      [ "$HLE_su_kind" = none ] && { hl_env_root_hint; echo; return 1; }
+      echo "$(_t "Testando 'su -c id' (se aparecer um pop-up do app de root, toque em Permitir)..." "Testing 'su -c id' (if your root app shows a pop-up, tap Allow)...")"
+      if _to 20 su -c id 2>/dev/null | grep -q 'uid=0'; then echo "[+] $(_t "root funciona" "root works")"; else echo "[-] $(_t "root não respondeu" "root did not answer")"; hl_env_root_hint; echo; return 1; fi ;;
+  esac
+}
+
+if [ "${1:-}" = "--source" ]; then return 0 2>/dev/null || exit 0; fi
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then hl_env_main "$@"; fi
