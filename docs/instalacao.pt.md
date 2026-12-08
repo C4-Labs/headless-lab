@@ -38,6 +38,20 @@ Saída esperada do passo 3:
 [*] teste:  appctl --help   |   battery   |   createswap --status
 ```
 
+## O instalador
+
+O `install.sh` detecta o aparelho (Android, arquitetura, root, `termux-exec`), instala o que falta, cria os comandos e confere cada um **sem `LD_PRELOAD`**. Como o Android não tem `/usr/bin/env`, cada comando é criado chamando o interpretador pelo caminho absoluto.
+
+| Opção | Efeito |
+|---|---|
+| `-y`, `--yes` | aceita os padrões seguros, sem perguntas |
+| `-n`, `--dry-run` | mostra o que faria |
+| `--mode link\|copy` | `link` (padrão): usa esta pasta; `copy`: copia para `$PREFIX/share/headless-lab` |
+| `--fklib ask\|now\|later\|skip` | o que fazer com a libfk |
+| `--doctor` / `--update` / `--uninstall` | conferir, atualizar, remover |
+
+**libfk:** antes de perguntar, o instalador explica o que ela faz e os riscos, e oferece *compilar agora*, *deixar pra depois* (mostra o comando exato, `fk-ctl install`) ou *não*. Sem terminal interativo, nada é compilado.
+
 ## Instalar pela release (sem clonar)
 
 Se você quer só as ferramentas, sem a documentação nem o histórico do Git:
@@ -48,7 +62,7 @@ curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headles
 cd headless-lab && ./install.sh
 ```
 
-O pacote tem apenas `bin/`, `install.sh` e `LICENSE`. Também há um `.zip`, cada ferramenta solta e um `SHA256SUMS` (`sha256sum -c SHA256SUMS`). Veja todas em [Releases](https://github.com/C4-Labs/headless-lab/releases).
+O pacote tem apenas `bin/`, `src/`, `install.sh` e `LICENSE`. Também há um `.zip`, cada ferramenta solta e um `SHA256SUMS` (`sha256sum -c SHA256SUMS`). Veja todas em [Releases](https://github.com/C4-Labs/headless-lab/releases).
 
 <div markdown="1" style="text-align:center">
 ![Instalação pela release no Termux](img/instalar-release.png){ width="70%" }
@@ -98,7 +112,7 @@ que precisam de root vão reportar "sem root" com o motivo exato.
 
 ```bash
 cd ~/headless-lab && ./install.sh --uninstall
-# remove os 7 symlinks de $PREFIX/bin
+# remove os comandos de $PREFIX/bin
 ```
 
 Para limpar completamente:

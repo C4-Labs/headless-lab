@@ -18,6 +18,7 @@ padrões de segurança.
 | [`labpulse`](labpulse.md) | Observabilidade | Python | Telemetria no Discord (painel ao vivo, alertas) e painel web local |
 | [`fk-ctl`](fk-ctl.md) | Identidade | C + Python | Nomes personalizados de usuário/host (LD_PRELOAD), kernel real |
 | [`hl-diag`](hl-diag.md) | Portabilidade | Bash | Relatório do aparelho sem dados pessoais (para portar catálogo e bateria) |
+| [`hl-env`](hl-env.md) | Portabilidade | Bash | Detecta Android, arquitetura, root e termux-exec; base do instalador |
 
 ## Padrões comuns
 

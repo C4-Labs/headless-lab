@@ -1,7 +1,7 @@
 name: Release
 
 # Ao publicar uma tag v* (ex.: v1.0.0), monta um pacote limpo e cria a Release
-# no GitHub: só bin/, install.sh e LICENSE (sem docs, tests nem .github).
+# no GitHub: só bin/, src/, install.sh e LICENSE (sem docs, tests nem .github).
 
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
         run: |
           set -eu
           rm -rf dist; mkdir -p dist/headless-lab dist/assets
-          cp -r bin install.sh LICENSE dist/headless-lab/
+          cp -r bin src install.sh LICENSE dist/headless-lab/
           find dist -name '__pycache__' -prune -exec rm -rf {} +
           chmod +x dist/headless-lab/install.sh dist/headless-lab/bin/*
           # pacotes completos (nome fixo => .../releases/latest/download/headless-lab.tar.gz)
@@ -52,7 +52,7 @@ jobs:
           cd headless-lab && ./install.sh
           ```
 
-          - `headless-lab.tar.gz` / `headless-lab.zip`: `bin/` + `install.sh` + `LICENSE`, sem documentação. / no docs.
+          - `headless-lab.tar.gz` / `headless-lab.zip`: `bin/` + `src/` + `install.sh` + `LICENSE`, sem documentação. / no docs.
           - Cada ferramenta também está solta nos assets (ex.: `touch-ctl`). / Each tool is also attached on its own.
           - `SHA256SUMS`: confira com `sha256sum -c SHA256SUMS`.
           - Idioma / Language: padrão português; `--lang en` ou `HL_LANG=en` para inglês.

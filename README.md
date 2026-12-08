@@ -36,7 +36,7 @@
 
 | | |
 |---|---|
-| **O que é** | 10 ferramentas de linha de comando (Python + Bash) para Android com root rodando no Termux |
+| **O que é** | 11 ferramentas de linha de comando (Python + Bash) para Android com root rodando no Termux |
 | **Para quê** | deixar um celular velho como servidor SSH 24/7 gastando o mínimo de RAM e bateria |
 | **Como é seguro** | mostra o plano antes, faz backup, desfaz sozinho se algo falhar e nunca trava o boot |
 | **Como começar** | baixe o pacote da [release](https://github.com/C4-Labs/headless-lab/releases/latest) ou `git clone` + `./install.sh` (veja a [instalação](#-instalação)) |
@@ -152,7 +152,7 @@ appctl Unisoc Lab
 
 ## ✨ Features
 
-- 🧰 **10 ferramentas, dependência mínima:** Python + [`rich`](https://github.com/Textualize/rich) e Bash puro, inclusive em ARM 32 bits.
+- 🧰 **11 ferramentas, dependência mínima:** Python + [`rich`](https://github.com/Textualize/rich) e Bash puro, inclusive em ARM 32 bits.
 - 🔐 **Root sem dor:** cada script tenta direto, depois `su -c` (Magisk) e depois `sudo`. Você não digita `sudo` e recebe o motivo exato quando o root falha.
 - ⌨️ **Feito para o teclado do Termux:** a TUI do `appctl` funciona só com as setas, <kbd>HOME</kbd>/<kbd>END</kbd>, <kbd>PGUP</kbd>/<kbd>PGDN</kbd>, <kbd>TAB</kbd>, <kbd>ESC</kbd>, <kbd>/</kbd> e <kbd>-</kbd>.
 - 💾 **Backup e desfazer:** o `appctl` grava um backup antes de cada lote; o `createswap` desfaz o que fez se algo falhar no meio.
@@ -219,6 +219,7 @@ Opcional: TAB para o `createswap` com `createswap --completion` (instruções im
 | [`labpulse`](#labpulse) | Telemetria no Discord: painel ao vivo, alertas e painel web local | não |
 | [`fk-ctl`](#fk-ctl) | Nomes personalizados de usuário/host (`renato@a03core`) com kernel real | não |
 | [`hl-diag`](docs/ferramentas/hl-diag.pt.md) | Relatório do aparelho sem dados pessoais, para portar catálogo e bateria a um modelo novo | sim* |
+| [`hl-env`](docs/ferramentas/hl-env.pt.md) | Detecta Android, arquitetura, root e termux-exec; base do instalador | não |
 
 \* o `battery` mostra o que consegue sem root e completa com root.
 

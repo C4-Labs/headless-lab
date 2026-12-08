@@ -47,6 +47,25 @@ Names accept letters, digits, `.`, `_` and `-`.
 - As root, `su` often clears the environment. Test with `fk-ctl test --root`; for a root shell with the lib: `su -c 'LD_PRELOAD=$PREFIX/lib/libfk.so FK_CONF=$HOME/.config/fk/fk.conf sh'` (adjust the paths).
 - Disable for one session: `FK_DISABLE=1 command`.
 
+## Risks and safety
+
+An injected library runs inside **every** Termux program, so `libfk` is built to fail silently and be easy to turn off:
+
+- **Building = testing.** `fk-ctl build`/`install` compile and run a self-test in a separate process (26 checks: names, `*_r`, threads, `fork`, real kernel, `FK_DISABLE`...). Only if it passes is the `libfk.ok` stamp written, and the `~/.bashrc` block only enables with a valid stamp newer than the lib.
+- **Adds to, never replaces** `LD_PRELOAD` (`termux-exec` stays).
+- **Every Android.** Functions old libc lacks (`getpwnam_r` etc., before Android 9) are emulated; it never calls a null pointer.
+- **Emergency exits:** `FK_DISABLE=1 bash` (one session), `fk-ctl off` (all, within ~1 s), Termux *Failsafe* session, `fk-ctl uninstall`.
+- Building needs `clang`. Without it, `fk-ctl build` explains what is missing.
+
+```bash
+fk-ctl doctor         # diagnose: lib, stamp, block, LD_PRELOAD, v1 leftovers
+fk-ctl doctor --fix   # repair (backs up to ~/.config/fk/backup)
+fk-ctl build          # only build and test, do not enable
+```
+
+!!! tip "Error on Android 8.1 (J7 Prime and alike)"
+    Old versions did `export LD_PRELOAD=$HOME/libfk.so`, which **drops termux-exec** and breaks `#!/usr/bin/env`. Run `fk-ctl doctor --fix`, then `fk-ctl install`.
+
 ## Limits
 
 Only affects dynamic programs that use libc (`getpwuid`, `uname`, etc.). Static binaries and direct reads of `/etc/passwd` or `/proc/sys/kernel/hostname` show the real name. Termux’s `sshd` only sees the names if started with the lib in its environment.

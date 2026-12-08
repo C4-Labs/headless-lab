@@ -35,7 +35,7 @@ Everything is written with three rules:
 2. **always provide a way back** — automatic backups and native rollback;
 3. **never break the boot** — boot hooks exit `0` and have a kill switch.
 
-## The 10 tools
+## The 11 tools
 
 | Command | What it does | Root |
 |---|---|:--:|
@@ -49,6 +49,7 @@ Everything is written with three rules:
 | [`labpulse`](ferramentas/labpulse.md) | Battery, temperature and resource telemetry to Discord, with alerts and a web panel | no |
 | [`fk-ctl`](ferramentas/fk-ctl.md) | Custom user/host names (real kernel preserved) | no |
 | [`hl-diag`](ferramentas/hl-diag.md) | Device report with no personal data, to port the catalog and battery to a new model | yes\* |
+| [`hl-env`](ferramentas/hl-env.md) | Detects Android, architecture, root and termux-exec; base of the installer | no |
 
 \* `battery` and `hl-diag` show what they can without root and fill in the rest with root.
 

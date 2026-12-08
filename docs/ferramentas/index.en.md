@@ -18,6 +18,7 @@ patterns.
 | [`labpulse`](labpulse.md) | Observability | Python | Discord telemetry (live panel, alerts) and a local web panel |
 | [`fk-ctl`](fk-ctl.md) | Identity | C + Python | Custom user/host names (LD_PRELOAD), real kernel |
 | [`hl-diag`](hl-diag.md) | Portability | Bash | Device report with no personal data (to port catalog and battery) |
+| [`hl-env`](hl-env.md) | Portability | Bash | Detects Android, architecture, root and termux-exec; base of the installer |
 
 ## Common patterns
 

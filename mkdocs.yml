@@ -90,6 +90,7 @@ nav:
   - ferramentas/labpulse.md
   - ferramentas/fk-ctl.md
   - ferramentas/hl-diag.md
+  - ferramentas/hl-env.md
   - dispositivos.md
   - seguranca.md
   - troubleshooting.md

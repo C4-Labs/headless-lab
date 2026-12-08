@@ -38,6 +38,20 @@ Expected output from step 3:
 [*] test:  appctl --help   |   battery   |   createswap --status
 ```
 
+## The installer
+
+`install.sh` detects the device (Android, architecture, root, `termux-exec`), installs what is missing, creates the commands and checks each one **without `LD_PRELOAD`**. Since Android has no `/usr/bin/env`, each command is created calling the interpreter by absolute path.
+
+| Option | Effect |
+|---|---|
+| `-y`, `--yes` | accept the safe defaults, no questions |
+| `-n`, `--dry-run` | show what it would do |
+| `--mode link\|copy` | `link` (default): uses this folder; `copy`: copies to `$PREFIX/share/headless-lab` |
+| `--fklib ask\|now\|later\|skip` | what to do about libfk |
+| `--doctor` / `--update` / `--uninstall` | check, update, remove |
+
+**libfk:** before asking, the installer explains what it does and its risks, and offers *build now*, *leave for later* (prints the exact command, `fk-ctl install`) or *no*. Without an interactive terminal, nothing is built.
+
 ## Install from the release (no clone)
 
 If you only want the tools, without the documentation or the Git history:
@@ -48,7 +62,7 @@ curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headles
 cd headless-lab && ./install.sh
 ```
 
-The package contains only `bin/`, `install.sh` and `LICENSE`. There is also a `.zip`, each tool attached on its own, and a `SHA256SUMS` file (`sha256sum -c SHA256SUMS`). See them all under [Releases](https://github.com/C4-Labs/headless-lab/releases).
+The package contains only `bin/`, `src/`, `install.sh` and `LICENSE`. There is also a `.zip`, each tool attached on its own, and a `SHA256SUMS` file (`sha256sum -c SHA256SUMS`). See them all under [Releases](https://github.com/C4-Labs/headless-lab/releases).
 
 <div markdown="1" style="text-align:center">
 ![Installing from the release in Termux](img/instalar-release.en.png){ width="70%" }
@@ -98,7 +112,7 @@ needs root will report "no root" with the exact reason.
 
 ```bash
 cd ~/headless-lab && ./install.sh --uninstall
-# removes the 7 symlinks from $PREFIX/bin
+# removes the commands from $PREFIX/bin
 ```
 
 For a complete cleanup:

@@ -37,7 +37,7 @@ Tudo foi escrito com três regras:
 2. **sempre dar um jeito de voltar atrás** — backups automáticos e rollback nativo;
 3. **nunca travar o boot** — hooks de boot terminam em `exit 0` e têm chave de desligamento.
 
-## As 10 ferramentas
+## As 11 ferramentas
 
 | Comando | Para que serve | Root |
 |---|---|:--:|
@@ -51,6 +51,7 @@ Tudo foi escrito com três regras:
 | [`labpulse`](ferramentas/labpulse.md) | Telemetria da bateria, temperatura e recursos no Discord, com alertas e painel web | não |
 | [`fk-ctl`](ferramentas/fk-ctl.md) | Nomes personalizados de usuário/host (kernel real preservado) | não |
 | [`hl-diag`](ferramentas/hl-diag.md) | Relatório do aparelho sem dados pessoais, para portar o catálogo e a bateria a um modelo novo | sim\* |
+| [`hl-env`](ferramentas/hl-env.md) | Detecta Android, arquitetura, root e termux-exec; base do instalador | não |
 
 \* o `battery` e o `hl-diag` mostram o que conseguem sem root e completam com root.
 

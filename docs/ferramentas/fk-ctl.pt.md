@@ -47,6 +47,25 @@ Nomes aceitam letras, números, `.`, `_` e `-`.
 - Como root, `su` costuma limpar o ambiente. Teste com `fk-ctl test --root`; para uma shell root com a lib: `su -c 'LD_PRELOAD=$PREFIX/lib/libfk.so FK_CONF=$HOME/.config/fk/fk.conf sh'` (ajuste os caminhos).
 - Desligar uma sessão: `FK_DISABLE=1 comando`.
 
+## Riscos e segurança
+
+Uma lib injetada roda dentro de **todo** programa do Termux, então a `libfk` é feita para falhar em silêncio e ser fácil de desligar:
+
+- **Compilar = testar.** `fk-ctl build`/`install` compilam e rodam um autoteste em processo separado (26 verificações: nomes, `*_r`, threads, `fork`, kernel real, `FK_DISABLE`...). Só se passar é gravado o selo `libfk.ok` e o bloco no `~/.bashrc` só liga com selo válido e mais novo que a lib.
+- **Soma, não substitui** o `LD_PRELOAD` (o `termux-exec` continua).
+- **Todos os Androids.** Funções que a libc antiga não tem (`getpwnam_r` etc., antes do Android 9) são emuladas; nunca chama ponteiro nulo.
+- **Saídas de emergência:** `FK_DISABLE=1 bash` (uma sessão), `fk-ctl off` (todas, em ~1 s), sessão *Failsafe* do Termux, `fk-ctl uninstall`.
+- Compilar precisa do `clang`. Sem ele, `fk-ctl build` explica o que falta.
+
+```bash
+fk-ctl doctor         # diagnostica: lib, selo, bloco, LD_PRELOAD, restos da v1
+fk-ctl doctor --fix   # conserta (faz backup em ~/.config/fk/backup)
+fk-ctl build          # só compila e testa, sem ligar
+```
+
+!!! tip "Erro no Android 8.1 (J7 Prime e similares)"
+    Versões antigas faziam `export LD_PRELOAD=$HOME/libfk.so`, o que **derruba o termux-exec** e quebra `#!/usr/bin/env`. Rode `fk-ctl doctor --fix`, depois `fk-ctl install`.
+
 ## Limites
 
 Só afeta programas dinâmicos que usam a libc (`getpwuid`, `uname` etc.). Binários estáticos e leituras diretas de `/etc/passwd` ou `/proc/sys/kernel/hostname` mostram o nome real. O `sshd` do Termux só vê os nomes se iniciado com a lib no ambiente.
