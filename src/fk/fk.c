@@ -349,8 +349,8 @@ static int fk_name2uid(const char *name, uid_t *out)
     if (!name || fk_disabled_env() || !lock_try()) return 0;
     refresh_locked();
     if (!off_flag) {
+        if (C.user[0] && getuid() != 0 && !strcmp(C.user, name)) { *out = getuid(); ok = 1; }   /* o próprio nome vence (root_user pode ter o mesmo nome) */
         for (int i = 0; i < C.nu && !ok; i++) if (!strcmp(C.u[i].name, name)) { *out = (uid_t)C.u[i].id; ok = 1; }
-        if (!ok && C.user[0] && getuid() != 0 && !strcmp(C.user, name)) { *out = getuid(); ok = 1; }
     }
     unlock();
     return ok;
@@ -362,8 +362,8 @@ static int fk_name2gid(const char *name, gid_t *out)
     if (!name || fk_disabled_env() || !lock_try()) return 0;
     refresh_locked();
     if (!off_flag) {
+        if (C.group[0] && getgid() != 0 && !strcmp(C.group, name)) { *out = getgid(); ok = 1; }
         for (int i = 0; i < C.ng && !ok; i++) if (!strcmp(C.g[i].name, name)) { *out = (gid_t)C.g[i].id; ok = 1; }
-        if (!ok && C.group[0] && getgid() != 0 && !strcmp(C.group, name)) { *out = getgid(); ok = 1; }
     }
     unlock();
     return ok;
