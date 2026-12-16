@@ -1,0 +1,41 @@
+name: CI
+
+# Lint e testes a cada push e pull request. Os testes de tela rodam contra um
+# Android falso (tests/fake), sem aparelho e sem root.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Sintaxe (bash e python)
+        run: |
+          for f in bin/hl-diag bin/hl-env bin/screen-state bin/screen-toggle install.sh tests/run.sh; do bash -n "$f"; done
+          for f in bin/appctl bin/battery bin/createswap bin/fk-ctl bin/labpulse bin/touch-ctl bin/user-list; do python -m py_compile "$f"; done
+
+      - name: ShellCheck
+        run: shellcheck -S warning bin/hl-diag bin/hl-env bin/screen-state bin/screen-toggle install.sh tests/run.sh tests/fake/bin/*
+
+      - name: Pyflakes
+        run: |
+          pip install flake8
+          flake8 --select=F bin/appctl bin/battery bin/createswap bin/fk-ctl bin/labpulse bin/touch-ctl bin/user-list
+
+      - name: Testes (screen-state e screen-toggle)
+        run: bash tests/run.sh
