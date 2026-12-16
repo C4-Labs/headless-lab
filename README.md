@@ -328,6 +328,11 @@ screen-state -q && echo "acesa"      # use em scripts
 screen-toggle                # alterna
 screen-toggle --on           # liga só se estiver apagada
 screen-toggle --off -q       # apaga só se estiver acesa, em silêncio
+screen-toggle --unlock        # liga e tira a tela de bloqueio (sem PIN/senha)
+screen-toggle --brightness 80 # brilho 0-255, auto, min, max
+screen-state --wait-on -t 10  # espera a tela ligar
+screen-state --watch          # acompanha as mudanças de estado
+screen-state -j               # JSON: app em foco, bateria, bloqueio...
 ```
 
 Usa `KEYCODE_WAKEUP`/`KEYCODE_SLEEP` (idempotentes) em vez do botão power e confirma o resultado relendo o estado.

@@ -330,6 +330,11 @@ screen-state -q && echo "on"         # use it in scripts
 screen-toggle                # toggle
 screen-toggle --on           # turn on only if it is off
 screen-toggle --off -q       # turn off only if it is on, silently
+screen-toggle --unlock        # turn on and dismiss the lock screen (no PIN/password)
+screen-toggle --brightness 80 # brightness 0-255, auto, min, max
+screen-state --wait-on -t 10  # wait for the screen to turn on
+screen-state --watch          # follow state changes
+screen-state -j               # JSON: foreground app, battery, lock...
 ```
 
 Uses `KEYCODE_WAKEUP`/`KEYCODE_SLEEP` (idempotent) instead of the power button and confirms the result by reading the state again.

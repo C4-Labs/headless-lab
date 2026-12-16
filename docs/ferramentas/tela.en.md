@@ -1,6 +1,6 @@
 # screen-state & screen-toggle
 
-Two small Bash scripts (~80 and ~140 lines) to **read** and **change** the
+Two Bash scripts to **read** and **change** the
 Android screen state idempotently. Designed for automation via SSH or cron.
 
 !!! info "Requires root"
@@ -145,6 +145,23 @@ screen-toggle --off -q
 rsync -av /data/ user@nas:/backup/
 screen-toggle --on  -q
 ```
+
+## What's new in 2.0
+
+```bash
+screen-state --wait-on -t 10      # waits for the screen to turn on (exit 3 after 10 s)
+screen-state --watch              # prints every state change, with the time
+screen-state --plain              # just "on" or "off"
+screen-toggle --unlock            # turns on and dismisses the lock screen (only without PIN/password)
+screen-toggle --on --for 20       # turns on, then off again after 20 s
+screen-toggle --brightness 80     # 0-255, or auto, min, max
+screen-toggle --timeout never     # time until it turns itself off (seconds or never)
+screen-toggle --dry-run --json    # shows what it would do, as JSON
+```
+
+New `screen-toggle` exit code: `4` = PIN/password/pattern set (`--unlock`). `screen-state` exits `3`
+when a `--wait-*` times out. Both tools have automated tests in `tests/run.sh`.
+
 
 ## Privacy
 

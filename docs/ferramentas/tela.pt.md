@@ -1,6 +1,6 @@
 # screen-state & screen-toggle
 
-Dois scripts Bash pequenos (cerca de 80 e 140 linhas) para **ler** e **mudar** o
+Dois scripts Bash para **ler** e **mudar** o
 estado da tela do Android de forma idempotente. Pensados para automação via SSH
 ou cron.
 
@@ -144,6 +144,23 @@ screen-toggle --off -q
 rsync -av /data/ user@nas:/backup/
 screen-toggle --on  -q
 ```
+
+## Novidades da versão 2.0
+
+```bash
+screen-state --wait-on -t 10      # espera a tela ligar (sai 3 se passar de 10 s)
+screen-state --watch              # mostra cada mudança de estado, com hora
+screen-state --plain              # só "on" ou "off"
+screen-toggle --unlock            # liga e tira a tela de bloqueio (só sem PIN/senha)
+screen-toggle --on --for 20       # liga e apaga de novo depois de 20 s
+screen-toggle --brightness 80     # 0-255, ou auto, min, max
+screen-toggle --timeout never     # tempo para apagar sozinha (segundos ou never)
+screen-toggle --dry-run --json    # mostra o que faria, em JSON
+```
+
+Código de saída novo do `screen-toggle`: `4` = há PIN/senha/padrão (`--unlock`). O `screen-state` sai `3`
+quando o `--wait-*` estoura o tempo. As duas ferramentas têm testes automáticos em `tests/run.sh`.
+
 
 ## Privacidade
 
