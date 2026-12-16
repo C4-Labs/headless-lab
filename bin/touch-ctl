@@ -248,7 +248,6 @@ def stop_daemon(timeout=3.0):
     except OSError: pass
     return True
 def save_state(**kw):
-    s = jload(STATE_FILE, {}) if STATE_FILE.endswith(".json") else {}
     lines = "".join(f"{k.upper()}={v}\n" for k, v in kw.items())
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
     with open(STATE_FILE, "w") as f: f.write(lines)
