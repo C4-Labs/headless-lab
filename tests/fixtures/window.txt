@@ -1,0 +1,2 @@
+  mCurrentFocus=Window{4f2a1c u0 com.termux/com.termux.app.TermuxActivity}
+  mFocusedApp=ActivityRecord{9be31 u0 com.termux/.app.TermuxActivity t12}

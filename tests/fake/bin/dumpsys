@@ -1,0 +1,13 @@
+#!/bin/sh
+# dumpsys falso: monta a saída a partir do estado em $FAKE_STATE e dos modelos em $FAKE_FIX
+st="$FAKE_STATE"; fx="$FAKE_FIX"
+wake="$(cat "$st/wake")"
+case "$wake" in Awake|Dreaming) disp=ON ;; Dozing) disp=DOZE ;; *) disp=OFF ;; esac
+case "$1 ${2:-}" in
+  "power ") sed -e "s/@WAKE@/$wake/g" -e "s/@DISPLAY@/$disp/g" "$fx/${FAKE_POWER_TPL:-power.tpl}" ;;
+  "window policy") sed -e "s/@SHOW@/$(cat "$st/kg_show")/g" -e "s/@SECURE@/${FAKE_SECURE:-false}/g" "$fx/policy.tpl" ;;
+  "window ") cat "$fx/window.txt" ;;
+  "window displays") cat "$fx/input.txt" ;;
+  "battery ") cat "$fx/battery.txt" ;;
+  *) echo "Can't find service: $1" >&2; exit 20 ;;
+esac

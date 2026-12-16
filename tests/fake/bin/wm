@@ -1,0 +1,9 @@
+#!/bin/sh
+# wm falso
+case "$1" in
+  size) echo "Physical size: 720x1600" ;;
+  density) echo "Physical density: 280" ;;
+  dismiss-keyguard)
+    echo "wm dismiss-keyguard" >> "$FAKE_STATE/calls.log"
+    [ "${FAKE_SECURE:-false}" = true ] || [ "${FAKE_DISMISS_WORKS:-1}" = 0 ] || echo false > "$FAKE_STATE/kg_show" ;;
+esac

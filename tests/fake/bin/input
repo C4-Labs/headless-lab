@@ -1,0 +1,15 @@
+#!/bin/sh
+# input falso: tecla 224 acorda, 223 dorme, 26 alterna, 82 e swipe podem destravar
+st="$FAKE_STATE"
+echo "input $*" >> "$st/calls.log"
+case "$1" in
+  keyevent)
+    case "$2" in
+      224) [ "${FAKE_IGNORE_KEYS:-0}" = 1 ] || echo Awake > "$st/wake" ;;
+      223) [ "${FAKE_IGNORE_KEYS:-0}" = 1 ] || echo Asleep > "$st/wake" ;;
+      26) if [ "$(cat "$st/wake")" = Awake ]; then echo Asleep > "$st/wake"; else echo Awake > "$st/wake"; fi ;;
+      82) [ "${FAKE_MENU_WORKS:-0}" = 1 ] && echo false > "$st/kg_show" ;;
+    esac ;;
+  swipe) [ "${FAKE_SWIPE_WORKS:-0}" = 1 ] && echo false > "$st/kg_show" ;;
+esac
+exit 0
