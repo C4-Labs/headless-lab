@@ -6,7 +6,7 @@ Dependências: Python 3 + rich (pip install rich). Nada além disso.
 
 Como funciona:
   1. Tenta `dumpsys battery` sem root.
-  2. Se falhar (permissão, saída vazia, timeout), tenta `sudo` e depois `su -c`.
+  2. Se falhar (permissão, saída vazia, timeout), tenta `su -c` (rápido) e depois `sudo`.
      Você não precisa mais digitar `sudo ./battery`: o script se eleva sozinho,
      só no comando que precisa de root.
   3. Complementa com o sysfs (/sys/class/power_supply) para ciclos e capacidade
@@ -62,9 +62,11 @@ def t(pt, en):
     return en if LANG_ == "en" else pt
 # -------------------------------------------------------------------------------
 
-if os.environ.get("HL_BATTERY_LIB") == "1":
-    # Modo biblioteca (usado pelo labpulse): só collect()/to_dict(); não carrega o rich
-    # (economiza ~9 MB de RAM e tempo de partida num daemon que fica ligado 24/7).
+_NO_RICH_ARGS = {"-j", "--json", "--version", "-V", "--debug", "-h", "--help"}
+
+if os.environ.get("HL_BATTERY_LIB") == "1" or _NO_RICH_ARGS & set(sys.argv[1:]):
+    # Modo biblioteca (labpulse) e saídas sem tabela (--json, --version, --help, --debug):
+    # não carrega o rich (economiza ~0,6 s de partida e ~9 MB de RAM).
     box = Console = Group = Live = Panel = Table = Text = None
 else:
     try:
@@ -96,7 +98,7 @@ DUMPSYS_BIN = shutil.which("dumpsys") or "/system/bin/dumpsys"
 SH_BIN = "/system/bin/sh" if os.path.exists("/system/bin/sh") else "sh"
 
 # Ordem de tentativas. Já sendo root (uid 0), só a execução direta faz sentido.
-METHODS = ("direto", "sudo", "su")
+METHODS = ("direto", "su", "sudo")
 METHOD_LABELS = {"direto": t("sem root", "no root"), "sudo": "sudo", "su": "su -c",
                  "sysfs": "sysfs", "termux-api": "termux-api"}
 
@@ -244,7 +246,7 @@ def _run_with_fallback(argv, methods, validate):
 
 
 def _available_methods():
-    """Já é root? Só execução direta. Senão: direto -> sudo -> su."""
+    """Já é root? Só execução direta. Senão: direto -> su -> sudo."""
     is_root = getattr(os, "geteuid", lambda: 1)() == 0
     return METHODS[:1] if is_root else METHODS
 
@@ -479,7 +481,7 @@ def _cur_ma(sysfs):
 def collect(preferred=None):
     """Lê a bateria combinando fontes e devolve um objeto Battery.
 
-    Fontes, da mais confiável à menos: `dumpsys battery` (direto -> sudo -> su), sysfs
+    Fontes, da mais confiável à menos: `dumpsys battery` (direto -> su -> sudo), sysfs
     (direto, ou via root se o Termux não puder ler) e, se faltar a temperatura ou tudo
     falhar, o Termux:API. Basta UMA fonte dar o nível para a leitura existir; o que cada
     fonte devolveu fica em Battery.debug (`battery --debug`).

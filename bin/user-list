@@ -50,17 +50,21 @@ def t(pt, en):
     return en if LANG_ == "en" else pt
 # -------------------------------------------------------------------------------
 
-try:
-    from rich import box
-    from rich.console import Console
-    from rich.panel import Panel
-    from rich.table import Table
-    from rich.text import Text
-except ImportError:
-    sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
-               "Library 'rich' not found. Install it with: pip install rich"))
+if {"--version", "-V", "-h", "--help"} & set(sys.argv[1:]):
+    # só texto: não carrega o rich (partida ~0,5 s mais rápida)
+    box = Console = Panel = Table = Text = None
+else:
+    try:
+        from rich import box
+        from rich.console import Console
+        from rich.panel import Panel
+        from rich.table import Table
+        from rich.text import Text
+    except ImportError:
+        sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
+                   "Library 'rich' not found. Install it with: pip install rich"))
 
-console = Console(highlight=False)
+console = Console(highlight=False) if Console else None
 
 # UIDs fixos do Android (AOSP) que aparecem em processos de sistema.
 AID_NAMES = {

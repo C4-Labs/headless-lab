@@ -2,6 +2,11 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem as tags do repositório.
 
+## [Não lançado]
+
+- Velocidade: `battery` e `createswap` tentam `su -c` (rápido) antes do `sudo` (wrapper lento, ~2,5 s por chamada). `battery -j` caiu de ~8 s para ~1 s no aparelho de teste.
+- Velocidade: `battery` (`--json`, `--debug`, `--help`, `--version`), `appctl`, `createswap` e `user-list` (`--help`, `--version`) deixam de carregar o `rich` quando não há tabela para desenhar.
+
 ## [1.2.1] - 2026-12-18
 
 - `--version` (e `-V`) em todas as ferramentas: `appctl`, `battery`, `createswap`, `fk-ctl`, `hl-diag`, `hl-env`, `touch-ctl` e `user-list` passam a responder, como `labpulse`, `screen-state` e `screen-toggle` já faziam.

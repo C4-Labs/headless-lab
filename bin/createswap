@@ -55,17 +55,21 @@ def t(pt, en):
     return en if LANG_ == "en" else pt
 # -------------------------------------------------------------------------------
 
-try:
-    from rich import box
-    from rich.console import Console, Group
-    from rich.panel import Panel
-    from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn
-    from rich.prompt import Prompt
-    from rich.table import Table
-    from rich.text import Text
-except ImportError:
-    sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
-               "Library 'rich' not found. Install it with: pip install rich"))
+if {"--version", "-V", "-h", "--help"} & set(sys.argv[1:]):
+    # só texto: não carrega o rich (partida ~0,5 s mais rápida)
+    box = Console = Group = Panel = BarColumn = Progress = TaskProgressColumn = TextColumn = Prompt = Table = Text = None
+else:
+    try:
+        from rich import box
+        from rich.console import Console, Group
+        from rich.panel import Panel
+        from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn
+        from rich.prompt import Prompt
+        from rich.table import Table
+        from rich.text import Text
+    except ImportError:
+        sys.exit(t("Biblioteca 'rich' não encontrada. Instale com: pip install rich",
+                   "Library 'rich' not found. Install it with: pip install rich"))
 
 # --------------------------------------------------------------------------- #
 # Configuração
@@ -100,7 +104,7 @@ SWAP_MAGIC = b"SWAPSPACE2"
 MIB = 1 << 20
 GIB = 1 << 30
 
-console = Console(highlight=False)
+console = Console(highlight=False) if Console else None
 
 
 # --------------------------------------------------------------------------- #
@@ -1243,7 +1247,7 @@ def _probe(argv):
 
 
 def reexec_as_root(argv):
-    """Reinicia o script como root (sudo, depois su -c). Só retorna se falhar."""
+    """Reinicia o script como root (su -c, depois sudo). Só retorna se falhar."""
     reasons = []
     if os.environ.get(ELEV_GUARD):
         return [t("já reiniciado uma vez e continua sem root; abortando para evitar loop",
@@ -1253,7 +1257,7 @@ def reexec_as_root(argv):
     env = {k: os.environ[k] for k in ENV_PASS if k in os.environ}
     env.setdefault("COLUMNS", str(shutil.get_terminal_size().columns))
     env[ELEV_GUARD] = "1"
-    for method in ("sudo", "su"):
+    for method in ("su", "sudo"):
         probe = ["sudo", "id", "-u"] if method == "sudo" else ["su", "-c", "id -u"]
         with console.status(t(f"[cyan]Pedindo root via {method}...[/cyan]", f"[cyan]Requesting root via {method}...[/cyan]"),
                           spinner="dots"):
@@ -1278,12 +1282,12 @@ HELP_DESCRIPTION = t("""\
 createswap - Gerenciador de Memória do Unisoc Lab (Galaxy A03 Core, Android 13 Go, 2GB RAM)
 
 Sem argumentos abre o MENU interativo (painel + ações). Com flags, executa direto.
-Não precisa de 'sudo': o script se reinicia como root sozinho (sudo, depois su -c).
+Não precisa de 'sudo': o script se reinicia como root sozinho (su -c, depois sudo).
 """, """\
 createswap - Unisoc Lab Memory Manager (Galaxy A03 Core, Android 13 Go, 2GB RAM)
 
 Without arguments it opens the interactive MENU (dashboard + actions). With flags, it runs directly.
-No need for 'sudo': the script restarts itself as root (sudo, then su -c).
+No need for 'sudo': the script restarts itself as root (su -c, then sudo).
 """)
 
 HELP_EPILOG = t("""\
