@@ -1410,6 +1410,7 @@ def build_parser():
                    help=t("imprime as linhas para habilitar TAB no ~/.bashrc", "prints the lines to enable TAB in ~/.bashrc"))
     g.add_argument("--lang", metavar="pt|en",
                    help=t("idioma da interface (padrão: pt; ou HL_LANG=en)", "interface language (default: pt; or HL_LANG=en)"))
+    p.add_argument("-V", "--version", action="version", version="createswap (headless-lab 1.2.1)")
     p.add_argument("--boot", action="store_true", help=argparse.SUPPRESS)  # uso interno do hook
     return p
 

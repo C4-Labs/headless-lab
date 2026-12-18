@@ -71,6 +71,7 @@ while [ $# -gt 0 ]; do
     --with-user-apps) USERAPPS=1 ;;
     --full) FULL=1; USERAPPS=1 ;;
     --no-root) ROOT=0 ;;
+    -V|--version) echo "hl-diag (headless-lab 1.2.1)"; exit 0 ;;
     -h|--help) if [ "$LANG_" = en ]; then usage_en; else sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; fi; exit 0 ;;
     *) echo "$(t "argumento desconhecido: $1 (use -h)" "unknown argument: $1 (use -h)")" >&2; exit 64 ;;
   esac

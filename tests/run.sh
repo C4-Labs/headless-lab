@@ -118,6 +118,12 @@ new Awake; run bash "$TG" --bogus;           rc_is 64 "unknown option -> 64"
 run bash "$TG" --version;                    has "screen-toggle 2." "--version"
 run bash "$TG" --help;                       has "--unlock" "--help (pt)"
 run bash "$TG" --lang en --help;             has "dismisses the lock screen" "--help (en)"
+for tool in appctl battery createswap fk-ctl hl-diag hl-env touch-ctl user-list labpulse screen-state screen-toggle; do
+  f="$(dirname "$TG")/$tool"
+  case "$(head -n1 "$f")" in *python*) it=python3 ;; *) it=bash ;; esac
+  run "$it" "$f" --version; rc_is 0 "$tool --version -> 0"; has "$tool" "$tool --version names the tool"
+done
+
 if [ "$(id -u)" != 0 ]; then
   new Awake; FAKE_SU_FAIL=1 run bash "$TG" --off; rc_is 2 "no root -> exit 2"
 else echo "  skip  no-root test (running as root)"; fi

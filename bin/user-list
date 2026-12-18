@@ -275,6 +275,7 @@ def render_error(notes):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="user-list", description=t("Lista os usuários/UIDs do Android com pacotes, processos e RAM.", "Lists Android users/UIDs with packages, processes and RAM."))
+    p.add_argument("-V", "--version", action="version", version="user-list (headless-lab 1.2.1)")
     p.add_argument("-3", "--user-apps", action="store_true", help=t("só apps instalados por você", "only apps you installed"))
     p.add_argument("-s", "--system-apps", action="store_true", help=t("só UIDs de sistema", "only system UIDs"))
     p.add_argument("-d", "--disabled", action="store_true", help=t("só UIDs com pacotes desativados", "only UIDs with disabled packages"))

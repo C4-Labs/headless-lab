@@ -1234,6 +1234,7 @@ def main(argv):
             else: method = v
     if "--raw" in a: a.remove("--raw"); raw = True
     if not a and act: a = [act]
+    if a and a[0] in ("-V", "--version"): print(f"{APP} {VERSION}"); return 0
     if not a or a[0] in ("-h", "--help", "help"): print(HELP); return 0 if a or act is None else 2
     cmd = {"-v": "info", "--verbose": "info", "painel": "panel", "ativar": "on", "desativar": "off"}.get(a[0], a[0])
     rest = a[1:]

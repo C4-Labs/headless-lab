@@ -2277,6 +2277,7 @@ perfis: veja appctl --profiles""", """examples:
   appctl --restore last          undoes the last batch
 profiles: see appctl --profiles
 language: --lang en|pt (or HL_LANG=en|pt); default pt"""))
+    p.add_argument("-V", "--version", action="version", version="appctl (headless-lab 1.2.1)")
     p.add_argument("--list", action="store_true", help=t("lista o catálogo e o estado (use --all para tudo)",
                                                           "lists the catalog and state (use --all for everything)"))
     p.add_argument("--all", action="store_true", help=t("com --list: inclui pacotes fora do catálogo",

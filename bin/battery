@@ -872,6 +872,7 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="battery", description=t("Status completo da bateria (Unisoc Lab).", "Full battery status (Unisoc Lab).")
     )
+    p.add_argument("-V", "--version", action="version", version="battery (headless-lab 1.2.1)")
     p.add_argument("-w", "--watch", nargs="?", type=float, const=2.0, metavar="SEG",
                    help=t("atualiza continuamente (padrão: a cada 2 s). Ctrl+C sai.", "refresh continuously (default: every 2 s). Ctrl+C exits."))
     p.add_argument("-j", "--json", action="store_true",
