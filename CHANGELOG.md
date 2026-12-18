@@ -6,6 +6,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 - `--version` (e `-V`) em todas as ferramentas: `appctl`, `battery`, `createswap`, `fk-ctl`, `hl-diag`, `hl-env`, `touch-ctl` e `user-list` passam a responder, como `labpulse`, `screen-state` e `screen-toggle` já faziam.
 - Testes: a suíte confere o `--version` das 11 ferramentas.
+- CI: instala o `rich` (dependência do pacote) antes dos testes.
+- Docs: página de ferramentas e verificação pós-instalação explicam o `--version`.
 
 ## [1.2.0] - 2026-12-16
 

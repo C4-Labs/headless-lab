@@ -84,6 +84,9 @@ su -c id
 # are the tools in PATH?
 command -v appctl createswap battery touch-ctl screen-state screen-toggle user-list
 
+# version of each tool (all accept --version or -V)
+for t in appctl battery createswap fk-ctl hl-diag hl-env labpulse screen-state screen-toggle touch-ctl user-list; do $t --version; done
+
 # smoke test of each (changes nothing)
 appctl --list
 createswap --status

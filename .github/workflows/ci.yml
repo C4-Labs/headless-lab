@@ -1,7 +1,7 @@
 name: CI
 
 # Lint e testes a cada push e pull request. Os testes de tela rodam contra um
-# Android falso (tests/fake), sem aparelho e sem root.
+# Android falso (tests/fake), sem aparelho e sem root. O pacote depende de rich.
 
 on:
   push:
@@ -37,5 +37,8 @@ jobs:
           pip install flake8
           flake8 --select=F bin/appctl bin/battery bin/createswap bin/fk-ctl bin/labpulse bin/touch-ctl bin/user-list
 
-      - name: Testes (screen-state e screen-toggle)
+      - name: Dependência (rich)
+        run: pip install rich
+
+      - name: Testes (todas as ferramentas)
         run: bash tests/run.sh

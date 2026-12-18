@@ -83,4 +83,10 @@ fi
 - **Tela trincada com ghost touch:** `touch-ctl off` (depois de garantir acesso SSH).
 - **Monitorar 24/7:** `battery --watch 5` em um `tmux`, ou `--json` em script de alerta.
 
+## Versão
+
+Todas as ferramentas respondem `--version` (e as escritas em Python também `-V`).
+`labpulse`, `screen-state`, `screen-toggle` e `touch-ctl` mostram a própria versão;
+as demais mostram a versão do pacote, no formato `appctl (headless-lab 1.2.1)`.
+
 Continue para a página de cada ferramenta pelo menu lateral.

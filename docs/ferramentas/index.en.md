@@ -83,4 +83,10 @@ fi
 - **Cracked screen with ghost touch:** `touch-ctl off` (after ensuring SSH access).
 - **24/7 monitoring:** `battery --watch 5` in a `tmux`, or `--json` in an alert script.
 
+## Version
+
+Every tool answers `--version` (and the Python ones also `-V`).
+`labpulse`, `screen-state`, `screen-toggle` and `touch-ctl` print their own version;
+the others print the package version, as in `appctl (headless-lab 1.2.1)`.
+
 Continue to each tool's page via the side menu.
