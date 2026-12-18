@@ -14,6 +14,8 @@ Como funciona:
   4. Qualquer falha vira uma mensagem clara, não um traceback.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
