@@ -1,37 +1,38 @@
-name: Relato de aparelho
-description: Testei em outro celular (funcionou ou não)
+name: Relato de aparelho / Device report
+description: Testei em outro celular (funcionou ou não) / Tested on another phone
 labels: ["aparelho"]
 body:
   - type: markdown
     attributes:
       value: |
         **Antes de colar qualquer coisa, apague:** número de série, IMEI, MAC, IP, nome da rede Wi-Fi e nome do aparelho/usuário.
+        **Before pasting anything, remove:** serial number, IMEI, MAC, IP, Wi-Fi name and device/user name.
   - type: input
     id: modelo
     attributes:
-      label: Modelo do aparelho
+      label: Modelo do aparelho / Device model
       placeholder: Galaxy A03 Core (SM-A032M)
     validations:
       required: true
   - type: input
     id: android
     attributes:
-      label: Versão do Android e do root (Magisk, KernelSU...)
+      label: Versão do Android e do root / Android and root version
       placeholder: Android 13 Go, Magisk 27 ou MIUI 14, KernelSU
     validations:
       required: true
   - type: dropdown
     id: ferramenta
     attributes:
-      label: Ferramenta
+      label: Ferramenta / Tool
       options: [appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list, labpulse, hl-diag, install.sh]
     validations:
       required: true
   - type: textarea
     id: resultado
     attributes:
-      label: O que aconteceu
-      description: Comando que você rodou e a saída (sem dados pessoais).
+      label: O que aconteceu / What happened
+      description: Comando que você rodou e a saída (sem dados pessoais) / Command and output (no personal data).
       render: shell
     validations:
       required: true

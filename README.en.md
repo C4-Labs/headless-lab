@@ -136,20 +136,20 @@ Disabled apps appear struck through, marked ones show `-OFF`, and the panel belo
 
 ```text
 appctl Unisoc Lab
- 1 Apps   2 Perfis   3 Reparar   4 Backups   5 Lab
-  ⚠ SystemUI (barras e notificações)            corrigível
-  ⚠ Google Play Services (push)                 corrigível
-  ✔ Configuração inicial
-  ✔ Botões de navegação
-  ✔ Launcher (tela inicial)
+ 1 Apps   2 Profiles   3 Repair   4 Backups   5 Lab
+  ⚠ SystemUI (bars and notifications)           fixable
+  ⚠ Google Play Services (push)                 fixable
+  ✔ Initial setup
+  ✔ Navigation buttons
+  ✔ Launcher (home screen)
   ℹ Wallpaper
-  ✔ Teclado
+  ✔ Keyboard
 ╭─────────────────────────────────────────────────  1/11  ─╮
-│ SystemUI (barras e notificações)                         │
-│ → corrige: reativa a SystemUI (volta barras, botões e    │
-│ wallpaper)                                               │
+│ SystemUI (bars and notifications)                        │
+│ → fix: re-enables SystemUI (brings back bars, buttons    │
+│ and wallpaper)                                           │
 ╰──────────────────────────────────────────────────────────╯
-↑↓ move → corrige - tudo r refaz
+↑↓ move → fix - all r redo
 ```
 
 </details>
@@ -463,7 +463,7 @@ Yes, for almost everything. `battery` shows the basics without root, but the oth
 </details>
 
 <details>
-<summary><b>I get "Biblioteca 'rich' não encontrada" (rich library not found)</b></summary>
+<summary><b>I get "Library 'rich' not found"</b></summary>
 
 Install it with `pip install rich` (or `pip install --break-system-packages rich` on recent Termux versions).
 
