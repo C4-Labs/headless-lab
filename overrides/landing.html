@@ -1,20 +1,22 @@
 {#- Página inicial do site (template próprio do mkdocs). Uma só página renderizada por idioma; sem dependências externas. -#}
 {% set lang = config.theme.language %}
-{% set pt = (lang != 'en') %}
-{% set DOCS = base_url ~ ('/' if pt else '/en/') %}
+{% set es = (lang == 'es') %}
+{% set pt = (lang not in ('en', 'es')) %}
+{% set PREFIX = '' if pt else '/' ~ lang %}
+{% set DOCS = base_url ~ PREFIX ~ '/' %}
+{#- Não há capturas em espanhol: a versão es usa as imagens em inglês. #}
 {% set IMG = base_url ~ ('/img/' if pt else '/en/img/') %}
-{% set OTHER = (base_url ~ '/en/') if pt else (base_url ~ '/') %}
-{% macro t(a, b) -%}{{ (a if pt else b) | safe }}{%- endmacro %}
+{% macro t(a, b, c) -%}{{ (a if pt else (c if es else b)) | safe }}{%- endmacro %}
 <!doctype html>
-<html lang="{{ 'pt-BR' if pt else 'en' }}">
+<html lang="{{ 'pt-BR' if pt else lang }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Headless Lab · {{ t('Android velho vira servidor', 'Old Android becomes a server') }}</title>
-<meta name="description" content="{{ t('Ferramentas seguras e reversíveis (Termux + Magisk ou KernelSU) para transformar um Android antigo com root em um servidor SSH 24/7.', 'Safe, reversible tools (Termux + Magisk or KernelSU) that turn an old rooted Android phone into a 24/7 SSH server.') }}">
+<title>Headless Lab · {{ t('Android velho vira servidor', 'Old Android becomes a server', 'Android viejo se convierte en servidor') }}</title>
+<meta name="description" content="{{ t('Ferramentas seguras e reversíveis (Termux + Magisk ou KernelSU) para transformar um Android antigo com root em um servidor SSH 24/7.', 'Safe, reversible tools (Termux + Magisk or KernelSU) that turn an old rooted Android phone into a 24/7 SSH server.', 'Herramientas seguras y reversibles (Termux + Magisk o KernelSU) que convierten un Android antiguo con root en un servidor SSH 24/7.') }}">
 <meta name="theme-color" content="#05080c">
 <meta property="og:title" content="Headless Lab">
-<meta property="og:description" content="{{ t('Dê uma segunda vida ao seu Android velho.', 'Give your old Android a second life.') }}">
+<meta property="og:description" content="{{ t('Dê uma segunda vida ao seu Android velho.', 'Give your old Android a second life.', 'Dale una segunda vida a tu Android viejo.') }}">
 <meta property="og:image" content="https://c4labs.fefeh.fun/img/banner.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2305080c'/%3E%3Crect x='10' y='4' width='12' height='24' rx='3' fill='none' stroke='%233DDC84' stroke-width='2'/%3E%3Ccircle cx='16' cy='24' r='1.5' fill='%233DDC84'/%3E%3C/svg%3E">
 <style>
@@ -295,14 +297,14 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
   <div class="wrap">
     <a class="logo" href="#top"><i></i>Headless Lab</a>
     <ul>
-      <li><a href="#ferramentas">{{ t('Ferramentas', 'Tools') }}</a></li>
+      <li><a href="#ferramentas">{{ t('Ferramentas', 'Tools', 'Herramientas') }}</a></li>
       <li><a href="#touch">touch-ctl</a></li>
-      <li><a href="#memoria">{{ t('Memória', 'Memory') }}</a></li>
-      <li><a href="#seguranca">{{ t('Segurança', 'Safety') }}</a></li>
-      <li><a href="#instalar">{{ t('Instalar', 'Install') }}</a></li>
+      <li><a href="#memoria">{{ t('Memória', 'Memory', 'Memoria') }}</a></li>
+      <li><a href="#seguranca">{{ t('Segurança', 'Safety', 'Seguridad') }}</a></li>
+      <li><a href="#instalar">{{ t('Instalar', 'Install', 'Instalar') }}</a></li>
       <li><a href="{{ DOCS }}instalacao/">Docs</a></li>
     </ul>
-    <div class="lang" role="group" aria-label="Language"><a href="{{ base_url }}/" class="{{ 'on' if pt }}" hreflang="pt-BR">PT</a><a href="{{ base_url }}/en/" class="{{ 'on' if not pt }}" hreflang="en">EN</a></div>
+    <div class="lang" role="group" aria-label="Language"><a href="{{ base_url }}/" class="{{ 'on' if pt }}" hreflang="pt-BR">PT</a><a href="{{ base_url }}/en/" class="{{ 'on' if lang == 'en' }}" hreflang="en">EN</a><a href="{{ base_url }}/es/" class="{{ 'on' if es }}" hreflang="es">ES</a></div>
     <a class="gh" href="https://github.com/C4-Labs/headless-lab" rel="noopener"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>GitHub</span></a>
   </div>
 </nav>
@@ -310,16 +312,17 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 <header class="hero" id="top">
   <div class="wrap">
     <div>
-      <span class="eyebrow">{{ t('Android com root · Termux · Magisk ou KernelSU', 'Rooted Android · Termux · Magisk or KernelSU') }}</span>
-      <h1 aria-label="{{ t('Dê uma segunda vida ao seu Android velho.', 'Give your old Android a second life.') }}">
+      <span class="eyebrow">{{ t('Android com root · Termux · Magisk ou KernelSU', 'Rooted Android · Termux · Magisk or KernelSU', 'Android con root · Termux · Magisk o KernelSU') }}</span>
+      <h1 aria-label="{{ t('Dê uma segunda vida ao seu Android velho.', 'Give your old Android a second life.', 'Dale una segunda vida a tu Android viejo.') }}">
         {% if pt %}<span class="w" style="--i:1">Dê</span> <span class="w" style="--i:2">uma</span> <span class="w" style="--i:3">segunda</span> <span class="w" style="--i:4">vida</span> <span class="w" style="--i:5">ao</span> <span class="w" style="--i:6">seu</span> <em class="w" style="--i:7">Android&nbsp;velho.</em>
+        {% elif es %}<span class="w" style="--i:1">Dale</span> <span class="w" style="--i:2">una</span> <span class="w" style="--i:3">segunda</span> <span class="w" style="--i:4">vida</span> <span class="w" style="--i:5">a</span> <span class="w" style="--i:6">tu</span> <em class="w" style="--i:7">Android&nbsp;viejo.</em>
         {% else %}<span class="w" style="--i:1">Give</span> <span class="w" style="--i:2">your</span> <span class="w" style="--i:3">old</span> <em class="w" style="--i:4">Android</em> <span class="w" style="--i:5">a</span> <span class="w" style="--i:6">second</span> <span class="w" style="--i:7">life.</span>{% endif %}
       </h1>
-      <p class="lead reveal in">{{ t('Onze ferramentas <b>seguras e reversíveis</b> que transformam aquele celular da gaveta em um servidor SSH 24/7: menos RAM gasta com interface, swap sob controle, bateria monitorada e o <i>ghost touch</i> de uma tela trincada desligado.', 'Eleven <b>safe, reversible</b> tools that turn that phone in the drawer into a 24/7 SSH server: less RAM spent on the interface, swap under control, battery monitored and the <i>ghost touch</i> of a cracked screen switched off.') }}</p>
+      <p class="lead reveal in">{{ t('Onze ferramentas <b>seguras e reversíveis</b> que transformam aquele celular da gaveta em um servidor SSH 24/7: menos RAM gasta com interface, swap sob controle, bateria monitorada e o <i>ghost touch</i> de uma tela trincada desligado.', 'Eleven <b>safe, reversible</b> tools that turn that phone in the drawer into a 24/7 SSH server: less RAM spent on the interface, swap under control, battery monitored and the <i>ghost touch</i> of a cracked screen switched off.', 'Once herramientas <b>seguras y reversibles</b> que convierten ese teléfono del cajón en un servidor SSH 24/7: menos RAM gastada en la interfaz, swap bajo control, batería monitoreada y el <i>ghost touch</i> de una pantalla rota desactivado.') }}</p>
       <div class="cta">
-        <a class="btn primary" href="#instalar">{{ t('Instalar agora', 'Install now') }} <span>↓</span></a>
-        <a class="btn" href="#ferramentas">{{ t('Ver as ferramentas', 'See the tools') }}</a>
-        <a class="btn" href="{{ DOCS }}instalacao/">{{ t('Documentação', 'Documentation') }}</a>
+        <a class="btn primary" href="#instalar">{{ t('Instalar agora', 'Install now', 'Instalar ahora') }} <span>↓</span></a>
+        <a class="btn" href="#ferramentas">{{ t('Ver as ferramentas', 'See the tools', 'Ver las herramientas') }}</a>
+        <a class="btn" href="{{ DOCS }}instalacao/">{{ t('Documentação', 'Documentation', 'Documentación') }}</a>
       </div>
       <div class="chips"><span class="chip"><b>Python</b> + Bash</span><span class="chip"><b>MIT</b></span><span class="chip">ARM 32-bit ok</span><span class="chip"><b>Magisk</b> + <b>KernelSU</b></span><span class="chip">Android 13 · MIUI 14</span><span class="chip">PT · EN</span></div>
     </div>
@@ -336,7 +339,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
           <div class="termx" id="termx"></div>
         </div>
       </div>
-      <span class="demo-note">{{ t('demo ilustrativa', 'illustrative demo') }}</span>
+      <span class="demo-note">{{ t('demo ilustrativa', 'illustrative demo', 'demo ilustrativa') }}</span>
     </div>
   </div>
   <div class="scrollcue" aria-hidden="true"></div>
@@ -348,100 +351,100 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 
 <section id="numeros">
   <div class="wrap">
-    <span class="eyebrow reveal">{{ t('Em números', 'By the numbers') }}</span>
-    <h2 class="reveal">{{ t('Pouco hardware, <em>muito servidor</em>.', 'Little hardware, <em>plenty of server</em>.') }}</h2>
-    <p class="lead reveal">{{ t('O projeto nasceu para manter um <b>Galaxy A03 Core</b> vivo como servidor. Se roda em 2 GB de RAM e ARM de 32 bits, roda em muita coisa por aí.', 'The project was born to keep a <b>Galaxy A03 Core</b> alive as a server. If it runs on 2 GB of RAM and 32-bit ARM, it runs on plenty of other things.') }}</p>
+    <span class="eyebrow reveal">{{ t('Em números', 'By the numbers', 'En cifras') }}</span>
+    <h2 class="reveal">{{ t('Pouco hardware, <em>muito servidor</em>.', 'Little hardware, <em>plenty of server</em>.', 'Poco hardware, <em>mucho servidor</em>.') }}</h2>
+    <p class="lead reveal">{{ t('O projeto nasceu para manter um <b>Galaxy A03 Core</b> vivo como servidor. Se roda em 2 GB de RAM e ARM de 32 bits, roda em muita coisa por aí.', 'The project was born to keep a <b>Galaxy A03 Core</b> alive as a server. If it runs on 2 GB of RAM and 32-bit ARM, it runs on plenty of other things.', 'El proyecto nació para mantener vivo un <b>Galaxy A03 Core</b> como servidor. Si funciona con 2 GB de RAM y ARM de 32 bits, funciona en muchísimos equipos.') }}</p>
     <div class="stats">
-      <div class="card stat reveal"><strong data-count="11">0</strong><span>{{ t('ferramentas', 'tools') }}</span></div>
-      <div class="card stat reveal" style="--d:.08s"><strong><span data-count="2" style="display:inline;color:inherit;margin:0;font:inherit">0</span> GB</strong><span>{{ t('de RAM bastam', 'of RAM is enough') }}</span></div>
-      <div class="card stat reveal" style="--d:.16s"><strong>24/7</strong><span>{{ t('servidor SSH', 'SSH server') }}</span></div>
-      <div class="card stat reveal" style="--d:.24s"><strong data-count="0">0</strong><span>{{ t('apps desinstalados (só desativados)', 'apps uninstalled (only disabled)') }}</span></div>
+      <div class="card stat reveal"><strong data-count="11">0</strong><span>{{ t('ferramentas', 'tools', 'herramientas') }}</span></div>
+      <div class="card stat reveal" style="--d:.08s"><strong><span data-count="2" style="display:inline;color:inherit;margin:0;font:inherit">0</span> GB</strong><span>{{ t('de RAM bastam', 'of RAM is enough', 'de RAM son suficientes') }}</span></div>
+      <div class="card stat reveal" style="--d:.16s"><strong>24/7</strong><span>{{ t('servidor SSH', 'SSH server', 'servidor SSH') }}</span></div>
+      <div class="card stat reveal" style="--d:.24s"><strong data-count="0">0</strong><span>{{ t('apps desinstalados (só desativados)', 'apps uninstalled (only disabled)', 'apps desinstaladas (solo desactivadas)') }}</span></div>
     </div>
   </div>
 </section>
 
 <section id="regras">
   <div class="wrap">
-    <span class="eyebrow reveal">{{ t('Filosofia', 'Philosophy') }}</span>
-    <h2 class="reveal">{{ t('Três regras. <em>Nenhuma exceção.</em>', 'Three rules. <em>No exceptions.</em>') }}</h2>
+    <span class="eyebrow reveal">{{ t('Filosofia', 'Philosophy', 'Filosofía') }}</span>
+    <h2 class="reveal">{{ t('Três regras. <em>Nenhuma exceção.</em>', 'Three rules. <em>No exceptions.</em>', 'Tres reglas. <em>Ninguna excepción.</em>') }}</h2>
     <div class="rules">
       <div class="card rule reveal"><span class="n">1</span>
         <svg viewBox="0 0 48 48"><path d="M3 24s8-14 21-14 21 14 21 14-8 14-21 14S3 24 3 24Z"/><circle cx="24" cy="24" r="6"/></svg>
-        <h3>{{ t('Mostrar antes de mexer', 'Show before touching') }}</h3>
-        <p>{{ t('Plano na tela, <code>--dry-run</code> e confirmação antes de qualquer mudança. Itens perigosos pedem três confirmações.', 'The plan on screen, <code>--dry-run</code> and a confirmation before any change. Dangerous items ask for three confirmations.') }}</p></div>
+        <h3>{{ t('Mostrar antes de mexer', 'Show before touching', 'Mostrar antes de tocar') }}</h3>
+        <p>{{ t('Plano na tela, <code>--dry-run</code> e confirmação antes de qualquer mudança. Itens perigosos pedem três confirmações.', 'The plan on screen, <code>--dry-run</code> and a confirmation before any change. Dangerous items ask for three confirmations.', 'El plan en pantalla, <code>--dry-run</code> y una confirmación antes de cualquier cambio. Los elementos peligrosos piden tres confirmaciones.') }}</p></div>
       <div class="card rule reveal" style="--d:.1s"><span class="n">2</span>
         <svg viewBox="0 0 48 48"><path d="M16 10 6 20l10 10"/><path d="M6 20h22a12 12 0 0 1 0 24H18"/></svg>
-        <h3>{{ t('Sempre dar um jeito de voltar', 'Always a way back') }}</h3>
-        <p>{{ t('Backup antes de cada lote, <code>appctl --restore last</code>, rollback automático no <code>createswap</code> e touch que volta sozinho.', 'A backup before every batch, <code>appctl --restore last</code>, automatic rollback in <code>createswap</code> and a touch that comes back by itself.') }}</p></div>
+        <h3>{{ t('Sempre dar um jeito de voltar', 'Always a way back', 'Siempre hay vuelta atrás') }}</h3>
+        <p>{{ t('Backup antes de cada lote, <code>appctl --restore last</code>, rollback automático no <code>createswap</code> e touch que volta sozinho.', 'A backup before every batch, <code>appctl --restore last</code>, automatic rollback in <code>createswap</code> and a touch that comes back by itself.', 'Respaldo antes de cada lote, <code>appctl --restore last</code>, rollback automático en <code>createswap</code> y un táctil que vuelve solo.') }}</p></div>
       <div class="card rule reveal" style="--d:.2s"><span class="n">3</span>
         <svg viewBox="0 0 48 48"><path d="M24 4 7 11v12c0 11 7 18 17 21 10-3 17-10 17-21V11L24 4Z"/><path d="m16 24 6 6 11-12"/></svg>
-        <h3>{{ t('Nunca travar o boot', 'Never block the boot') }}</h3>
-        <p>{{ t('Hooks de boot esperam o sistema subir, registram erros em log e <b>sempre</b> terminam com <code>exit 0</code>.', 'Boot hooks wait for the system to come up, log their errors and <b>always</b> end with <code>exit 0</code>.') }}</p></div>
+        <h3>{{ t('Nunca travar o boot', 'Never block the boot', 'Nunca bloquear el arranque') }}</h3>
+        <p>{{ t('Hooks de boot esperam o sistema subir, registram erros em log e <b>sempre</b> terminam com <code>exit 0</code>.', 'Boot hooks wait for the system to come up, log their errors and <b>always</b> end with <code>exit 0</code>.', 'Los hooks de arranque esperan a que el sistema suba, registran sus errores y <b>siempre</b> terminan con <code>exit 0</code>.') }}</p></div>
     </div>
     <div class="vs reveal"><table>
-      <tr><th>{{ t('Tarefa', 'Task') }}</th><th>{{ t('À mão', 'By hand') }}</th><th>Headless Lab</th></tr>
-      <tr><td>{{ t('Desativar dezenas de apps', 'Disable dozens of apps') }}</td><td>{{ t('decorar pacotes e rodar <code>pm disable-user</code> um por um', 'memorise packages and run <code>pm disable-user</code> one by one') }}</td><td><code>appctl</code> — {{ t('categorias, risco e bloqueio de críticos', 'categories, risk and locked critical packages') }}</td></tr>
-      <tr><td>{{ t('Criar swap', 'Create swap') }}</td><td><code>dd</code>, <code>mkswap</code>, <code>swapon</code>…</td><td><code>createswap</code> — {{ t('painel, plano e rollback', 'panel, plan and rollback') }}</td></tr>
-      <tr><td>{{ t('Sumiu a barra de navegação', 'Navigation bar vanished') }}</td><td>{{ t('adivinhar qual serviço você matou', 'guess which service you killed') }}</td><td><code>appctl --repair</code></td></tr>
-      <tr><td>{{ t('Tela trincada com ghost touch', 'Cracked screen with ghost touch') }}</td><td>{{ t('trocar a tela', 'replace the screen') }}</td><td><code>touch-ctl area</code></td></tr>
+      <tr><th>{{ t('Tarefa', 'Task', 'Tarea') }}</th><th>{{ t('À mão', 'By hand', 'A mano') }}</th><th>Headless Lab</th></tr>
+      <tr><td>{{ t('Desativar dezenas de apps', 'Disable dozens of apps', 'Desactivar decenas de apps') }}</td><td>{{ t('decorar pacotes e rodar <code>pm disable-user</code> um por um', 'memorise packages and run <code>pm disable-user</code> one by one', 'memorizar paquetes y ejecutar <code>pm disable-user</code> uno por uno') }}</td><td><code>appctl</code> — {{ t('categorias, risco e bloqueio de críticos', 'categories, risk and locked critical packages', 'categorías, riesgo y bloqueo de paquetes críticos') }}</td></tr>
+      <tr><td>{{ t('Criar swap', 'Create swap', 'Crear swap') }}</td><td><code>dd</code>, <code>mkswap</code>, <code>swapon</code>…</td><td><code>createswap</code> — {{ t('painel, plano e rollback', 'panel, plan and rollback', 'panel, plan y rollback') }}</td></tr>
+      <tr><td>{{ t('Sumiu a barra de navegação', 'Navigation bar vanished', 'Desapareció la barra de navegación') }}</td><td>{{ t('adivinhar qual serviço você matou', 'guess which service you killed', 'adivinar qué servicio cerraste') }}</td><td><code>appctl --repair</code></td></tr>
+      <tr><td>{{ t('Tela trincada com ghost touch', 'Cracked screen with ghost touch', 'Pantalla rota con ghost touch') }}</td><td>{{ t('trocar a tela', 'replace the screen', 'cambiar la pantalla') }}</td><td><code>touch-ctl area</code></td></tr>
     </table></div>
   </div>
 </section>
 
 <section id="ferramentas">
   <div class="wrap">
-    <span class="eyebrow reveal">{{ t('As ferramentas', 'The tools') }}</span>
-    <h2 class="reveal">{{ t('Role e <em>conheça cada uma</em>.', 'Scroll and <em>meet each one</em>.') }}</h2>
-    <p class="lead reveal">{{ t('Capturas reais do Galaxy A03 Core (<code>appctl</code>, <code>createswap</code>, <code>battery</code>) e capturas simuladas com o código real (<code>touch-ctl</code>, <code>screen-*</code>).', 'Real captures from the Galaxy A03 Core (<code>appctl</code>, <code>createswap</code>, <code>battery</code>) and simulated captures running the real code (<code>touch-ctl</code>, <code>screen-*</code>).') }}</p>
+    <span class="eyebrow reveal">{{ t('As ferramentas', 'The tools', 'Las herramientas') }}</span>
+    <h2 class="reveal">{{ t('Role e <em>conheça cada uma</em>.', 'Scroll and <em>meet each one</em>.', 'Desplázate y <em>conoce cada una</em>.') }}</h2>
+    <p class="lead reveal">{{ t('Capturas reais do Galaxy A03 Core (<code>appctl</code>, <code>createswap</code>, <code>battery</code>) e capturas simuladas com o código real (<code>touch-ctl</code>, <code>screen-*</code>).', 'Real captures from the Galaxy A03 Core (<code>appctl</code>, <code>createswap</code>, <code>battery</code>) and simulated captures running the real code (<code>touch-ctl</code>, <code>screen-*</code>).', 'Capturas reales del Galaxy A03 Core (<code>appctl</code>, <code>createswap</code>, <code>battery</code>) y capturas simuladas con el código real (<code>touch-ctl</code>, <code>screen-*</code>).') }}</p>
     <div class="showcase">
       <div class="steps" id="steps">
         <article class="step" data-i="0" data-c="#3DDC84">
           <span class="tag">TUI</span>
-          <h3><code>appctl</code> — {{ t('central de apps', 'app hub') }}</h3>
-          <p>{{ t('Desative dezenas de apps por categoria ou com perfis prontos. Cada item mostra o risco, pacotes críticos ficam bloqueados e todo lote tem backup e desfazer. Perdeu a barra de navegação? <code>--repair</code> acha a causa.', 'Disable dozens of apps by category or with ready-made profiles. Every item shows its risk, critical packages are locked and every batch has a backup and undo. Lost the navigation bar? <code>--repair</code> finds the cause.') }}</p>
-          <div class="snip"><span>appctl --profile servidor-seguro -n</span><button data-copy="appctl --profile servidor-seguro -n">{{ t('copiar', 'copy') }}</button></div>
+          <h3><code>appctl</code> — {{ t('central de apps', 'app hub', 'central de apps') }}</h3>
+          <p>{{ t('Desative dezenas de apps por categoria ou com perfis prontos. Cada item mostra o risco, pacotes críticos ficam bloqueados e todo lote tem backup e desfazer. Perdeu a barra de navegação? <code>--repair</code> acha a causa.', 'Disable dozens of apps by category or with ready-made profiles. Every item shows its risk, critical packages are locked and every batch has a backup and undo. Lost the navigation bar? <code>--repair</code> finds the cause.', 'Desactiva decenas de apps por categoría o con perfiles listos. Cada elemento muestra su riesgo, los paquetes críticos quedan bloqueados y cada lote tiene respaldo y deshacer. ¿Perdiste la barra de navegación? <code>--repair</code> encuentra la causa.') }}</p>
+          <div class="snip"><span>appctl --profile servidor-seguro -n</span><button data-copy="appctl --profile servidor-seguro -n">{{ t('copiar', 'copy', 'copiar') }}</button></div>
           <div class="mob"><img loading="lazy" src="{{ IMG }}appctl-apps.png" alt="appctl"></div>
         </article>
         <article class="step" data-i="1" data-c="#39d0d8">
           <span class="tag">ZRAM + swap</span>
-          <h3><code>createswap</code> — {{ t('memória sem susto', 'memory without fear') }}</h3>
-          <p>{{ t('Painel de RAM, simulação, trava de RAM livre, teto de 40% do <code>/data</code> e rollback automático. O hook de boot sempre termina com <code>exit 0</code>.', 'RAM panel, simulation, a free-RAM guard, a 40% cap on <code>/data</code> and automatic rollback. The boot hook always ends with <code>exit 0</code>.') }}</p>
-          <div class="snip"><span>createswap --setup-zram 1G --setup-swap 2G --install-boot</span><button data-copy="createswap --setup-zram 1G --setup-swap 2G --install-boot">{{ t('copiar', 'copy') }}</button></div>
+          <h3><code>createswap</code> — {{ t('memória sem susto', 'memory without fear', 'memoria sin sustos') }}</h3>
+          <p>{{ t('Painel de RAM, simulação, trava de RAM livre, teto de 40% do <code>/data</code> e rollback automático. O hook de boot sempre termina com <code>exit 0</code>.', 'RAM panel, simulation, a free-RAM guard, a 40% cap on <code>/data</code> and automatic rollback. The boot hook always ends with <code>exit 0</code>.', 'Panel de RAM, simulación, protección de RAM libre, límite del 40% de <code>/data</code> y rollback automático. El hook de arranque siempre termina con <code>exit 0</code>.') }}</p>
+          <div class="snip"><span>createswap --setup-zram 1G --setup-swap 2G --install-boot</span><button data-copy="createswap --setup-zram 1G --setup-swap 2G --install-boot">{{ t('copiar', 'copy', 'copiar') }}</button></div>
           <div class="mob"><img loading="lazy" src="{{ IMG }}createswap-painel.png" alt="createswap"></div>
         </article>
         <article class="step" data-i="2" data-c="#e3b341">
-          <span class="tag">{{ t('monitor', 'monitor') }}</span>
-          <h3><code>battery</code> — {{ t('a bateria é seu no-break', 'the battery is your UPS') }}</h3>
-          <p>{{ t('Barra, temperatura, saúde, ciclos e corrente com sinal. Sem root mostra o básico, com root mostra tudo. Modo ao vivo e saída JSON para scripts.', 'Bar, temperature, health, cycles and signed current. Without root it shows the basics, with root everything. Live mode and JSON output for scripts.') }}</p>
-          <div class="snip"><span>battery --watch 2</span><button data-copy="battery --watch 2">{{ t('copiar', 'copy') }}</button></div>
+          <span class="tag">{{ t('monitor', 'monitor', 'monitor') }}</span>
+          <h3><code>battery</code> — {{ t('a bateria é seu no-break', 'the battery is your UPS', 'la batería es tu UPS') }}</h3>
+          <p>{{ t('Barra, temperatura, saúde, ciclos e corrente com sinal. Sem root mostra o básico, com root mostra tudo. Modo ao vivo e saída JSON para scripts.', 'Bar, temperature, health, cycles and signed current. Without root it shows the basics, with root everything. Live mode and JSON output for scripts.', 'Barra, temperatura, salud, ciclos y corriente con signo. Sin root muestra lo básico; con root, todo. Modo en vivo y salida JSON para scripts.') }}</p>
+          <div class="snip"><span>battery --watch 2</span><button data-copy="battery --watch 2">{{ t('copiar', 'copy', 'copiar') }}</button></div>
           <div class="mob"><img loading="lazy" src="{{ IMG }}battery.png" alt="battery"></div>
         </article>
         <article class="step" data-i="3" data-c="#ff6b6b">
           <span class="tag">ghost touch</span>
-          <h3><code>touch-ctl</code> — {{ t('desligue só a trinca', 'switch off only the crack') }}</h3>
-          <p>{{ t('Daemon com <code>EVIOCGRAB</code>: se cair, o touch volta sozinho. Painel interativo com mapa proporcional, coordenadas em % e bloqueio por área. Teste ao vivo mais abaixo.', 'An <code>EVIOCGRAB</code> daemon: if it dies, the touch comes back by itself. Interactive panel with a proportional map, coordinates in % and per-area blocking. Live test below.') }}</p>
-          <div class="snip"><span>touch-ctl panel</span><button data-copy="touch-ctl panel">{{ t('copiar', 'copy') }}</button></div>
+          <h3><code>touch-ctl</code> — {{ t('desligue só a trinca', 'switch off only the crack', 'desactiva solo la zona rota') }}</h3>
+          <p>{{ t('Daemon com <code>EVIOCGRAB</code>: se cair, o touch volta sozinho. Painel interativo com mapa proporcional, coordenadas em % e bloqueio por área. Teste ao vivo mais abaixo.', 'An <code>EVIOCGRAB</code> daemon: if it dies, the touch comes back by itself. Interactive panel with a proportional map, coordinates in % and per-area blocking. Live test below.', 'Un daemon con <code>EVIOCGRAB</code>: si se cae, el táctil vuelve solo. Panel interactivo con mapa proporcional, coordenadas en % y bloqueo por área. Prueba en vivo más abajo.') }}</p>
+          <div class="snip"><span>touch-ctl panel</span><button data-copy="touch-ctl panel">{{ t('copiar', 'copy', 'copiar') }}</button></div>
           <div class="mob"><img loading="lazy" src="{{ IMG }}touch-ctl-areas.png" alt="touch-ctl"></div>
         </article>
         <article class="step" data-i="4" data-c="#79c0ff">
-          <span class="tag">{{ t('tela', 'screen') }}</span>
+          <span class="tag">{{ t('tela', 'screen', 'pantalla') }}</span>
           <h3><code>screen-state</code> / <code>screen-toggle</code></h3>
-          <p>{{ t('Diz se a tela está acesa por código de saída (ótimo em scripts) e liga, desliga ou alterna lendo o estado antes. Idempotente e confirmado.', 'Tells you if the screen is on through its exit code (great in scripts) and turns it on, off or toggles it after reading the state. Idempotent and confirmed.') }}</p>
-          <div class="snip"><span>screen-toggle --off</span><button data-copy="screen-toggle --off">{{ t('copiar', 'copy') }}</button></div>
+          <p>{{ t('Diz se a tela está acesa por código de saída (ótimo em scripts) e liga, desliga ou alterna lendo o estado antes. Idempotente e confirmado.', 'Tells you if the screen is on through its exit code (great in scripts) and turns it on, off or toggles it after reading the state. Idempotent and confirmed.', 'Indica si la pantalla está encendida mediante el código de salida (ideal para scripts) y la enciende, apaga o alterna leyendo antes el estado. Idempotente y con confirmación.') }}</p>
+          <div class="snip"><span>screen-toggle --off</span><button data-copy="screen-toggle --off">{{ t('copiar', 'copy', 'copiar') }}</button></div>
           <div class="mob"><img loading="lazy" src="{{ IMG }}screen-state.png" alt="screen-state"></div>
         </article>
         <article class="step" data-i="5" data-c="#ff5fd2">
           <span class="tag">UID → RAM</span>
-          <h3><code>user-list</code> — {{ t('quem come sua RAM', 'who eats your RAM') }}</h3>
-          <p>{{ t('Mapa de UIDs → pacotes → processos → RAM, com filtros, ordenação e saída em JSON.', 'A map of UIDs → packages → processes → RAM, with filters, sorting and JSON output.') }}</p>
-          <div class="snip"><span>user-list -3 --sort mem</span><button data-copy="user-list -3 --sort mem">{{ t('copiar', 'copy') }}</button></div>
-          <div class="mob"><div class="cmdcard"><span class="g">$</span> user-list <span class="d"># {{ t('todos os UIDs', 'all UIDs') }}</span><br><span class="g">$</span> user-list -3 --sort mem<br><span class="g">$</span> user-list -d<br><span class="g">$</span> user-list -f termux --json</div></div>
+          <h3><code>user-list</code> — {{ t('quem come sua RAM', 'who eats your RAM', 'quién se come tu RAM') }}</h3>
+          <p>{{ t('Mapa de UIDs → pacotes → processos → RAM, com filtros, ordenação e saída em JSON.', 'A map of UIDs → packages → processes → RAM, with filters, sorting and JSON output.', 'Un mapa de UIDs → paquetes → procesos → RAM, con filtros, ordenamiento y salida en JSON.') }}</p>
+          <div class="snip"><span>user-list -3 --sort mem</span><button data-copy="user-list -3 --sort mem">{{ t('copiar', 'copy', 'copiar') }}</button></div>
+          <div class="mob"><div class="cmdcard"><span class="g">$</span> user-list <span class="d"># {{ t('todos os UIDs', 'all UIDs', 'todos los UIDs') }}</span><br><span class="g">$</span> user-list -3 --sort mem<br><span class="g">$</span> user-list -d<br><span class="g">$</span> user-list -f termux --json</div></div>
         </article>
         <article class="step" data-i="6" data-c="#5865f2">
           <span class="tag">Discord</span>
-          <h3><code>labpulse</code> — {{ t('o aparelho te avisa', 'the phone tells you') }}</h3>
-          <p>{{ t('Painel ao vivo numa única mensagem do Discord, alertas com histerese, painel web local e link somente leitura via Tailscale. Biblioteca padrão apenas, feito para o aparelho fraco.', 'A live panel in a single Discord message, alerts with hysteresis, a local web panel and a read-only link over Tailscale. Standard library only, built for the weak device.') }}</p>
-          <div class="snip"><span>labpulse setup &amp;&amp; labpulse daemon</span><button data-copy="labpulse setup &amp;&amp; labpulse daemon">{{ t('copiar', 'copy') }}</button></div>
+          <h3><code>labpulse</code> — {{ t('o aparelho te avisa', 'the phone tells you', 'el teléfono te avisa') }}</h3>
+          <p>{{ t('Painel ao vivo numa única mensagem do Discord, alertas com histerese, painel web local e link somente leitura via Tailscale. Biblioteca padrão apenas, feito para o aparelho fraco.', 'A live panel in a single Discord message, alerts with hysteresis, a local web panel and a read-only link over Tailscale. Standard library only, built for the weak device.', 'Un panel en vivo en un solo mensaje de Discord, alertas con histéresis, panel web local y un enlace de solo lectura por Tailscale. Solo biblioteca estándar, pensado para equipos modestos.') }}</p>
+          <div class="snip"><span>labpulse setup &amp;&amp; labpulse daemon</span><button data-copy="labpulse setup &amp;&amp; labpulse daemon">{{ t('copiar', 'copy', 'copiar') }}</button></div>
           <div class="mob"><img loading="lazy" src="{{ IMG }}labpulse-discord.png" alt="labpulse"></div>
         </article>
       </div>
@@ -454,9 +457,9 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
           <img loading="lazy" src="{{ IMG }}battery.png" alt="battery" data-real="1">
           <img loading="lazy" src="{{ IMG }}touch-ctl-areas.png" alt="touch-ctl" data-real="0">
           <img loading="lazy" src="{{ IMG }}screen-state.png" alt="screen-state" data-real="0">
-          <div class="cmdcard" data-real="0"><span class="g">$</span> user-list <span class="d"># {{ t('todos os UIDs', 'all UIDs') }}</span><br><span class="g">$</span> user-list -3 --sort mem<br><span class="g">$</span> user-list -d<br><span class="g">$</span> user-list -f termux --json</div>
+          <div class="cmdcard" data-real="0"><span class="g">$</span> user-list <span class="d"># {{ t('todos os UIDs', 'all UIDs', 'todos los UIDs') }}</span><br><span class="g">$</span> user-list -3 --sort mem<br><span class="g">$</span> user-list -d<br><span class="g">$</span> user-list -f termux --json</div>
           <img loading="lazy" src="{{ IMG }}labpulse-discord.png" alt="labpulse" data-real="0">
-          <span class="badge real" id="badge">{{ t('captura real', 'real capture') }}</span>
+          <span class="badge real" id="badge">{{ t('captura real', 'real capture', 'captura real') }}</span>
         </div>
       </div>
     </div>
@@ -466,21 +469,21 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 <section id="touch">
   <div class="wrap split">
     <div>
-      <span class="eyebrow reveal">{{ t('Teste você mesmo', 'Try it yourself') }}</span>
-      <h2 class="reveal">{{ t('Ghost touch? <em>Bloqueie só a área.</em>', 'Ghost touch? <em>Block only the area.</em>') }}</h2>
-      <p class="lead reveal">{{ t('Toques fantasmas nascem na região trincada e abrem apps sozinhos. Ligue o bloqueio e veja o <code>touch-ctl</code> descartar só ali, deixando o resto da tela funcionar. Toque na tela do celular ao lado.', 'Ghost touches are born in the cracked region and open apps by themselves. Turn the blocking on and watch <code>touch-ctl</code> discard only there, leaving the rest of the screen working. Tap the phone screen next to this text.') }}</p>
+      <span class="eyebrow reveal">{{ t('Teste você mesmo', 'Try it yourself', 'Pruébalo tú mismo') }}</span>
+      <h2 class="reveal">{{ t('Ghost touch? <em>Bloqueie só a área.</em>', 'Ghost touch? <em>Block only the area.</em>', '¿Ghost touch? <em>Bloquea solo el área.</em>') }}</h2>
+      <p class="lead reveal">{{ t('Toques fantasmas nascem na região trincada e abrem apps sozinhos. Ligue o bloqueio e veja o <code>touch-ctl</code> descartar só ali, deixando o resto da tela funcionar. Toque na tela do celular ao lado.', 'Ghost touches are born in the cracked region and open apps by themselves. Turn the blocking on and watch <code>touch-ctl</code> discard only there, leaving the rest of the screen working. Tap the phone screen next to this text.', 'Los toques fantasma nacen en la zona rota y abren apps solos. Activa el bloqueo y mira cómo <code>touch-ctl</code> descarta únicamente lo que ocurre ahí, mientras el resto de la pantalla sigue funcionando. Toca la pantalla del teléfono que está junto a este texto.') }}</p>
       <div class="tctl reveal">
-        <div class="sw" id="sw" role="switch" aria-checked="false" tabindex="0"><span class="tg"></span><div><b>{{ t('Bloqueio por área', 'Area blocking') }}</b><small>touch-ctl area preset foto</small></div></div>
+        <div class="sw" id="sw" role="switch" aria-checked="false" tabindex="0"><span class="tg"></span><div><b>{{ t('Bloqueio por área', 'Area blocking', 'Bloqueo por área') }}</b><small>touch-ctl area preset foto</small></div></div>
         <div class="meters">
-          <div class="meter m1"><strong id="mYou">0</strong><span>{{ t('seus toques', 'your taps') }}</span></div>
-          <div class="meter m2"><strong id="mGhost">0</strong><span>{{ t('fantasmas passaram', 'ghosts got through') }}</span></div>
-          <div class="meter m3"><strong id="mBlock">0</strong><span>{{ t('bloqueados', 'blocked') }}</span></div>
+          <div class="meter m1"><strong id="mYou">0</strong><span>{{ t('seus toques', 'your taps', 'tus toques') }}</span></div>
+          <div class="meter m2"><strong id="mGhost">0</strong><span>{{ t('fantasmas passaram', 'ghosts got through', 'fantasmas que pasaron') }}</span></div>
+          <div class="meter m3"><strong id="mBlock">0</strong><span>{{ t('bloqueados', 'blocked', 'bloqueados') }}</span></div>
         </div>
       </div>
       <ul class="pts reveal">
-        <li><span><b>{{ t('Seguro por construção:', 'Safe by design:') }}</b> {{ t('se o daemon cair, o touch volta sozinho.', 'if the daemon dies, the touch comes back by itself.') }}</span></li>
-        <li><span><b>{{ t('Rota de fuga:', 'Escape hatch:') }}</b> {{ t('segure Vol+ e Vol− por 3 s.', 'hold Vol+ and Vol− for 3 s.') }}</span></li>
-        <li><span><b>{{ t('Independe da resolução:', 'Resolution independent:') }}</b> {{ t('as áreas são em % do painel.', 'areas are in % of the panel.') }}</span></li>
+        <li><span><b>{{ t('Seguro por construção:', 'Safe by design:', 'Seguro por diseño:') }}</b> {{ t('se o daemon cair, o touch volta sozinho.', 'if the daemon dies, the touch comes back by itself.', 'si el daemon se cae, el táctil vuelve solo.') }}</span></li>
+        <li><span><b>{{ t('Rota de fuga:', 'Escape hatch:', 'Vía de escape:') }}</b> {{ t('segure Vol+ e Vol− por 3 s.', 'hold Vol+ and Vol− for 3 s.', 'mantén presionados Vol+ y Vol− durante 3 s.') }}</span></li>
+        <li><span><b>{{ t('Independe da resolução:', 'Resolution independent:', 'No depende de la resolución:') }}</b> {{ t('as áreas são em % do painel.', 'areas are in % of the panel.', 'las áreas se definen en % del panel.') }}</span></li>
       </ul>
     </div>
     <div class="tstage reveal">
@@ -493,25 +496,25 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
     </div>
   </div>
   <div class="wrap reveal">
-    <div class="gifbox"><img loading="lazy" src="{{ IMG }}touch-ctl-areas.gif" alt="touch-ctl panel"><p>{{ t('O painel real do <code>touch-ctl</code>: setas, <kbd>c</kbd> para digitar coordenadas em %, <kbd>Enter</kbd> salva e <kbd>ESC</kbd> cancela. (ambiente simulado)', 'The real <code>touch-ctl</code> panel: arrows, <kbd>c</kbd> to type coordinates in %, <kbd>Enter</kbd> saves and <kbd>ESC</kbd> cancels. (simulated environment)') }}</p></div>
+    <div class="gifbox"><img loading="lazy" src="{{ IMG }}touch-ctl-areas.gif" alt="touch-ctl panel"><p>{{ t('O painel real do <code>touch-ctl</code>: setas, <kbd>c</kbd> para digitar coordenadas em %, <kbd>Enter</kbd> salva e <kbd>ESC</kbd> cancela. (ambiente simulado)', 'The real <code>touch-ctl</code> panel: arrows, <kbd>c</kbd> to type coordinates in %, <kbd>Enter</kbd> saves and <kbd>ESC</kbd> cancels. (simulated environment)', 'El panel real de <code>touch-ctl</code>: flechas, <kbd>c</kbd> para escribir coordenadas en %, <kbd>Enter</kbd> guarda y <kbd>ESC</kbd> cancela. (entorno simulado)') }}</p></div>
   </div>
 </section>
 
 <section id="memoria">
   <div class="wrap">
-    <span class="eyebrow reveal">{{ t('Memória', 'Memory') }}</span>
-    <h2 class="reveal">{{ t('Arraste e veja a RAM <em>respirar</em>.', 'Drag and watch the RAM <em>breathe</em>.') }}</h2>
-    <p class="lead reveal">{{ t('A RAM enche primeiro; depois entra o ZRAM (compressão, prioridade 100) e só por último o swapfile em disco (prioridade 10). Ilustração simplificada.', 'RAM fills first; then ZRAM kicks in (compression, priority 100) and the on-disk swapfile comes last (priority 10). A simplified illustration.') }}</p>
+    <span class="eyebrow reveal">{{ t('Memória', 'Memory', 'Memoria') }}</span>
+    <h2 class="reveal">{{ t('Arraste e veja a RAM <em>respirar</em>.', 'Drag and watch the RAM <em>breathe</em>.', 'Arrastra y mira cómo <em>respira</em> la RAM.') }}</h2>
+    <p class="lead reveal">{{ t('A RAM enche primeiro; depois entra o ZRAM (compressão, prioridade 100) e só por último o swapfile em disco (prioridade 10). Ilustração simplificada.', 'RAM fills first; then ZRAM kicks in (compression, priority 100) and the on-disk swapfile comes last (priority 10). A simplified illustration.', 'Primero se llena la RAM; luego entra ZRAM (compresión, prioridad 100) y al final el swapfile en disco (prioridad 10). Ilustración simplificada.') }}</p>
     <div class="card mem reveal" id="mem">
       <div class="layer l1"><h4>RAM<small>2 GB</small></h4><div class="track"><div class="fill" id="f1"></div></div><output id="o1">0%</output></div>
-      <div class="layer l2"><h4>ZRAM<small>{{ t('prioridade 100', 'priority 100') }}</small></h4><div class="track"><div class="fill" id="f2"></div></div><output id="o2">0%</output></div>
-      <div class="layer l3"><h4>swapfile<small>{{ t('prioridade 10 · /data', 'priority 10 · /data') }}</small></h4><div class="track"><div class="fill" id="f3"></div></div><output id="o3">0%</output></div>
-      <div class="range"><label for="rg"><span>{{ t('pressão de memória (apps abertos)', 'memory pressure (open apps)') }}</span><span id="rgv">0%</span></label><input id="rg" type="range" min="0" max="100" value="0"></div>
+      <div class="layer l2"><h4>ZRAM<small>{{ t('prioridade 100', 'priority 100', 'prioridad 100') }}</small></h4><div class="track"><div class="fill" id="f2"></div></div><output id="o2">0%</output></div>
+      <div class="layer l3"><h4>swapfile<small>{{ t('prioridade 10 · /data', 'priority 10 · /data', 'prioridad 10 · /data') }}</small></h4><div class="track"><div class="fill" id="f3"></div></div><output id="o3">0%</output></div>
+      <div class="range"><label for="rg"><span>{{ t('pressão de memória (apps abertos)', 'memory pressure (open apps)', 'presión de memoria (apps abiertas)') }}</span><span id="rgv">0%</span></label><input id="rg" type="range" min="0" max="100" value="0"></div>
       <div class="status" id="mst">…</div>
       <div class="guards">
-        <div><b>15%</b>{{ t('de RAM livre exigidos antes de qualquer swapoff', 'of free RAM required before any swapoff') }}</div>
-        <div><b>40%</b>{{ t('teto do espaço livre em /data para o swapfile', 'cap of the free space on /data for the swapfile') }}</div>
-        <div><b>exit 0</b>{{ t('o hook de boot nunca derruba o boot', 'the boot hook never takes the boot down') }}</div>
+        <div><b>15%</b>{{ t('de RAM livre exigidos antes de qualquer swapoff', 'of free RAM required before any swapoff', 'de RAM libre exigidos antes de cualquier swapoff') }}</div>
+        <div><b>40%</b>{{ t('teto do espaço livre em /data para o swapfile', 'cap of the free space on /data for the swapfile', 'límite del espacio libre en /data para el swapfile') }}</div>
+        <div><b>exit 0</b>{{ t('o hook de boot nunca derruba o boot', 'the boot hook never takes the boot down', 'el hook de arranque nunca interrumpe el arranque') }}</div>
       </div>
     </div>
   </div>
@@ -519,116 +522,116 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 
 <section id="seguranca">
   <div class="wrap">
-    <span class="eyebrow reveal">{{ t('Segurança', 'Safety') }}</span>
-    <h2 class="reveal">{{ t('Como toda mudança <em>é feita</em>.', 'How every change <em>is made</em>.') }}</h2>
-    <p class="lead reveal">{{ t('O mesmo caminho em todas as ferramentas. Se algo falha no meio, o rollback desfaz o que já foi feito.', 'The same path in every tool. If something fails halfway, the rollback undoes what was already done.') }}</p>
+    <span class="eyebrow reveal">{{ t('Segurança', 'Safety', 'Seguridad') }}</span>
+    <h2 class="reveal">{{ t('Como toda mudança <em>é feita</em>.', 'How every change <em>is made</em>.', 'Cómo <em>se hace</em> cada cambio.') }}</h2>
+    <p class="lead reveal">{{ t('O mesmo caminho em todas as ferramentas. Se algo falha no meio, o rollback desfaz o que já foi feito.', 'The same path in every tool. If something fails halfway, the rollback undoes what was already done.', 'El mismo camino en todas las herramientas. Si algo falla a mitad de camino, el rollback deshace lo que ya se hizo.') }}</p>
     <div class="flow reveal" id="flow">
-      <div class="node">{{ t('Comando ou TUI', 'Command or TUI') }}</div><span class="arr">→</span>
-      <div class="node">{{ t('Root', 'Root') }}<small>{{ t('direto → su → sudo', 'direct → su → sudo') }}</small></div><span class="arr">→</span>
-      <div class="node">{{ t('Lê o estado', 'Reads state') }}</div><span class="arr">→</span>
-      <div class="node">{{ t('Monta o plano', 'Builds the plan') }}<small>--dry-run</small></div><span class="arr">→</span>
-      <div class="node q">{{ t('Confirma?', 'Confirm?') }}</div><span class="arr">→</span>
+      <div class="node">{{ t('Comando ou TUI', 'Command or TUI', 'Comando o TUI') }}</div><span class="arr">→</span>
+      <div class="node">{{ t('Root', 'Root', 'Root') }}<small>{{ t('direto → su → sudo', 'direct → su → sudo', 'directo → su → sudo') }}</small></div><span class="arr">→</span>
+      <div class="node">{{ t('Lê o estado', 'Reads state', 'Lee el estado') }}</div><span class="arr">→</span>
+      <div class="node">{{ t('Monta o plano', 'Builds the plan', 'Arma el plan') }}<small>--dry-run</small></div><span class="arr">→</span>
+      <div class="node q">{{ t('Confirma?', 'Confirm?', '¿Confirmar?') }}</div><span class="arr">→</span>
       <div class="node">Backup</div><span class="arr">→</span>
-      <div class="node">{{ t('Aplica', 'Applies') }}</div><div class="outs"><span class="arr">→</span><div class="node ok">{{ t('Pronto ✔', 'Done ✔') }}</div><div class="node bad">Rollback ↩</div></div>
+      <div class="node">{{ t('Aplica', 'Applies', 'Aplica') }}</div><div class="outs"><span class="arr">→</span><div class="node ok">{{ t('Pronto ✔', 'Done ✔', 'Listo ✔') }}</div><div class="node bad">Rollback ↩</div></div>
     </div>
     <div class="tools4">
-      <div class="card reveal"><b>appctl</b><p>{{ t('Nada é desinstalado (<code>pm disable-user</code>); recusa deixar o aparelho sem teclado.', 'Nothing is uninstalled (<code>pm disable-user</code>); refuses to leave the phone without a keyboard.') }}</p></div>
-      <div class="card reveal" style="--d:.08s"><b>createswap</b><p>{{ t('Trava de RAM livre, teto no /data e hook de boot com log e <code>exit 0</code>.', 'Free-RAM guard, a cap on /data and a boot hook with a log and <code>exit 0</code>.') }}</p></div>
-      <div class="card reveal" style="--d:.16s"><b>touch-ctl</b><p>{{ t('O touch volta sozinho se o daemon cair; <code>test</code> desativa por tempo.', 'The touch comes back by itself if the daemon dies; <code>test</code> disables for a set time.') }}</p></div>
-      <div class="card reveal" style="--d:.24s"><b>screen-*</b><p>{{ t('Idempotentes: releem o estado e confirmam o resultado.', 'Idempotent: they re-read the state and confirm the result.') }}</p></div>
+      <div class="card reveal"><b>appctl</b><p>{{ t('Nada é desinstalado (<code>pm disable-user</code>); recusa deixar o aparelho sem teclado.', 'Nothing is uninstalled (<code>pm disable-user</code>); refuses to leave the phone without a keyboard.', 'No se desinstala nada (<code>pm disable-user</code>); se niega a dejar el teléfono sin teclado.') }}</p></div>
+      <div class="card reveal" style="--d:.08s"><b>createswap</b><p>{{ t('Trava de RAM livre, teto no /data e hook de boot com log e <code>exit 0</code>.', 'Free-RAM guard, a cap on /data and a boot hook with a log and <code>exit 0</code>.', 'Protección de RAM libre, límite en /data y hook de arranque con log y <code>exit 0</code>.') }}</p></div>
+      <div class="card reveal" style="--d:.16s"><b>touch-ctl</b><p>{{ t('O touch volta sozinho se o daemon cair; <code>test</code> desativa por tempo.', 'The touch comes back by itself if the daemon dies; <code>test</code> disables for a set time.', 'El táctil vuelve solo si el daemon se cae; <code>test</code> lo desactiva por un tiempo definido.') }}</p></div>
+      <div class="card reveal" style="--d:.24s"><b>screen-*</b><p>{{ t('Idempotentes: releem o estado e confirmam o resultado.', 'Idempotent: they re-read the state and confirm the result.', 'Idempotentes: vuelven a leer el estado y confirman el resultado.') }}</p></div>
     </div>
   </div>
 </section>
 
 <section id="instalar">
   <div class="wrap">
-    <span class="eyebrow reveal">{{ t('Instalação', 'Installation') }}</span>
-    <h2 class="reveal">{{ t('Do zero ao <em>servidor</em> em minutos.', 'From zero to <em>server</em> in minutes.') }}</h2>
-    <p class="lead reveal">{{ t('Requisitos: Android com <b>root (Magisk ou KernelSU)</b>, Termux (F-Droid ou GitHub) e Python 3.9+.', 'Requirements: Android with <b>root (Magisk or KernelSU)</b>, Termux (F-Droid or GitHub) and Python 3.9+.') }}</p>
-    <div class="tabs reveal" role="tablist"><button class="on" data-tab="git" role="tab">git clone</button><button data-tab="rel" role="tab">{{ t('Release (sem clonar)', 'Release (no clone)') }}</button></div>
+    <span class="eyebrow reveal">{{ t('Instalação', 'Installation', 'Instalación') }}</span>
+    <h2 class="reveal">{{ t('Do zero ao <em>servidor</em> em minutos.', 'From zero to <em>server</em> in minutes.', 'De cero a <em>servidor</em> en minutos.') }}</h2>
+    <p class="lead reveal">{{ t('Requisitos: Android com <b>root (Magisk ou KernelSU)</b>, Termux (F-Droid ou GitHub) e Python 3.9+.', 'Requirements: Android with <b>root (Magisk or KernelSU)</b>, Termux (F-Droid or GitHub) and Python 3.9+.', 'Requisitos: Android con <b>root (Magisk o KernelSU)</b>, Termux (F-Droid o GitHub) y Python 3.9+.') }}</p>
+    <div class="tabs reveal" role="tablist"><button class="on" data-tab="git" role="tab">git clone</button><button data-tab="rel" role="tab">{{ t('Release (sem clonar)', 'Release (no clone)', 'Release (sin clonar)') }}</button></div>
     <div class="panel on reveal" id="p-git">
       <div class="term" data-cmd="pkg update &amp;&amp; pkg install -y git python&#10;pip install rich || pip install --break-system-packages rich&#10;git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab&#10;cd ~/headless-lab &amp;&amp; ./install.sh">
-        <div class="bar"><i></i><i></i><i></i><span>termux</span><button class="cp">{{ t('copiar', 'copy') }}</button></div>
-<pre><span class="ln" style="--i:0"><span class="p">$</span> pkg update &amp;&amp; pkg install -y git python</span><span class="ln" style="--i:1"><span class="p">$</span> pip install rich || pip install --break-system-packages rich</span><span class="ln" style="--i:2"><span class="p">$</span> git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab</span><span class="ln" style="--i:3"><span class="p">$</span> cd ~/headless-lab &amp;&amp; ./install.sh</span><span class="ln" style="--i:4"><span class="d"># {{ t('pronto: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list e labpulse', 'done: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list and labpulse') }}</span></span></pre>
+        <div class="bar"><i></i><i></i><i></i><span>termux</span><button class="cp">{{ t('copiar', 'copy', 'copiar') }}</button></div>
+<pre><span class="ln" style="--i:0"><span class="p">$</span> pkg update &amp;&amp; pkg install -y git python</span><span class="ln" style="--i:1"><span class="p">$</span> pip install rich || pip install --break-system-packages rich</span><span class="ln" style="--i:2"><span class="p">$</span> git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab</span><span class="ln" style="--i:3"><span class="p">$</span> cd ~/headless-lab &amp;&amp; ./install.sh</span><span class="ln" style="--i:4"><span class="d"># {{ t('pronto: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list e labpulse', 'done: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list and labpulse', 'listo: appctl, createswap, battery, touch-ctl, screen-state, screen-toggle, user-list y labpulse') }}</span></span></pre>
       </div>
     </div>
     <div class="panel" id="p-rel">
       <div class="term" data-cmd="pkg install -y python curl tar&#10;curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headless-lab.tar.gz | tar xz&#10;cd headless-lab &amp;&amp; ./install.sh">
-        <div class="bar"><i></i><i></i><i></i><span>termux</span><button class="cp">{{ t('copiar', 'copy') }}</button></div>
-<pre><span class="ln" style="--i:0"><span class="p">$</span> pkg install -y python curl tar</span><span class="ln" style="--i:1"><span class="p">$</span> curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headless-lab.tar.gz | tar xz</span><span class="ln" style="--i:2"><span class="p">$</span> cd headless-lab &amp;&amp; ./install.sh</span><span class="ln" style="--i:3"><span class="d"># {{ t('só bin/, install.sh e LICENSE — com SHA256SUMS', 'only bin/, install.sh and LICENSE — with SHA256SUMS') }}</span></span></pre>
+        <div class="bar"><i></i><i></i><i></i><span>termux</span><button class="cp">{{ t('copiar', 'copy', 'copiar') }}</button></div>
+<pre><span class="ln" style="--i:0"><span class="p">$</span> pkg install -y python curl tar</span><span class="ln" style="--i:1"><span class="p">$</span> curl -L https://github.com/C4-Labs/headless-lab/releases/latest/download/headless-lab.tar.gz | tar xz</span><span class="ln" style="--i:2"><span class="p">$</span> cd headless-lab &amp;&amp; ./install.sh</span><span class="ln" style="--i:3"><span class="d"># {{ t('só bin/, install.sh e LICENSE — com SHA256SUMS', 'only bin/, install.sh and LICENSE — with SHA256SUMS', 'solo bin/, install.sh y LICENSE — con SHA256SUMS') }}</span></span></pre>
       </div>
     </div>
     <div class="after reveal">
-      <span class="chip"><b>appctl</b> {{ t('abre a TUI', 'opens the TUI') }}</span><span class="chip"><b>createswap --status</b></span><span class="chip"><b>battery --watch 2</b></span><span class="chip"><b>--lang en</b> / <b>HL_LANG=en</b></span>
+      <span class="chip"><b>appctl</b> {{ t('abre a TUI', 'opens the TUI', 'abre la TUI') }}</span><span class="chip"><b>createswap --status</b></span><span class="chip"><b>battery --watch 2</b></span><span class="chip"><b>--lang en</b> / <b>HL_LANG=en</b></span>
     </div>
-    <p class="note reveal">{{ t('Dica: clone dentro do <code>~</code> do Termux, nunca em <code>~/storage</code> (não executa scripts). Para remover: <code>./install.sh --uninstall</code>. Depois de instalar, libere o Termux no app de root (Magisk ou KernelSU) e teste com <code>su -c id</code>.', 'Tip: clone inside Termux’s <code>~</code>, never in <code>~/storage</code> (it does not run scripts). To remove: <code>./install.sh --uninstall</code>. After installing, grant Termux in your root app (Magisk or KernelSU) and test with <code>su -c id</code>.') }}</p>
+    <p class="note reveal">{{ t('Dica: clone dentro do <code>~</code> do Termux, nunca em <code>~/storage</code> (não executa scripts). Para remover: <code>./install.sh --uninstall</code>. Depois de instalar, libere o Termux no app de root (Magisk ou KernelSU) e teste com <code>su -c id</code>.', 'Tip: clone inside Termux’s <code>~</code>, never in <code>~/storage</code> (it does not run scripts). To remove: <code>./install.sh --uninstall</code>. After installing, grant Termux in your root app (Magisk or KernelSU) and test with <code>su -c id</code>.', 'Consejo: clona dentro del <code>~</code> de Termux, nunca en <code>~/storage</code> (no ejecuta scripts). Para quitarlo: <code>./install.sh --uninstall</code>. Después de instalar, autoriza Termux en tu app de root (Magisk o KernelSU) y prueba con <code>su -c id</code>.') }}</p>
   </div>
 </section>
 
 <section id="testado">
   <div class="wrap">
-    <span class="eyebrow reveal">{{ t('Testado em', 'Tested on') }}</span>
-    <h2 class="reveal">{{ t('Dois aparelhos, <em>dois roots</em>.', 'Two devices, <em>two roots</em>.') }}</h2>
-    <p class="lead reveal">{{ t('Nasceu no <b>Galaxy A03 Core</b>, com Magisk, e agora está confirmado também num <b>Redmi Note 12 com MIUI 14 e KernelSU</b>, além de um <b>Galaxy J7 Prime com Havoc OS (Android 8.1)</b>.', 'Born on the <b>Galaxy A03 Core</b>, with Magisk, and now also confirmed on a <b>Redmi Note 12 running MIUI 14 with KernelSU</b>, plus a <b>Galaxy J7 Prime running Havoc OS (Android 8.1)</b>.') }}</p>
+    <span class="eyebrow reveal">{{ t('Testado em', 'Tested on', 'Probado en') }}</span>
+    <h2 class="reveal">{{ t('Dois aparelhos, <em>dois roots</em>.', 'Two devices, <em>two roots</em>.', 'Dos equipos, <em>dos roots</em>.') }}</h2>
+    <p class="lead reveal">{{ t('Nasceu no <b>Galaxy A03 Core</b>, com Magisk, e agora está confirmado também num <b>Redmi Note 12 com MIUI 14 e KernelSU</b>, além de um <b>Galaxy J7 Prime com Havoc OS (Android 8.1)</b>.', 'Born on the <b>Galaxy A03 Core</b>, with Magisk, and now also confirmed on a <b>Redmi Note 12 running MIUI 14 with KernelSU</b>, plus a <b>Galaxy J7 Prime running Havoc OS (Android 8.1)</b>.', 'Nació en el <b>Galaxy A03 Core</b>, con Magisk, y ahora también está confirmado en un <b>Redmi Note 12 con MIUI 14 y KernelSU</b>, además de un <b>Galaxy J7 Prime con Havoc OS (Android 8.1)</b>.') }}</p>
     <div class="dev-grid">
     <div class="card dev-card reveal">
       <div class="mini" aria-hidden="true"></div>
       <div>
-        <div class="dev-top"><h3>Galaxy A03 Core</h3><span class="pill">{{ t('Validado · todas as ferramentas', 'Validated · all tools') }}</span></div>
+        <div class="dev-top"><h3>Galaxy A03 Core</h3><span class="pill">{{ t('Validado · todas as ferramentas', 'Validated · all tools', 'Validado · todas las herramientas') }}</span></div>
         <div class="specs">
-          <div><small>{{ t('Modelo', 'Model') }}</small><b>SM-A032M</b></div>
-          <div><small>Android</small><b>{{ t('13 Go · firmware oficial', '13 Go · official firmware') }}</b></div>
-          <div><small>{{ t('Arquitetura', 'Architecture') }}</small><b>ARM 32-bit · 2 GB RAM</b></div>
+          <div><small>{{ t('Modelo', 'Model', 'Modelo') }}</small><b>SM-A032M</b></div>
+          <div><small>Android</small><b>{{ t('13 Go · firmware oficial', '13 Go · official firmware', '13 Go · firmware oficial') }}</b></div>
+          <div><small>{{ t('Arquitetura', 'Architecture', 'Arquitectura') }}</small><b>ARM 32-bit · 2 GB RAM</b></div>
           <div><small>Root</small><b>Magisk</b></div>
-          <div><small>{{ t('Terminal', 'Terminal') }}</small><b>Termux + Python 3 + rich</b></div>
-          <div><small>{{ t('Verificado', 'Verified') }}</small><b>{{ t('as 11 ferramentas', 'all 11 tools') }}</b></div>
+          <div><small>{{ t('Terminal', 'Terminal', 'Terminal') }}</small><b>Termux + Python 3 + rich</b></div>
+          <div><small>{{ t('Verificado', 'Verified', 'Verificado') }}</small><b>{{ t('as 11 ferramentas', 'all 11 tools', 'las 11 herramientas') }}</b></div>
         </div>
       </div>
     </div>
     <div class="card dev-card reveal" style="--d:.1s">
       <div class="mini alt" aria-hidden="true"></div>
       <div>
-        <div class="dev-top"><h3>Redmi Note 12 4G</h3><span class="pill">{{ t('Confirmado · MIUI 14 + KernelSU', 'Confirmed · MIUI 14 + KernelSU') }}</span><span class="pill">{{ t('hook de boot confirmado', 'boot hook confirmed') }}</span></div>
+        <div class="dev-top"><h3>Redmi Note 12 4G</h3><span class="pill">{{ t('Confirmado · MIUI 14 + KernelSU', 'Confirmed · MIUI 14 + KernelSU', 'Confirmado · MIUI 14 + KernelSU') }}</span><span class="pill">{{ t('hook de boot confirmado', 'boot hook confirmed', 'hook de arranque confirmado') }}</span></div>
         <div class="specs">
-          <div><small>{{ t('Modelo', 'Model') }}</small><b>23021RAAEG</b></div>
-          <div><small>Android</small><b>{{ t('13 · MIUI 14 (oficial)', '13 · MIUI 14 (official)') }}</b></div>
-          <div><small>{{ t('Hardware', 'Hardware') }}</small><b>Snapdragon 685 · {{ t('≈5,5', '≈5.5') }} GB RAM</b></div>
+          <div><small>{{ t('Modelo', 'Model', 'Modelo') }}</small><b>23021RAAEG</b></div>
+          <div><small>Android</small><b>{{ t('13 · MIUI 14 (oficial)', '13 · MIUI 14 (official)', '13 · MIUI 14 (oficial)') }}</b></div>
+          <div><small>{{ t('Hardware', 'Hardware', 'Hardware') }}</small><b>Snapdragon 685 · {{ t('≈5,5', '≈5.5', '≈5,5') }} GB RAM</b></div>
           <div><small>Root</small><b>KernelSU</b></div>
-          <div><small>{{ t('Terminal', 'Terminal') }}</small><b>Termux + Python 3 + rich</b></div>
-          <div><small>{{ t('Verificado', 'Verified') }}</small><b>{{ t('140/140 testes + ferramentas', '140/140 tests + tools') }}</b></div>
+          <div><small>{{ t('Terminal', 'Terminal', 'Terminal') }}</small><b>Termux + Python 3 + rich</b></div>
+          <div><small>{{ t('Verificado', 'Verified', 'Verificado') }}</small><b>{{ t('140/140 testes + ferramentas', '140/140 tests + tools', '140/140 pruebas + herramientas') }}</b></div>
         </div>
-        <p class="proof">{{ t('Suíte de testes <b>140/140</b> no próprio aparelho; <code>battery</code>, <code>screen-state</code>, <code>user-list</code>, <code>touch-ctl</code> e <code>createswap</code> rodando no hardware real. O hook de boot do <code>createswap</code> foi confirmado num reinício real. O catálogo do <code>appctl</code> ainda não conhece os apps da MIUI.', 'Test suite <b>140/140</b> on the device itself; <code>battery</code>, <code>screen-state</code>, <code>user-list</code>, <code>touch-ctl</code> and <code>createswap</code> running on the real hardware. The <code>createswap</code> boot hook was confirmed on a real reboot. The <code>appctl</code> catalog does not know MIUI apps yet.') }}</p>
+        <p class="proof">{{ t('Suíte de testes <b>140/140</b> no próprio aparelho; <code>battery</code>, <code>screen-state</code>, <code>user-list</code>, <code>touch-ctl</code> e <code>createswap</code> rodando no hardware real. O hook de boot do <code>createswap</code> foi confirmado num reinício real. O catálogo do <code>appctl</code> ainda não conhece os apps da MIUI.', 'Test suite <b>140/140</b> on the device itself; <code>battery</code>, <code>screen-state</code>, <code>user-list</code>, <code>touch-ctl</code> and <code>createswap</code> running on the real hardware. The <code>createswap</code> boot hook was confirmed on a real reboot. The <code>appctl</code> catalog does not know MIUI apps yet.', 'Suite de pruebas <b>140/140</b> en el propio teléfono; <code>battery</code>, <code>screen-state</code>, <code>user-list</code>, <code>touch-ctl</code> y <code>createswap</code> funcionando en hardware real. El hook de arranque de <code>createswap</code> se confirmó en un reinicio real. El catálogo de <code>appctl</code> todavía no conoce las apps de MIUI.') }}</p>
       </div>
     </div>
     </div>
     <div class="roots reveal">
       <span class="chip"><b>✔</b> Magisk · A03 Core</span>
       <span class="chip"><b>✔</b> KernelSU · Redmi Note 12</span>
-      <span class="chip">APatch · {{ t('detectado pelo hl-env, ainda sem teste', 'detected by hl-env, not tested yet') }}</span>
+      <span class="chip">APatch · {{ t('detectado pelo hl-env, ainda sem teste', 'detected by hl-env, not tested yet', 'detectado por hl-env, aún sin probar') }}</span>
     </div>
-    <p class="note reveal">{{ t('Testou em outro aparelho? Abra uma <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">issue de relato</a> — sem serial, IMEI, MAC, IP nem nome de rede.', 'Tried it on another device? Open a <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">device report issue</a> — without serial, IMEI, MAC, IP or network name.') }}</p>
+    <p class="note reveal">{{ t('Testou em outro aparelho? Abra uma <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">issue de relato</a> — sem serial, IMEI, MAC, IP nem nome de rede.', 'Tried it on another device? Open a <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">device report issue</a> — without serial, IMEI, MAC, IP or network name.', '¿Lo probaste en otro equipo? Abre un <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">issue de reporte</a> — sin número de serie, IMEI, MAC, IP ni nombre de red.') }}</p>
   </div>
 </section>
 
 <section id="docs">
   <div class="wrap">
-    <span class="eyebrow reveal">{{ t('Documentação', 'Documentation') }}</span>
-    <h2 class="reveal">{{ t('Tudo explicado, <em>passo a passo</em>.', 'Everything explained, <em>step by step</em>.') }}</h2>
+    <span class="eyebrow reveal">{{ t('Documentação', 'Documentation', 'Documentación') }}</span>
+    <h2 class="reveal">{{ t('Tudo explicado, <em>passo a passo</em>.', 'Everything explained, <em>step by step</em>.', 'Todo explicado, <em>paso a paso</em>.') }}</h2>
     <div class="docs">
-      <a class="card reveal" href="{{ DOCS }}instalacao/"><h3>{{ t('Instalação', 'Installation') }}</h3><p>{{ t('Passo a passo, release, idioma e desinstalação.', 'Step by step, release, language and uninstall.') }}</p></a>
-      <a class="card reveal" style="--d:.06s" href="{{ DOCS }}ferramentas/"><h3>{{ t('Ferramentas', 'Tools') }}</h3><p>{{ t('Uma página por ferramenta, com todos os comandos.', 'One page per tool, with every command.') }}</p></a>
-      <a class="card reveal" style="--d:.12s" href="{{ DOCS }}seguranca/"><h3>{{ t('Segurança', 'Safety') }}</h3><p>{{ t('O racional do “não mexe se não consegue desfazer”.', 'The rationale behind “don’t touch it if you can’t undo it”.') }}</p></a>
-      <a class="card reveal" href="{{ DOCS }}arquitetura/"><h3>{{ t('Arquitetura', 'Architecture') }}</h3><p>{{ t('Diagramas de como cada ferramenta funciona por dentro.', 'Diagrams of how each tool works inside.') }}</p></a>
-      <a class="card reveal" style="--d:.06s" href="{{ DOCS }}troubleshooting/"><h3>Troubleshooting</h3><p>{{ t('Touch ficou desativado? Sem barra? Swap não ativa?', 'Touch stuck off? No bar? Swap won’t start?') }}</p></a>
-      <a class="card reveal" style="--d:.12s" href="{{ DOCS }}faq/"><h3>FAQ</h3><p>{{ t('Perguntas frequentes e como voltar tudo ao normal.', 'Frequently asked questions and how to get back to normal.') }}</p></a>
+      <a class="card reveal" href="{{ DOCS }}instalacao/"><h3>{{ t('Instalação', 'Installation', 'Instalación') }}</h3><p>{{ t('Passo a passo, release, idioma e desinstalação.', 'Step by step, release, language and uninstall.', 'Paso a paso, release, idioma y desinstalación.') }}</p></a>
+      <a class="card reveal" style="--d:.06s" href="{{ DOCS }}ferramentas/"><h3>{{ t('Ferramentas', 'Tools', 'Herramientas') }}</h3><p>{{ t('Uma página por ferramenta, com todos os comandos.', 'One page per tool, with every command.', 'Una página por herramienta, con todos los comandos.') }}</p></a>
+      <a class="card reveal" style="--d:.12s" href="{{ DOCS }}seguranca/"><h3>{{ t('Segurança', 'Safety', 'Seguridad') }}</h3><p>{{ t('O racional do “não mexe se não consegue desfazer”.', 'The rationale behind “don’t touch it if you can’t undo it”.', 'La razón detrás de “no lo toques si no puedes deshacerlo”.') }}</p></a>
+      <a class="card reveal" href="{{ DOCS }}arquitetura/"><h3>{{ t('Arquitetura', 'Architecture', 'Arquitectura') }}</h3><p>{{ t('Diagramas de como cada ferramenta funciona por dentro.', 'Diagrams of how each tool works inside.', 'Diagramas de cómo funciona cada herramienta por dentro.') }}</p></a>
+      <a class="card reveal" style="--d:.06s" href="{{ DOCS }}troubleshooting/"><h3>{{ t('Troubleshooting', 'Troubleshooting', 'Solución de problemas') }}</h3><p>{{ t('Touch ficou desativado? Sem barra? Swap não ativa?', 'Touch stuck off? No bar? Swap won’t start?', '¿El táctil quedó desactivado? ¿Sin barra? ¿El swap no se activa?') }}</p></a>
+      <a class="card reveal" style="--d:.12s" href="{{ DOCS }}faq/"><h3>FAQ</h3><p>{{ t('Perguntas frequentes e como voltar tudo ao normal.', 'Frequently asked questions and how to get back to normal.', 'Preguntas frecuentes y cómo volver todo a la normalidad.') }}</p></a>
     </div>
-    <div class="warn reveal"><b>{{ t('Leia antes de usar:', 'Read before use:') }}</b> {{ t('você precisa de root. Mexer em apps de sistema, memória, boot e toque pode deixar o aparelho instável ou em bootloop. Use por sua conta e risco, teste com <code>--dry-run</code> e tenha SSH/ADB funcionando.', 'you need root. Touching system apps, memory, boot and touch input can leave the device unstable or in a bootloop. Use at your own risk, test with <code>--dry-run</code> and keep SSH/ADB working.') }}</div>
+    <div class="warn reveal"><b>{{ t('Leia antes de usar:', 'Read before use:', 'Lee antes de usar:') }}</b> {{ t('você precisa de root. Mexer em apps de sistema, memória, boot e toque pode deixar o aparelho instável ou em bootloop. Use por sua conta e risco, teste com <code>--dry-run</code> e tenha SSH/ADB funcionando.', 'you need root. Touching system apps, memory, boot and touch input can leave the device unstable or in a bootloop. Use at your own risk, test with <code>--dry-run</code> and keep SSH/ADB working.', 'necesitas root. Modificar apps del sistema, memoria, arranque y táctil puede dejar el teléfono inestable o en bootloop. Úsalo bajo tu propio riesgo, prueba con <code>--dry-run</code> y ten SSH/ADB funcionando.') }}</div>
   </div>
 </section>
 
 <footer>
   <div class="wrap">
-    <div>⭐ {{ t('Se o projeto te ajudou a dar uma segunda vida a um celular, deixe uma estrela.', 'If the project helped you give a phone a second life, leave a star.') }}<br>MIT · {{ t('Criado por', 'Created by') }} <a href="https://github.com/Renato-dev1" style="color:var(--green)">Renato</a> · <a href="https://github.com/C4-Labs" style="color:var(--green)">C4-Labs</a></div>
+    <div>⭐ {{ t('Se o projeto te ajudou a dar uma segunda vida a um celular, deixe uma estrela.', 'If the project helped you give a phone a second life, leave a star.', 'Si el proyecto te ayudó a darle una segunda vida a un teléfono, deja una estrella.') }}<br>MIT · {{ t('Criado por', 'Created by', 'Creado por') }} <a href="https://github.com/Renato-dev1" style="color:var(--green)">Renato</a> · <a href="https://github.com/C4-Labs" style="color:var(--green)">C4-Labs</a></div>
     <nav><a href="https://github.com/C4-Labs/headless-lab">GitHub</a><a href="https://github.com/C4-Labs/headless-lab/releases">Releases</a><a href="{{ DOCS }}faq/">FAQ</a><a href="#top">↑</a></nav>
   </div>
 </footer>
@@ -636,7 +639,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 <script>
 (function(){
 "use strict";
-var LANG="{{ lang }}", PT=LANG!=="en";
+var LANG="{{ lang }}", ES=LANG==="es", PT=LANG!=="en"&&!ES;
 var RM=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
 var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
 var raf=window.requestAnimationFrame.bind(window);
@@ -687,6 +690,7 @@ var clk=$("#clock");function setClock(){var d=new Date();clk.textContent=("0"+d.
 })();
 
 /* terminal do hero */
+/* a CLI só fala pt/en: es mostra as amostras em inglês */
 var SC=PT?[
  {c:"appctl --profile servidor-seguro -n",o:[["c","plano (simulação)"],["g","✔ pacotes críticos bloqueados"],["g","✔ teclado preservado"],["d","nada foi alterado (-n)"]]},
  {c:"createswap --setup-zram 50% -n",o:[["c","[*] RAM livre ok (mín. 15%)"],["c","[*] ZRAM 50% · prioridade 100"],["g","[+] simulação: nada alterado"]]},
@@ -727,7 +731,7 @@ play();
 /* vitrine rolável */
 (function(){
   var steps=$$(".step"),imgs=$$(".dev .frame > img, .dev .frame > .cmdcard"),dots=$$("#dots i"),dev=$("#dev"),badge=$("#badge");
-  var real=PT?"captura real":"real capture",sim=PT?"captura simulada":"simulated capture";
+  var real=PT||ES?"captura real":"real capture",sim=PT||ES?"captura simulada":"simulated capture";
   function set(i){
     steps.forEach(function(s,k){s.classList.toggle("on",k===i)});imgs.forEach(function(m,k){m.classList.toggle("on",k===i)});dots.forEach(function(d,k){d.classList.toggle("on",k===i)});
     var m=imgs[i];dev.style.setProperty("--c",steps[i].dataset.c);
@@ -764,7 +768,7 @@ play();
 /* memória */
 (function(){
   var rg=$("#rg"),f=[$("#f1"),$("#f2"),$("#f3")],o=[$("#o1"),$("#o2"),$("#o3")],st=$("#mst"),rv=$("#rgv");
-  var S=PT?["Tudo na RAM. Nada de swap em uso.","RAM cheia: o ZRAM comprime páginas na própria RAM (prioridade 100).","ZRAM cheio: o swapfile em /data entra por último (prioridade 10)."]:["Everything in RAM. No swap in use.","RAM is full: ZRAM compresses pages inside RAM (priority 100).","ZRAM is full: the swapfile on /data comes in last (priority 10)."];
+  var S=ES?["Todo en RAM. Sin swap en uso.","RAM llena: ZRAM comprime páginas en la propia RAM (prioridad 100).","ZRAM lleno: el swapfile en /data entra al final (prioridad 10)."]:PT?["Tudo na RAM. Nada de swap em uso.","RAM cheia: o ZRAM comprime páginas na própria RAM (prioridade 100).","ZRAM cheio: o swapfile em /data entra por último (prioridade 10)."]:["Everything in RAM. No swap in use.","RAM is full: ZRAM compresses pages inside RAM (priority 100).","ZRAM is full: the swapfile on /data comes in last (priority 10)."];
   function up(){var v=+rg.value,a=Math.min(v,55)/55,b=Math.max(0,Math.min(v-55,25))/25,c=Math.max(0,v-80)/20;
     [a,b,c].forEach(function(x,i){f[i].style.width=Math.round(x*100)+"%";o[i].textContent=Math.round(x*100)+"%"});rv.textContent=v+"%";
     st.textContent=(v<55?S[0]:v<80?S[1]:S[2])}
@@ -796,7 +800,7 @@ $$(".tabs button").forEach(function(b){b.addEventListener("click",function(){
   var t=$("#p-"+b.dataset.tab+" .term");t.classList.remove("go");void t.offsetWidth;t.classList.add("go")})});
 new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting)e.target.classList.add("go")})},{threshold:.3}).observe($("#p-git .term"));
 function copy(txt,btn){
-  var ok=function(){var o=btn.textContent;btn.textContent=PT?"copiado ✔":"copied ✔";setTimeout(function(){btn.textContent=o},1400)};
+  var ok=function(){var o=btn.textContent;btn.textContent=PT||ES?"copiado ✔":"copied ✔";setTimeout(function(){btn.textContent=o},1400)};
   if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(txt).then(ok,function(){fb()})}else fb();
   function fb(){var t=document.createElement("textarea");t.value=txt;t.style.position="fixed";t.style.opacity="0";document.body.appendChild(t);t.select();try{document.execCommand("copy");ok()}catch(e){}t.remove()}
 }

@@ -1,5 +1,5 @@
 # Configuração MkDocs Material para o Headless Lab.
-# Bilíngue PT-BR (padrão) + EN via mkdocs-static-i18n (docs_structure: suffix).
+# Trilíngue PT-BR (padrão) + EN + ES via mkdocs-static-i18n (docs_structure: suffix).
 #
 # Após mesclar no repositório do projeto, habilite GitHub Pages em
 # Settings → Pages → Source: GitHub Actions. O workflow em
@@ -13,6 +13,8 @@ repo_name: C4-Labs/headless-lab
 edit_uri: edit/master/docs/
 
 docs_dir: docs
+hooks:
+  - hooks/es_images.py
 
 theme:
   name: material
@@ -76,6 +78,29 @@ plugins:
           site_name: Headless Lab
           theme:
             language: en
+        - locale: es
+          name: Español
+          build: true
+          site_name: Headless Lab
+          site_description: Herramientas para convertir Android antiguos con root en servidores headless (Termux + Magisk o KernelSU).
+          copyright: © 2026 C4-Labs — licencia MIT
+          theme:
+            language: es
+            palette:
+              - media: "(prefers-color-scheme: light)"
+                scheme: default
+                primary: indigo
+                accent: teal
+                toggle:
+                  icon: material/weather-night
+                  name: Cambiar a modo oscuro
+              - media: "(prefers-color-scheme: dark)"
+                scheme: slate
+                primary: indigo
+                accent: teal
+                toggle:
+                  icon: material/weather-sunny
+                  name: Cambiar a modo claro
 
 nav:
   - index.md

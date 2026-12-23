@@ -10,6 +10,7 @@
 
 <a href="README.md"><img alt="Português" src="https://img.shields.io/badge/🇧🇷_Português-ler_em-555555?style=for-the-badge"></a>
 <a href="README.en.md"><img alt="English" src="https://img.shields.io/badge/🇺🇸_English-selected-3DDC84?style=for-the-badge"></a>
+<a href="README.es.md"><img alt="Español" src="https://img.shields.io/badge/🌎_Español-leer_en-555555?style=for-the-badge"></a>
 
 <br>
 

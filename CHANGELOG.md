@@ -4,6 +4,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Beta] - em teste (próxima versão)
 
+### Idiomas
+
+- Espanhol no README, na documentação e no site (o CLI segue em português e inglês).
+
 Já está no `master`, ainda sem tag nem release.
 
 ### Aparelhos testados (suíte 140/140 em cada um)
