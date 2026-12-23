@@ -446,6 +446,7 @@ No tool reads, stores or sends passwords, tokens, IMEI, serial number, MAC or IP
 |---|---|---|---|---|
 | Galaxy A03 Core (SM-A032M, 32-bit ARM, 2 GB RAM) | Android 13 Go, official Samsung firmware (One UI Core) | Magisk | Termux + Python 3 + `rich` | ✅ **Validated**: all tools |
 | **Redmi Note 12 4G** (23021RAAEG, Snapdragon 685, ≈5.5 GB RAM) | **Android 13, MIUI 14** (official Xiaomi ROM) | **KernelSU** | Termux + Python 3 + `rich` | ✅ **Validated**: 140/140 test suite and tools on the device |
+| **Galaxy J7 Prime** (SM-G610M) | Android 8.1, Havoc OS | Magisk · 140/140 suite and hands-on tests; no ZRAM in the kernel |
 
 **Redmi Note 12 (MIUI 14, KernelSU).** The test suite (`tests/run.sh`, 140 checks) passed in full on the device itself, and `battery`, `screen-state`, `user-list`, `touch-ctl status` and `createswap` were checked against the real hardware (the touchscreen was found on its own and `createswap` created and enabled a 4 GB swapfile). The **`createswap` boot hook was confirmed on a real reboot with KernelSU**: ZRAM, swapfile and swappiness were reapplied on their own. One point is still open: **`appctl`'s catalog does not know MIUI apps yet**, only Google and Samsung ones.
 

@@ -43,8 +43,8 @@ hl_env_detect() {
   HLE_rom="aosp"
   if [ -n "$(_prop ro.lineage.version)" ]; then HLE_rom=lineageos
   elif [ -n "$(_prop ro.miui.ui.version.name)" ]; then HLE_rom=miui
-  elif [ -n "$(_prop ro.build.version.oneui)" ] || [ -n "$(_prop ro.build.version.sem)" ] || [ "$(_prop ro.product.system.manufacturer)" = samsung ] || [ "$HLE_brand" = samsung ]; then HLE_rom=oneui
-  elif [ -n "$(_prop ro.havoc.version)" ]; then HLE_rom=havoc; fi
+  elif [ -n "$(_prop ro.havoc.version)" ]; then HLE_rom=havoc
+  elif [ -n "$(_prop ro.build.version.oneui)" ] || [ -n "$(_prop ro.build.version.sem)" ] || [ "$(_prop ro.product.system.manufacturer)" = samsung ] || [ "$HLE_brand" = samsung ]; then HLE_rom=oneui; fi
   HLE_low_ram="$(_prop ro.config.low_ram)"; [ "$HLE_low_ram" = true ] || HLE_low_ram=false
   HLE_ram_mb=0; [ -r /proc/meminfo ] && HLE_ram_mb=$(( $(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024 ))
   HLE_selinux="$(getenforce 2>/dev/null || echo unknown)"

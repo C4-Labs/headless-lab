@@ -8,7 +8,7 @@ the device.
 |---|---|---|
 | Galaxy A03 Core (SM-A032M) | Android 13 Go (official Samsung firmware), One UI Core, Magisk, Termux | **Validated** (all tools) |
 | **Redmi Note 12 4G (23021RAAEG)** | **Android 13, MIUI 14** (official), **KernelSU**, Termux | **Validated** (140/140 test suite and tools on the device); `createswap` boot hook confirmed |
-| Galaxy J7 Prime (SM-G610M) | Android 8.1, Havoc OS (AOSP/Lineage), ARMv8l, root | **Catalog** (135 packages classified); `appctl` and `battery` await a real test |
+| **Galaxy J7 Prime (SM-G610M)** | Android 8.1, Havoc OS (AOSP/Lineage), ARMv8l, Magisk 30.6 | **Validated** (140/140 test suite and hands-on tests on the device); no ZRAM in the kernel |
 
 ## Redmi Note 12 4G (MIUI 14, Android 13, KernelSU)
 
@@ -33,6 +33,8 @@ Confirmed on a Redmi Note 12 4G (`23021RAAEG`, Snapdragon 685, ≈5.5 GB of RAM,
 - **MIUI's ZRAM.** MIUI ships its own ZRAM, at priority -2. With it, the swapfile (priority 10) would be used before ZRAM, and `createswap` warns about that in the panel; run `createswap --setup-zram` to recreate ZRAM at priority 100.
 
 ## Galaxy J7 Prime (Havoc OS, Android 8.1)
+
+Tested on 2026-12-23: 140/140 suite, `appctl --list`, `battery -j` (temperature from `dumpsys`), `screen-toggle` both ways, `touch-ctl status`, `user-list` and `hl-env`. The kernel has no ZRAM (it uses `vnswap`), so `createswap` only offers a swapfile (checked with `--dry-run`).
 
 The ROM is plain AOSP: no One UI, no Google. So:
 

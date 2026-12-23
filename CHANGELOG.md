@@ -2,19 +2,34 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem as tags do repositório.
 
-## [Não lançado]
+## [Beta] - em teste (próxima versão)
 
-- Correção: `createswap --install-boot --no-apply` passa a validar tamanhos e algoritmo antes de gravar o hook.
-- Testes: `createswap` (estado do boot, hook e `--no-apply`).
-- `createswap`: painel novo com resumo no topo, swap total, seção "Restauração no boot" (o que o hook repete e se rodou neste boot) e alertas por gravidade.
-- `createswap`: nova opção `--no-apply` (só instala o hook, para o próximo boot). O hook de um local antigo do KernelSU, que nunca rodava, passa a ser removido.
-- Suporte confirmado ao **KernelSU** e a Xiaomi: Redmi Note 12 4G (23021RAAEG, MIUI 14, Android 13) com a suíte de testes passando 140/140 no aparelho e `battery`, `screen-state`, `user-list`, `touch-ctl` e `createswap` conferidos no hardware real.
-- `createswap`: o hook de boot passou a esperar o Termux ficar acessível (até 10 minutos) antes de aplicar o swap. Em aparelhos com criptografia por arquivo o Termux só abre depois do primeiro desbloqueio, e antes disso o hook falhava com "sistema não pronto ou arquivos ausentes". Confirmado num reinício real no KernelSU.
-- Docs: README, landing, Aparelhos, Instalação, FAQ, Segurança, Troubleshooting, Arquitetura, Glossário e Automação passam a citar o KernelSU (além do Magisk), o Redmi Note 12 e o MIUI 14. O hook de boot é descrito como `service.d/99-createswap.sh` (antes constava `post-fs-data.d/createswap.sh`) e a flag do algoritmo do ZRAM é `--zram-algo` (antes constava `--algo`).
-- `hl-diag`: a mensagem inicial não diz mais "pedindo root" quando já está como root; avisa que a coleta leva cerca de 1 minuto.
-- Correção: o daemon do `touch-ctl` ficava girando a ~90% de CPU quando um dispositivo de teclado monitorado sumia (ex.: uinput destruído); agora descarta o dispositivo e sai se o touch real desaparecer. Também acorda menos vezes (1 s em vez de 0,25 s) para gastar menos bateria.
-- Velocidade: `battery` e `createswap` tentam `su -c` (rápido) antes do `sudo` (wrapper lento, ~2,5 s por chamada). `battery -j` caiu de ~8 s para ~1 s no aparelho de teste.
-- Velocidade: `battery` (`--json`, `--debug`, `--help`, `--version`), `appctl`, `createswap` e `user-list` (`--help`, `--version`) deixam de carregar o `rich` quando não há tabela para desenhar.
+Já está no `master`, ainda sem tag nem release.
+
+### Aparelhos testados (suíte 140/140 em cada um)
+- Galaxy A03 Core (Android 13 Go, Magisk): aparelho de referência.
+- Redmi Note 12 4G (MIUI 14, Android 13, **KernelSU**): novo. `battery`, `screen-state`, `user-list`, `touch-ctl`, `createswap` e hook de boot confirmados.
+- Galaxy J7 Prime (Havoc OS, Android 8.1, Magisk): `appctl --list`, `battery`, tela, touch, usuários e `hl-env` conferidos. O kernel não tem ZRAM.
+
+### Novidades no `createswap`
+- Painel com resumo no topo, swap total, seção "Restauração no boot" e alertas por gravidade.
+- `--no-apply`: só instala o hook, para o próximo boot.
+- O hook espera o Termux ficar acessível (até 10 minutos) após o primeiro desbloqueio; confirmado num reinício real.
+- O hook do local antigo do KernelSU, que nunca rodava, é removido.
+
+### Correções
+- `createswap --install-boot --no-apply` valida tamanhos e algoritmo antes de gravar o hook.
+- `touch-ctl`: o daemon não gira mais a ~90% de CPU quando um teclado monitorado some, e acorda menos.
+- `hl-env`: Havoc OS em aparelho Samsung deixa de aparecer como One UI.
+- `hl-diag`: mensagem correta quando já está como root.
+
+### Desempenho
+- `battery` e `createswap` usam `su -c` antes do `sudo`; `battery -j` caiu de ~8 s para ~1 s.
+- `--help` e `--version` não carregam mais o `rich` sem necessidade.
+
+### Testes e documentação
+- Testes do `createswap` (estado do boot, hook e `--no-apply`).
+- Docs, README e site citam KernelSU, os três aparelhos e MIUI 14; corrigidos o caminho do hook (`service.d/99-createswap.sh`) e a opção `--zram-algo`.
 
 ## [1.2.1] - 2026-12-18
 
