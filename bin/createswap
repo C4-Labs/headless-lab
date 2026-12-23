@@ -1152,7 +1152,8 @@ def build_alerts(s):
                         f"🚨 Available RAM at {s.avail_pct:.1f}%: changes involving swapoff are blocked until memory is freed."))
     z, sf = s.zram, s.swapfile
     if not z.present:
-        alerts.append(t("🚨 ZRAM ausente neste kernel.", "🚨 ZRAM missing on this kernel."))
+        alerts.append(t("💡 Este kernel não tem ZRAM; use só o swapfile (--setup-swap).",
+                        "💡 This kernel has no ZRAM; use a swapfile only (--setup-swap)."))
     elif not z.active:
         alerts.append(t("💡 ZRAM inativo: rode --setup-zram 50% para ativar.", "💡 ZRAM inactive: run --setup-zram 50% to enable it."))
     if z.active and sf and sf.active and sf.swap.prio >= z.swap.prio:
