@@ -27,12 +27,12 @@ padrões de segurança.
 Todas as ferramentas tentam, nesta ordem:
 
 1. rodar direto se já for root (`id -u == 0`);
-2. `su -c` (Magisk);
+2. `su -c` (Magisk, KernelSU ou APatch);
 3. `sudo`.
 
 Você **não** precisa digitar `sudo`. Se todas falharem, a ferramenta imprime o
 motivo exato de cada tentativa (ex.: `su: negado; sudo: não encontrado`) e o que
-fazer (`Abra o Magisk > Superuser e conceda acesso ao Termux`).
+fazer (por exemplo, `Abra o KernelSU Manager > Superusuário e libere o Termux`; a dica muda conforme o root detectado).
 
 ### `--dry-run` / `-n`
 

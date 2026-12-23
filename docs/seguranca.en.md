@@ -93,17 +93,20 @@ the list of what was blocked.
 Tools try root in this order:
 
 1. **directly** if already root (`id -u == 0`);
-2. **`su -c`** (Magisk — most cases);
+2. **`su -c`** (Magisk or KernelSU — most cases);
 3. **`sudo`** (fallback, rare on Android).
 
-Magisk asks for permission the first time each tool calls `su`. You grant it in
-**Magisk → Superuser → Termux → Allow**. If you deny, the tool prints the exact
-reason:
+Your root app controls who can use `su`. On **Magisk**, it asks for permission the
+first time each tool calls `su`, and you grant it in **Magisk → Superuser → Termux → Allow**.
+On **KernelSU**, grant Termux beforehand in **KernelSU Manager → Superuser**. If the
+permission is missing, the tool prints the exact reason and the right hint for your root:
 
 ```text
 [-] couldn't run 'dumpsys power' as root (su: denied; sudo: not found).
     Open Magisk > Superuser and grant access to Termux.
 ```
+
+On KernelSU, the hint would be: `Open KernelSU Manager > Superuser and grant Termux.`
 
 ### Tip: authorize with a long timeout
 
@@ -130,5 +133,5 @@ See [Troubleshooting](troubleshooting.md) for a step-by-step by symptom
 - Software provided "as is", without warranties (see the [MIT license](https://github.com/C4-Labs/headless-lab/blob/main/LICENSE)).
 - You are responsible for backups and for having recovery means (recovery,
   ADB, SSH) before using.
-- The project **is not affiliated with or endorsed by** Samsung, Google,
-  Unisoc, Termux, or Magisk. Trademarks belong to their owners.
+- The project **is not affiliated with or endorsed by** Samsung, Xiaomi, Google,
+  Unisoc, Termux, Magisk, or KernelSU. Trademarks belong to their owners.

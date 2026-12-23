@@ -12,7 +12,7 @@ hide:
 **Turn an old, rooted Android phone into a real headless server.**
 
 <p style="font-size: 1.1em; opacity: 0.85;">
-A toolkit of safe, reversible tools (Termux + Magisk) to keep old Android
+A toolkit of safe, reversible tools (Termux + Magisk or KernelSU) to keep old Android
 phones running as 24/7 SSH servers — less RAM wasted on UI, swap/ZRAM under
 control, battery monitored, and the ghost touch of a cracked screen disabled.
 </p>
@@ -56,7 +56,7 @@ Everything is written with three rules:
 ## Quick start
 
 ```bash
-# requirements: rooted Android (Magisk), Termux, Python 3.9+
+# requirements: rooted Android (Magisk or KernelSU), Termux, Python 3.9+
 pkg update && pkg install -y git python
 pip install rich || pip install --break-system-packages rich
 
@@ -71,6 +71,15 @@ battery
 
 For details see [Installation](instalacao.md). For cron + `--json` recipes see
 [Automation](automacao.md).
+
+## Confirmed devices
+
+| Device | Android / ROM | Root |
+|---|---|---|
+| Galaxy A03 Core (SM-A032M) | Android 13 Go (official Samsung firmware) | Magisk |
+| Redmi Note 12 4G (23021RAAEG) | Android 13, MIUI 14 (official) | KernelSU |
+
+See the details and caveats in [Devices](dispositivos.md).
 
 ## Security principles
 

@@ -15,13 +15,14 @@
 
 ### Transforme um Android antigo, com root, em um servidor headless de verdade.
 
-*Safe, reversible tools (Termux + Magisk) to give old phones a second life as 24/7 SSH servers.*
+*Safe, reversible tools (Termux + Magisk or KernelSU) to give old phones a second life as 24/7 SSH servers.*
 
 [![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](#-instalação)
 [![Bash](https://img.shields.io/badge/Bash-5.x-4EAA25?logo=gnubash&logoColor=white)](#-instalação)
-[![Android](https://img.shields.io/badge/Android-13%20Go-3DDC84?logo=android&logoColor=white)](#-testado-em)
+[![Android](https://img.shields.io/badge/Android-13%20(Go%20%C2%B7%20MIUI%2014)-3DDC84?logo=android&logoColor=white)](#-testado-em)
 [![Termux](https://img.shields.io/badge/Termux-ready-000000?logo=termux&logoColor=white)](https://github.com/termux/termux-app)
 [![Magisk](https://img.shields.io/badge/root-Magisk-00AF9C)](https://github.com/topjohnwu/Magisk)
+[![KernelSU](https://img.shields.io/badge/root-KernelSU-F57C00)](https://github.com/tiann/KernelSU)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/C4-Labs/headless-lab?style=flat&logo=github)](https://github.com/C4-Labs/headless-lab/stargazers)
 [![Último commit](https://img.shields.io/github/last-commit/C4-Labs/headless-lab)](https://github.com/C4-Labs/headless-lab/commits)
@@ -36,10 +37,11 @@
 
 | | |
 |---|---|
-| **O que é** | 11 ferramentas de linha de comando (Python + Bash) para Android com root rodando no Termux |
+| **O que é** | 11 ferramentas de linha de comando (Python + Bash) para Android com root (**Magisk** ou **KernelSU**) rodando no Termux |
 | **Para quê** | deixar um celular velho como servidor SSH 24/7 gastando o mínimo de RAM e bateria |
 | **Como é seguro** | mostra o plano antes, faz backup, desfaz sozinho se algo falhar e nunca trava o boot |
 | **Como começar** | baixe o pacote da [release](https://github.com/C4-Labs/headless-lab/releases/latest) ou `git clone` + `./install.sh` (veja a [instalação](#-instalação)) |
+| **Testado em** | Galaxy A03 Core (Android 13 Go, Magisk) e **Redmi Note 12 (MIUI 14, Android 13, KernelSU)**, veja [Testado em](#-testado-em) |
 | **Idiomas** | mensagens em português e inglês (`--lang en` ou `HL_LANG=en`) |
 
 ## 🎬 Demo
@@ -153,7 +155,7 @@ appctl Unisoc Lab
 ## ✨ Features
 
 - 🧰 **11 ferramentas, dependência mínima:** Python + [`rich`](https://github.com/Textualize/rich) e Bash puro, inclusive em ARM 32 bits.
-- 🔐 **Root sem dor:** cada script tenta direto, depois `su -c` (Magisk) e depois `sudo`. Você não digita `sudo` e recebe o motivo exato quando o root falha.
+- 🔐 **Root sem dor (Magisk ou KernelSU):** cada script tenta direto, depois `su -c` (Magisk, KernelSU ou APatch) e depois `sudo`. Você não digita `sudo` e, quando o root falha, recebe o motivo exato e a dica certa para o seu app de root.
 - ⌨️ **Feito para o teclado do Termux:** a TUI do `appctl` funciona só com as setas, <kbd>HOME</kbd>/<kbd>END</kbd>, <kbd>PGUP</kbd>/<kbd>PGDN</kbd>, <kbd>TAB</kbd>, <kbd>ESC</kbd>, <kbd>/</kbd> e <kbd>-</kbd>.
 - 💾 **Backup e desfazer:** o `appctl` grava um backup antes de cada lote; o `createswap` desfaz o que fez se algo falhar no meio.
 - 🧪 **`--dry-run` e `--json`:** simule antes de aplicar e use a saída em scripts e automações.
@@ -174,7 +176,10 @@ battery --watch 2       # bateria ao vivo
 
 ## 📦 Instalação
 
-**Requisitos:** Android com **root (Magisk)**, [Termux](https://github.com/termux/termux-app) (versão F-Droid/GitHub) e Python 3.9+.
+**Requisitos:** Android com **root (Magisk ou KernelSU)**, [Termux](https://github.com/termux/termux-app) (versão F-Droid/GitHub) e Python 3.9+.
+
+> [!NOTE]
+> **Magisk e KernelSU funcionam do mesmo jeito**: as ferramentas só precisam de `su`. Depois de instalar, libere o Termux no app de root (*Magisk → Superuser* ou *KernelSU Manager → Superusuário*) e confirme com `su -c id`. O `hl-env` detecta qual root você usa (inclusive APatch, que ainda não foi testado).
 
 1. Instale as dependências:
    ```bash
@@ -219,7 +224,7 @@ Opcional: TAB para o `createswap` com `createswap --completion` (instruções im
 | [`labpulse`](#labpulse) | Telemetria no Discord: painel ao vivo, alertas e painel web local | não |
 | [`fk-ctl`](#fk-ctl) | Nomes personalizados de usuário/host (`renato@a03core`) com kernel real | não |
 | [`hl-diag`](docs/ferramentas/hl-diag.pt.md) | Relatório do aparelho sem dados pessoais, para portar catálogo e bateria a um modelo novo | sim* |
-| [`hl-env`](docs/ferramentas/hl-env.pt.md) | Detecta Android, arquitetura, root e termux-exec; base do instalador | não |
+| [`hl-env`](docs/ferramentas/hl-env.pt.md) | Detecta Android, arquitetura, root (Magisk, KernelSU, APatch) e termux-exec; base do instalador | não |
 
 \* o `battery` mostra o que consegue sem root e completa com root.
 
@@ -270,7 +275,7 @@ createswap --setup-zram 1G --setup-swap 2G --install-boot   # aplica e repete a 
 createswap --clear              # remove o swapfile (use --clear zram|all para o resto)
 ```
 
-**Hook de boot (Magisk):** espera o sistema subir, registra erros em `/data/local/tmp/createswap-boot.log` e **sempre termina com `exit 0`**. Para pará-lo: `createswap --uninstall-boot` ou `touch /data/local/tmp/createswap.disable`.
+**Hook de boot (Magisk e KernelSU):** fica em `/data/adb/service.d/99-createswap.sh`, roda em segundo plano, espera o sistema subir **e o Termux ficar acessível** (até 10 min; o armazenamento do Termux só abre depois do primeiro desbloqueio), registra tudo em `/data/local/tmp/createswap-boot.log` e **sempre termina com `exit 0`**. Para pará-lo: `createswap --uninstall-boot` ou `touch /data/local/tmp/createswap.disable`.
 
 </details>
 
@@ -427,7 +432,7 @@ flowchart LR
 | Ferramenta | Proteção |
 |---|---|
 | `appctl` | usa `pm disable-user`/`pm enable` (nada é desinstalado); bloqueia pacotes críticos; recusa deixar o aparelho sem teclado; backup antes de cada lote; 3 confirmações para itens perigosos |
-| `createswap` | `--dry-run`; trava de RAM livre antes de `swapoff`; teto de 40% do `/data`; rollback; hook de boot com `sleep 20`, log e `exit 0` |
+| `createswap` | `--dry-run`; trava de RAM livre antes de `swapoff`; teto de 40% do `/data`; rollback; hook de boot que espera o sistema e o Termux, com log e `exit 0` |
 | `touch-ctl` | o touch volta sozinho se o daemon cair; teste com tempo (`test`); Vol+ e Vol- soltam o touch |
 | `screen-*` | idempotentes e confirmam o resultado relendo o estado |
 
@@ -435,11 +440,14 @@ Nenhuma ferramenta lê, grava ou envia senhas, tokens, IMEI, serial, MAC ou IP, 
 
 ## ✅ Testado em
 
-| Aparelho | Android | Root | Terminal |
-|---|---|---|---|
-| Galaxy A03 Core (SM-A032M, ARM 32 bits, 2 GB RAM) | 13 Go | Magisk | Termux + Python 3 + `rich` |
+| Aparelho | Android / ROM | Root | Terminal | Estado |
+|---|---|---|---|---|
+| Galaxy A03 Core (SM-A032M, ARM 32 bits, 2 GB RAM) | Android 13 Go, firmware oficial Samsung (One UI Core) | Magisk | Termux + Python 3 + `rich` | ✅ **Validado**: todas as ferramentas |
+| **Redmi Note 12 4G** (23021RAAEG, Snapdragon 685, ≈5,5 GB RAM) | **Android 13, MIUI 14** (ROM oficial Xiaomi) | **KernelSU** | Termux + Python 3 + `rich` | ✅ **Validado**: suíte de testes 140/140 e ferramentas no aparelho |
 
-Funciona em outros aparelhos? Provavelmente, mas o **catálogo de apps do `appctl` é específico de Samsung/Google Go** e o nome do touchscreen do `touch-ctl` pode mudar (`--name`). **Testou em outro aparelho?** Abra uma [issue de relato de aparelho](https://github.com/C4-Labs/headless-lab/issues/new/choose), sem serial, IMEI, MAC, IP nem nome de rede.
+**Redmi Note 12 (MIUI 14, KernelSU).** A suíte de testes (`tests/run.sh`, 140 verificações) passou inteira no próprio aparelho, e `battery`, `screen-state`, `user-list`, `touch-ctl status` e `createswap` foram conferidos com o hardware real (o touchscreen foi achado sozinho e o `createswap` criou e ativou um swapfile de 4 GB). O **hook de boot do `createswap` foi confirmado num reinício real no KernelSU**: ZRAM, swapfile e swappiness foram reaplicados sozinhos. Um ponto segue aberto: o **catálogo do `appctl` ainda não conhece os apps da MIUI**, só os de Google e Samsung.
+
+Funciona em outros aparelhos? Provavelmente, mas o **catálogo de apps do `appctl` é focado em Samsung/Google Go** (a MIUI ainda não está catalogada) e o nome do touchscreen do `touch-ctl` pode mudar (`--name`). **Testou em outro aparelho?** Rode o [`hl-diag`](docs/ferramentas/hl-diag.pt.md) e abra uma [issue de relato de aparelho](https://github.com/C4-Labs/headless-lab/issues/new/choose), sem serial, IMEI, MAC, IP nem nome de rede.
 
 
 ## ❓ FAQ e solução de problemas
@@ -447,7 +455,7 @@ Funciona em outros aparelhos? Provavelmente, mas o **catálogo de apps do `appct
 <details>
 <summary><b>Preciso de root?</b></summary>
 
-Sim, para quase tudo. O `battery` mostra o básico sem root, mas as outras ferramentas dependem do Magisk (`su`).
+Sim, para quase tudo. O `battery` mostra o básico sem root, mas as outras ferramentas dependem de root (`su`), via Magisk ou KernelSU.
 
 </details>
 
@@ -461,7 +469,21 @@ Instale com `pip install rich` (ou `pip install --break-system-packages rich` em
 <details>
 <summary><b>Apareceu um aviso de root negado</b></summary>
 
-Abra o Magisk, vá em *Superuser* e conceda acesso ao Termux. Teste com `su -c id`.
+Libere o Termux no app de root: no **Magisk**, em *Superuser*; no **KernelSU Manager**, em *Superusuário*. Teste com `su -c id` (deve mostrar `uid=0(root)`). A dica que a ferramenta imprime já aponta o app certo.
+
+</details>
+
+<details>
+<summary><b>Funciona com KernelSU? E em Xiaomi (MIUI)?</b></summary>
+
+Sim. As ferramentas só precisam de `su`, e o KernelSU entrega isso. O suporte foi confirmado num **Redmi Note 12 com MIUI 14 (Android 13) e KernelSU**: a suíte de testes passou 140/140 no aparelho e as ferramentas rodaram nele. Libere o Termux em *KernelSU Manager → Superusuário* e teste com `su -c id`. Uma ressalva: o catálogo do `appctl` ainda não conhece os apps da MIUI (veja [Testado em](#-testado-em)).
+
+</details>
+
+<details>
+<summary><b>O swap não voltou depois de reiniciar (hook de boot)</b></summary>
+
+Leia o log: `su -c 'tail -20 /data/local/tmp/createswap-boot.log'`. Se aparecer "sistema não pronto ou arquivos ausentes", o Termux ainda estava bloqueado quando o hook rodou: com a criptografia do Android, os dados do Termux só abrem depois do primeiro desbloqueio. O hook atual espera até 10 minutos por isso. Atualize o repositório, rode `createswap --install-boot` de novo e confira com `cat /proc/swaps`. Para desligar o hook: `createswap --uninstall-boot`.
 
 </details>
 
@@ -505,6 +527,7 @@ Pode, mas o repositório no GitHub e o seu aparelho são cópias separadas. As m
 - [x] Painel interativo do touch — `touch-ctl panel`
 - [x] Mensagens das ferramentas em inglês (`--lang en`)
 - [x] Release com pacote enxuto (`.tar.gz`/`.zip`) e `SHA256SUMS`
+- [x] Suporte ao KernelSU, confirmado num Redmi Note 12 (MIUI 14, Android 13)
 - [ ] Relatos de outros aparelhos
 
 ## ⚠️ Aviso (leia antes de usar)
@@ -514,7 +537,7 @@ Pode, mas o repositório no GitHub e o seu aparelho são cópias separadas. As m
 
 - **Faça backup** dos seus dados e tenha um jeito de recuperar o aparelho (recovery, ADB, SSH funcionando) antes de testar.
 - Teste sempre com `--dry-run` / `-n` primeiro. Desativar launcher, SystemUI ou teclado pode deixar o aparelho **sem interface**; o `appctl --profile ui` e o `appctl --repair` existem para isso, mas dependem de você ter acesso por SSH ou terminal.
-- Este projeto **não é afiliado nem endossado** por Samsung, Google, Unisoc, Termux ou Magisk. As marcas pertencem aos seus donos.
+- Este projeto **não é afiliado nem endossado** por Samsung, Xiaomi, Google, Unisoc, Termux, Magisk ou KernelSU. As marcas pertencem aos seus donos.
 - Software fornecido "como está", sem garantias (veja a [licença](LICENSE)).
 
 ## 📚 Documentação
@@ -536,10 +559,11 @@ A documentação completa, com guias passo a passo, fica no site: **[c4labs.fefe
 | Saber se a tela está acesa (em scripts) | `screen-state -q && echo acesa` |
 | Apagar ou acender a tela | `screen-toggle --off` · `screen-toggle --on` |
 | Ver quem usa a RAM, por UID | `user-list -3 --sort mem` |
+| Ver qual root foi detectado e o que fazer | `hl-env root-hint` |
 
 **Códigos de saída do `appctl`:** `0` ok · `1` erro · `2` sem root · `3` plano recusado por segurança · `5` cancelado · `64` uso inválido.
 
-**Arquivos que as ferramentas criam:** `~/.appctl/snapshots/` (backups do `appctl`), `/data/local/tmp/createswap-boot.log` (log do boot), `/data/local/tmp/createswap.disable` (chave que desliga o hook).
+**Arquivos que as ferramentas criam:** `~/.appctl/snapshots/` (backups do `appctl`), `/data/local/tmp/createswap-boot.log` (log do boot), `/data/local/tmp/createswap.disable` (chave que desliga o hook), `/data/adb/service.d/99-createswap.sh` (o hook, só com `--install-boot`).
 
 ## 🤝 Contribuindo
 

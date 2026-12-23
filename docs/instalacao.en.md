@@ -4,11 +4,11 @@
 
 | Requirement | Why | How to get it |
 |---|---|---|
-| **Rooted Android (Magisk)** | Tools touch `pm`, `dumpsys`, `input`, `sysfs` and `/dev/input` — all require root | [magisk.me](https://magisk.me/) or official channels |
+| **Rooted Android (Magisk or KernelSU)** | Tools touch `pm`, `dumpsys`, `input`, `sysfs` and `/dev/input` — all require root | [magisk.me](https://magisk.me/), [kernelsu.org](https://kernelsu.org/) or official channels |
 | **Termux** | Shell where the commands run | [F-Droid](https://f-droid.org/packages/com.termux/) or [GitHub releases](https://github.com/termux/termux-app/releases) — **do not use the Play Store version** (obsolete) |
 | **Python 3.9+** | Runs `appctl`, `battery`, `createswap`, `user-list` | `pkg install python` |
 | **`rich`** | TUI/color library used by Python scripts | Installed automatically by `install.sh` |
-| **Magisk grant for Termux** | Without it, `su -c` fails and you get "no root" | Magisk → Superuser → allow Termux |
+| **Root grant for Termux** | Without it, `su -c` fails and you get "no root" | Magisk → Superuser, or KernelSU Manager → Superuser: allow Termux |
 
 ## Step by step
 
@@ -97,7 +97,8 @@ user-list --top 5
 ```
 
 If `su -c id` asks for permission in Magisk and you accidentally deny it, open
-**Magisk → Superuser → Termux** and grant access. Without this, every tool that
+**Magisk → Superuser → Termux** and grant access. On KernelSU, grant Termux
+beforehand in **KernelSU Manager → Superuser**. Without this, every tool that
 needs root will report "no root" with the exact reason.
 
 ## Where files live
@@ -128,7 +129,7 @@ rm -f /data/local/tmp/touch-ctl.state /data/local/tmp/createswap*.disable /data/
 # undo swap/ZRAM if still active
 createswap --clear all
 
-# remove the Magisk boot hook (if installed)
+# remove the boot hook (Magisk or KernelSU), if installed
 createswap --uninstall-boot
 
 # finally, delete the clone

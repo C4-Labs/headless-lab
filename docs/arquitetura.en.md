@@ -24,7 +24,7 @@ flowchart TB
     end
 
     subgraph Elevacao[Root elevation]
-        su[su -c — Magisk]
+        su[su -c — Magisk / KernelSU]
         sudo
     end
 
@@ -35,7 +35,7 @@ flowchart TB
         Input[InputReader<br/>/dev/input/eventN]
         Sysfs[sysfs<br/>/sys/class/input<br/>/sys/block/zram0]
         Swap[Kernel swap<br/>swapon / swapoff<br/>/proc/swaps]
-        MagiskHooks[Magisk hooks<br/>post-fs-data.d<br/>service.d]
+        BootHooks[Boot hooks<br/>service.d<br/>Magisk / KernelSU]
     end
 
     Shell --> Tools
@@ -48,7 +48,7 @@ flowchart TB
     appctl --> PowerManager
     createswap --> Swap
     createswap --> Sysfs
-    createswap --> MagiskHooks
+    createswap --> BootHooks
     battery --> BatteryManager
     touchctl --> Input
     touchctl --> Sysfs
@@ -76,11 +76,12 @@ footprint on ARM 32 bits.
 Each tool tries, in this order:
 
 1. `id -u == 0` → already root, run directly;
-2. `su -c CMD` → Magisk (the common case);
+2. `su -c CMD` → Magisk or KernelSU (the common case);
 3. `sudo CMD` → fallback (rare on Android).
 
-Magisk intercepts `su -c` and grants or denies based on the list of authorized
-apps in **Magisk → Superuser**. Each tool appears there as "Termux" (not as
+Your root app (Magisk or KernelSU) intercepts `su -c` and grants or denies based on the
+list of authorized apps in **Magisk → Superuser** (or **KernelSU Manager → Superuser**).
+Each tool appears there as "Termux" (not as
 `appctl`, `battery`, etc.) because Termux is what requests root.
 
 Elevation is transparent to the user — you never type `sudo`. If it fails, the
@@ -102,18 +103,23 @@ Each tool maps to specific subsystems:
 | **BatteryManager** | `battery` | `dumpsys battery`, `/sys/class/power_supply/battery/` |
 | **InputReader** | `touch-ctl` | `/dev/input/eventN`, `/sys/class/input/event*/device/name` |
 | **Memory management** | `createswap` | `/proc/swaps`, `/proc/meminfo`, `/sys/block/zram0/`, `swapon`, `swapoff`, `mkswap` |
-| **Magisk hooks** | `createswap` (`--install-boot`) | `/data/adb/post-fs-data.d/`, `/data/adb/service.d/` |
+| **Boot hooks** | `createswap` (`--install-boot`) | `/data/adb/service.d/` (scripts folder of Magisk and KernelSU) |
 
-### 4. Magisk hooks (only `createswap --install-boot`)
+### 4. Boot hook (only `createswap --install-boot`)
 
-`--install-boot` creates `/data/adb/post-fs-data.d/createswap.sh`. Magisk runs
-everything in `post-fs-data.d/` right after mounting `/data` at boot. The hook:
+`--install-boot` creates `/data/adb/service.d/99-createswap.sh`, the boot scripts folder
+shared by Magisk and KernelSU (both run what is in `service.d/` in the *late_start* phase,
+with `/data` already mounted). The hook runs in the background and hands the boot back
+right away. It:
 
-1. waits for `sys.boot_completed=1` (`while ! getprop ...`);
-2. reads saved config from `/data/local/tmp/createswap.cfg`;
-3. reconfigures ZRAM (`echo lz4 > /sys/block/zram0/comp_algorithm`, `echo 1G > disksize`, etc.);
-4. `mkswap` + `swapon` the swapfile at `/data/swapfile`;
-5. logs errors to `/data/local/tmp/createswap-boot.log`;
+1. waits 20 s and does nothing if `/data/local/tmp/createswap.disable` exists;
+2. waits for `sys.boot_completed=1` (up to 2 min);
+3. waits for Termux's Python and the script to become reachable (up to 10 min): on devices
+   with file-based encryption, Termux's data only opens after the first unlock, while
+   `/data/adb` is already available before that;
+4. runs `createswap --boot --yes` with the same flags you passed along with
+   `--install-boot` (ZRAM, swapfile, swappiness);
+5. logs everything to `/data/local/tmp/createswap-boot.log` (truncated when it passes 100 KB);
 6. **`exit 0` always** — doesn't break the boot.
 
 The `/data/local/tmp/createswap.disable` flag turns the hook into a no-op
@@ -125,7 +131,7 @@ The `/data/local/tmp/createswap.disable` flag turns the hook into a no-op
 sequenceDiagram
     participant U as User
     participant C as createswap
-    participant S as su -c (Magisk)
+    participant S as su -c (Magisk / KernelSU)
     participant K as Kernel/Android
 
     U->>C: createswap --setup-zram 1G
@@ -226,9 +232,9 @@ node, not by driver), with the same practical effect and total reversibility.
 
 ### Why does the boot hook always `exit 0`?
 
-If a `post-fs-data.d` hook exits with an error, Magisk may abort the boot in
-some configurations. `exit 0` ensures the boot continues even if swap failed —
-you fix it later via SSH.
+A boot hook that fails can disturb startup in some root setups, and swap is not worth
+a bootloop. `exit 0` ensures the boot continues even if swap failed — you fix it later
+via SSH, reading `/data/local/tmp/createswap-boot.log`.
 
 ## See also
 

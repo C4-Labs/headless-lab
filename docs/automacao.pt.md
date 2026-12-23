@@ -13,6 +13,7 @@ sv-enable crond   # ou: crond
 
 No Magisk → Superuser → Termux → config, defina **request timeout: 10 minutes**
 ou **forever**, para que o `cron` não pendure esperando permissão.
+No KernelSU, basta deixar o Termux liberado em **KernelSU Manager → Superusuário**.
 
 ---
 
@@ -174,7 +175,7 @@ Rode uma vez no boot:
 ~/.local/bin/kiosk-mode.sh
 ```
 
-Ou agende via Magisk service.d:
+Ou agende via `service.d` (Magisk e KernelSU):
 
 ```bash
 su -c 'cat > /data/adb/service.d/kiosk.sh <<EOF
@@ -238,7 +239,7 @@ fi
 
 ---
 
-## Template para systemd-like com Magisk
+## Template para systemd-like com Magisk ou KernelSU
 
 Para um serviço que roda em background mesmo com a tela apagada, crie um script
 em `/data/adb/service.d/`:
@@ -255,7 +256,7 @@ EOF
 chmod +x /data/adb/service.d/lab-monitor.sh'
 ```
 
-O Magisk roda tudo em `service.d/` depois do boot. O script sobrevive a fechar o
+O Magisk e o KernelSU rodam tudo em `service.d/` depois do boot. O script sobrevive a fechar o
 Termux — só para se o aparelho reiniciar (e reinicia sozinho no próximo boot).
 
 ---
@@ -263,5 +264,5 @@ Termux — só para se o aparelho reiniciar (e reinicia sozinho no próximo boot
 ## Veja também
 
 - [Ferramentas](ferramentas/index.md) — referência completa de cada comando.
-- [Troubleshooting](troubleshooting.md) — quando o `cron` pendura no Magisk.
+- [Troubleshooting](troubleshooting.md) — quando o `cron` pendura esperando o app de root.
 - [Segurança](seguranca.md) — permissões de root em automação.

@@ -128,6 +128,12 @@ if [ "$(id -u)" != 0 ]; then
   new Awake; FAKE_SU_FAIL=1 run bash "$TG" --off; rc_is 2 "no root -> exit 2"
 else echo "  skip  no-root test (running as root)"; fi
 
+if python3 -c "import rich" 2>/dev/null; then
+  run python3 "$(dirname "$0")/test_createswap.py" "$(dirname "$TG")/createswap"
+  rc_is 0 "createswap: boot hook, boot state and --no-apply"
+  [ "$RC" = 0 ] || printf '%s\n' "$OUT" | tail -30
+else echo "  skip  createswap unit tests (rich not installed)"; fi
+
 echo
 echo "passed: $PASS   failed: $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -140,7 +140,8 @@ true
 fi
 ROOT_OUT=""; ROOT_HOW=""
 if [ "$ROOT" = 1 ]; then
-  info "$(t "Pedindo root uma vez (aprove no Magisk se aparecer o pop-up)..." "Asking for root once (approve it in Magisk if the pop-up shows)...")"
+  if [ "$(id -u)" = 0 ]; then info "$(t "Já está como root; coletando (leva cerca de 1 minuto, não é pop-up)..." "Already running as root; collecting (takes about 1 minute, no pop-up)...")"
+  else info "$(t "Coletando como root via su (cerca de 1 minuto; só aprove no Magisk se aparecer o pop-up)..." "Collecting as root via su (about 1 minute; approve in Magisk only if a pop-up shows)...")"; fi
   pre=""; command -v timeout >/dev/null 2>&1 && pre="timeout 60"
   if [ "$(id -u)" = 0 ]; then ROOT_OUT="$(sh -c "$ROOT_SCRIPT" 2>/dev/null </dev/null)"; ROOT_HOW=root
   else

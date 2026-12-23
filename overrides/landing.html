@@ -11,7 +11,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Headless Lab · {{ t('Android velho vira servidor', 'Old Android becomes a server') }}</title>
-<meta name="description" content="{{ t('Ferramentas seguras e reversíveis (Termux + Magisk) para transformar um Android antigo com root em um servidor SSH 24/7.', 'Safe, reversible tools (Termux + Magisk) that turn an old rooted Android phone into a 24/7 SSH server.') }}">
+<meta name="description" content="{{ t('Ferramentas seguras e reversíveis (Termux + Magisk ou KernelSU) para transformar um Android antigo com root em um servidor SSH 24/7.', 'Safe, reversible tools (Termux + Magisk or KernelSU) that turn an old rooted Android phone into a 24/7 SSH server.') }}">
 <meta name="theme-color" content="#05080c">
 <meta property="og:title" content="Headless Lab">
 <meta property="og:description" content="{{ t('Dê uma segunda vida ao seu Android velho.', 'Give your old Android a second life.') }}">
@@ -258,6 +258,15 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 .specs small{display:block;color:var(--mut);font:600 11px var(--mono);letter-spacing:.1em;text-transform:uppercase}
 .specs b{font-size:17px}
 @media(max-width:700px){.dev-card{grid-template-columns:1fr;justify-items:center;gap:24px;padding:24px}.specs{grid-template-columns:1fr;width:100%}}
+.dev-grid{display:grid;gap:20px;margin-top:44px}.dev-grid .dev-card{margin-top:0}
+.mini.alt::after{background:radial-gradient(circle at 50% 30%,rgba(57,208,216,.35),transparent 60%),#04070a}
+.dev-top{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:18px}
+.dev-top h3{font-size:22px;margin:0;letter-spacing:-.01em}
+.pill{font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 10px;border-radius:99px;border:1px solid rgba(61,220,132,.45);color:var(--green);background:rgba(61,220,132,.08)}
+.pill.amber{border-color:rgba(227,179,65,.5);color:var(--amber);background:rgba(227,179,65,.08)}
+.proof{margin-top:16px;color:var(--mut);font-size:14px}.proof b{color:var(--text)}.proof code{color:var(--green)}
+.roots{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}.roots .chip b{color:var(--green)}
+@media(max-width:700px){.dev-top{justify-content:center}}
 
 /* docs */
 .docs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:44px}
@@ -301,18 +310,18 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 <header class="hero" id="top">
   <div class="wrap">
     <div>
-      <span class="eyebrow">{{ t('Android com root · Termux · Magisk', 'Rooted Android · Termux · Magisk') }}</span>
+      <span class="eyebrow">{{ t('Android com root · Termux · Magisk ou KernelSU', 'Rooted Android · Termux · Magisk or KernelSU') }}</span>
       <h1 aria-label="{{ t('Dê uma segunda vida ao seu Android velho.', 'Give your old Android a second life.') }}">
         {% if pt %}<span class="w" style="--i:1">Dê</span> <span class="w" style="--i:2">uma</span> <span class="w" style="--i:3">segunda</span> <span class="w" style="--i:4">vida</span> <span class="w" style="--i:5">ao</span> <span class="w" style="--i:6">seu</span> <em class="w" style="--i:7">Android&nbsp;velho.</em>
         {% else %}<span class="w" style="--i:1">Give</span> <span class="w" style="--i:2">your</span> <span class="w" style="--i:3">old</span> <em class="w" style="--i:4">Android</em> <span class="w" style="--i:5">a</span> <span class="w" style="--i:6">second</span> <span class="w" style="--i:7">life.</span>{% endif %}
       </h1>
-      <p class="lead reveal in">{{ t('Nove ferramentas <b>seguras e reversíveis</b> que transformam aquele celular da gaveta em um servidor SSH 24/7: menos RAM gasta com interface, swap sob controle, bateria monitorada e o <i>ghost touch</i> de uma tela trincada desligado.', 'Nine <b>safe, reversible</b> tools that turn that phone in the drawer into a 24/7 SSH server: less RAM spent on the interface, swap under control, battery monitored and the <i>ghost touch</i> of a cracked screen switched off.') }}</p>
+      <p class="lead reveal in">{{ t('Onze ferramentas <b>seguras e reversíveis</b> que transformam aquele celular da gaveta em um servidor SSH 24/7: menos RAM gasta com interface, swap sob controle, bateria monitorada e o <i>ghost touch</i> de uma tela trincada desligado.', 'Eleven <b>safe, reversible</b> tools that turn that phone in the drawer into a 24/7 SSH server: less RAM spent on the interface, swap under control, battery monitored and the <i>ghost touch</i> of a cracked screen switched off.') }}</p>
       <div class="cta">
         <a class="btn primary" href="#instalar">{{ t('Instalar agora', 'Install now') }} <span>↓</span></a>
         <a class="btn" href="#ferramentas">{{ t('Ver as ferramentas', 'See the tools') }}</a>
         <a class="btn" href="{{ DOCS }}instalacao/">{{ t('Documentação', 'Documentation') }}</a>
       </div>
-      <div class="chips"><span class="chip"><b>Python</b> + Bash</span><span class="chip"><b>MIT</b></span><span class="chip">ARM 32-bit ok</span><span class="chip">PT · EN</span></div>
+      <div class="chips"><span class="chip"><b>Python</b> + Bash</span><span class="chip"><b>MIT</b></span><span class="chip">ARM 32-bit ok</span><span class="chip"><b>Magisk</b> + <b>KernelSU</b></span><span class="chip">Android 13 · MIUI 14</span><span class="chip">PT · EN</span></div>
     </div>
     <div class="stage" id="stage">
       <div class="glow"></div>
@@ -334,7 +343,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
 </header>
 
 <div class="marq" aria-hidden="true"><div>
-  {% for i in range(2) %}<span><b>$</b> appctl</span><span><b>$</b> createswap</span><span><b>$</b> battery</span><span><b>$</b> touch-ctl</span><span><b>$</b> screen-state</span><span><b>$</b> screen-toggle</span><span><b>$</b> user-list</span><span><b>$</b> labpulse</span><span><b>$</b> fk-ctl</span><span><b>$</b> hl-diag</span>{% endfor %}
+  {% for i in range(2) %}<span><b>$</b> appctl</span><span><b>$</b> createswap</span><span><b>$</b> battery</span><span><b>$</b> touch-ctl</span><span><b>$</b> screen-state</span><span><b>$</b> screen-toggle</span><span><b>$</b> user-list</span><span><b>$</b> labpulse</span><span><b>$</b> fk-ctl</span><span><b>$</b> hl-diag</span><span><b>$</b> hl-env</span>{% endfor %}
 </div></div>
 
 <section id="numeros">
@@ -343,7 +352,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
     <h2 class="reveal">{{ t('Pouco hardware, <em>muito servidor</em>.', 'Little hardware, <em>plenty of server</em>.') }}</h2>
     <p class="lead reveal">{{ t('O projeto nasceu para manter um <b>Galaxy A03 Core</b> vivo como servidor. Se roda em 2 GB de RAM e ARM de 32 bits, roda em muita coisa por aí.', 'The project was born to keep a <b>Galaxy A03 Core</b> alive as a server. If it runs on 2 GB of RAM and 32-bit ARM, it runs on plenty of other things.') }}</p>
     <div class="stats">
-      <div class="card stat reveal"><strong data-count="10">0</strong><span>{{ t('ferramentas', 'tools') }}</span></div>
+      <div class="card stat reveal"><strong data-count="11">0</strong><span>{{ t('ferramentas', 'tools') }}</span></div>
       <div class="card stat reveal" style="--d:.08s"><strong><span data-count="2" style="display:inline;color:inherit;margin:0;font:inherit">0</span> GB</strong><span>{{ t('de RAM bastam', 'of RAM is enough') }}</span></div>
       <div class="card stat reveal" style="--d:.16s"><strong>24/7</strong><span>{{ t('servidor SSH', 'SSH server') }}</span></div>
       <div class="card stat reveal" style="--d:.24s"><strong data-count="0">0</strong><span>{{ t('apps desinstalados (só desativados)', 'apps uninstalled (only disabled)') }}</span></div>
@@ -535,7 +544,7 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
   <div class="wrap">
     <span class="eyebrow reveal">{{ t('Instalação', 'Installation') }}</span>
     <h2 class="reveal">{{ t('Do zero ao <em>servidor</em> em minutos.', 'From zero to <em>server</em> in minutes.') }}</h2>
-    <p class="lead reveal">{{ t('Requisitos: Android com <b>root (Magisk)</b>, Termux (F-Droid ou GitHub) e Python 3.9+.', 'Requirements: Android with <b>root (Magisk)</b>, Termux (F-Droid or GitHub) and Python 3.9+.') }}</p>
+    <p class="lead reveal">{{ t('Requisitos: Android com <b>root (Magisk ou KernelSU)</b>, Termux (F-Droid ou GitHub) e Python 3.9+.', 'Requirements: Android with <b>root (Magisk or KernelSU)</b>, Termux (F-Droid or GitHub) and Python 3.9+.') }}</p>
     <div class="tabs reveal" role="tablist"><button class="on" data-tab="git" role="tab">git clone</button><button data-tab="rel" role="tab">{{ t('Release (sem clonar)', 'Release (no clone)') }}</button></div>
     <div class="panel on reveal" id="p-git">
       <div class="term" data-cmd="pkg update &amp;&amp; pkg install -y git python&#10;pip install rich || pip install --break-system-packages rich&#10;git clone https://github.com/C4-Labs/headless-lab.git ~/headless-lab&#10;cd ~/headless-lab &amp;&amp; ./install.sh">
@@ -552,28 +561,52 @@ footer nav{position:static;display:flex;gap:18px;background:none;border:0}
     <div class="after reveal">
       <span class="chip"><b>appctl</b> {{ t('abre a TUI', 'opens the TUI') }}</span><span class="chip"><b>createswap --status</b></span><span class="chip"><b>battery --watch 2</b></span><span class="chip"><b>--lang en</b> / <b>HL_LANG=en</b></span>
     </div>
-    <p class="note reveal">{{ t('Dica: clone dentro do <code>~</code> do Termux, nunca em <code>~/storage</code> (não executa scripts). Para remover: <code>./install.sh --uninstall</code>.', 'Tip: clone inside Termux’s <code>~</code>, never in <code>~/storage</code> (it does not run scripts). To remove: <code>./install.sh --uninstall</code>.') }}</p>
+    <p class="note reveal">{{ t('Dica: clone dentro do <code>~</code> do Termux, nunca em <code>~/storage</code> (não executa scripts). Para remover: <code>./install.sh --uninstall</code>. Depois de instalar, libere o Termux no app de root (Magisk ou KernelSU) e teste com <code>su -c id</code>.', 'Tip: clone inside Termux’s <code>~</code>, never in <code>~/storage</code> (it does not run scripts). To remove: <code>./install.sh --uninstall</code>. After installing, grant Termux in your root app (Magisk or KernelSU) and test with <code>su -c id</code>.') }}</p>
   </div>
 </section>
 
 <section id="testado">
   <div class="wrap">
     <span class="eyebrow reveal">{{ t('Testado em', 'Tested on') }}</span>
-    <h2 class="reveal">{{ t('Feito no <em>Galaxy A03 Core</em>.', 'Built on the <em>Galaxy A03 Core</em>.') }}</h2>
+    <h2 class="reveal">{{ t('Dois aparelhos, <em>dois roots</em>.', 'Two devices, <em>two roots</em>.') }}</h2>
+    <p class="lead reveal">{{ t('Nasceu no <b>Galaxy A03 Core</b>, com Magisk, e agora está confirmado também num <b>Redmi Note 12 com MIUI 14 e KernelSU</b>.', 'Born on the <b>Galaxy A03 Core</b>, with Magisk, and now also confirmed on a <b>Redmi Note 12 running MIUI 14 with KernelSU</b>.') }}</p>
+    <div class="dev-grid">
     <div class="card dev-card reveal">
       <div class="mini" aria-hidden="true"></div>
       <div>
+        <div class="dev-top"><h3>Galaxy A03 Core</h3><span class="pill">{{ t('Validado · todas as ferramentas', 'Validated · all tools') }}</span></div>
         <div class="specs">
-          <div><small>{{ t('Aparelho', 'Device') }}</small><b>Galaxy A03 Core (SM-A032M)</b></div>
-          <div><small>Android</small><b>13 Go</b></div>
+          <div><small>{{ t('Modelo', 'Model') }}</small><b>SM-A032M</b></div>
+          <div><small>Android</small><b>{{ t('13 Go · firmware oficial', '13 Go · official firmware') }}</b></div>
           <div><small>{{ t('Arquitetura', 'Architecture') }}</small><b>ARM 32-bit · 2 GB RAM</b></div>
           <div><small>Root</small><b>Magisk</b></div>
           <div><small>{{ t('Terminal', 'Terminal') }}</small><b>Termux + Python 3 + rich</b></div>
-          <div><small>{{ t('Licença', 'License') }}</small><b>MIT</b></div>
+          <div><small>{{ t('Verificado', 'Verified') }}</small><b>{{ t('as 11 ferramentas', 'all 11 tools') }}</b></div>
         </div>
-        <p class="note">{{ t('Testou em outro aparelho? Abra uma <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">issue de relato</a> — sem serial, IMEI, MAC, IP nem nome de rede.', 'Tried it on another device? Open a <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">device report issue</a> — without serial, IMEI, MAC, IP or network name.') }}</p>
       </div>
     </div>
+    <div class="card dev-card reveal" style="--d:.1s">
+      <div class="mini alt" aria-hidden="true"></div>
+      <div>
+        <div class="dev-top"><h3>Redmi Note 12 4G</h3><span class="pill">{{ t('Confirmado · MIUI 14 + KernelSU', 'Confirmed · MIUI 14 + KernelSU') }}</span><span class="pill">{{ t('hook de boot confirmado', 'boot hook confirmed') }}</span></div>
+        <div class="specs">
+          <div><small>{{ t('Modelo', 'Model') }}</small><b>23021RAAEG</b></div>
+          <div><small>Android</small><b>{{ t('13 · MIUI 14 (oficial)', '13 · MIUI 14 (official)') }}</b></div>
+          <div><small>{{ t('Hardware', 'Hardware') }}</small><b>Snapdragon 685 · {{ t('≈5,5', '≈5.5') }} GB RAM</b></div>
+          <div><small>Root</small><b>KernelSU</b></div>
+          <div><small>{{ t('Terminal', 'Terminal') }}</small><b>Termux + Python 3 + rich</b></div>
+          <div><small>{{ t('Verificado', 'Verified') }}</small><b>{{ t('140/140 testes + ferramentas', '140/140 tests + tools') }}</b></div>
+        </div>
+        <p class="proof">{{ t('Suíte de testes <b>140/140</b> no próprio aparelho; <code>battery</code>, <code>screen-state</code>, <code>user-list</code>, <code>touch-ctl</code> e <code>createswap</code> rodando no hardware real. O hook de boot do <code>createswap</code> foi confirmado num reinício real. O catálogo do <code>appctl</code> ainda não conhece os apps da MIUI.', 'Test suite <b>140/140</b> on the device itself; <code>battery</code>, <code>screen-state</code>, <code>user-list</code>, <code>touch-ctl</code> and <code>createswap</code> running on the real hardware. The <code>createswap</code> boot hook was confirmed on a real reboot. The <code>appctl</code> catalog does not know MIUI apps yet.') }}</p>
+      </div>
+    </div>
+    </div>
+    <div class="roots reveal">
+      <span class="chip"><b>✔</b> Magisk · A03 Core</span>
+      <span class="chip"><b>✔</b> KernelSU · Redmi Note 12</span>
+      <span class="chip">APatch · {{ t('detectado pelo hl-env, ainda sem teste', 'detected by hl-env, not tested yet') }}</span>
+    </div>
+    <p class="note reveal">{{ t('Testou em outro aparelho? Abra uma <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">issue de relato</a> — sem serial, IMEI, MAC, IP nem nome de rede.', 'Tried it on another device? Open a <a href="https://github.com/C4-Labs/headless-lab/issues/new/choose" style="color:var(--green)">device report issue</a> — without serial, IMEI, MAC, IP or network name.') }}</p>
   </div>
 </section>
 

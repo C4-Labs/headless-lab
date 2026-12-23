@@ -4,11 +4,11 @@
 
 | Requisito | Por quê | Como obter |
 |---|---|---|
-| **Android com root (Magisk)** | As ferramentas mexem em `pm`, `dumpsys`, `input`, `sysfs` e `/dev/input` — tudo que exige root | [magisk.me](https://magisk.me/) ou canais oficiais |
+| **Android com root (Magisk ou KernelSU)** | As ferramentas mexem em `pm`, `dumpsys`, `input`, `sysfs` e `/dev/input` — tudo que exige root | [magisk.me](https://magisk.me/), [kernelsu.org](https://kernelsu.org/) ou canais oficiais |
 | **Termux** | Shell onde os comandos rodam | [F-Droid](https://f-droid.org/packages/com.termux/) ou [GitHub releases](https://github.com/termux/termux-app/releases) — **não use a versão da Play Store** (obsoleta) |
 | **Python 3.9+** | Roda `appctl`, `battery`, `createswap`, `user-list` | `pkg install python` |
 | **`rich`** | Biblioteca de TUI/coloração usada pelos scripts Python | Instalada automaticamente pelo `install.sh` |
-| **Magisk concedido ao Termux** | Sem isso, `su -c` falha e você recebe "sem root" | Magisk → Superuser → libere o Termux |
+| **Root concedido ao Termux** | Sem isso, `su -c` falha e você recebe "sem root" | Magisk → Superuser, ou KernelSU Manager → Superusuário: libere o Termux |
 
 ## Passo a passo
 
@@ -97,7 +97,8 @@ user-list --top 5
 ```
 
 Se `su -c id` pedir permissão no Magisk e você recusar por engano, abra
-**Magisk → Superuser → Termux** e conceda acesso. Sem isso, todas as ferramentas
+**Magisk → Superuser → Termux** e conceda acesso. No KernelSU, libere o Termux
+antes, em **KernelSU Manager → Superusuário**. Sem isso, todas as ferramentas
 que precisam de root vão reportar "sem root" com o motivo exato.
 
 ## Onde os arquivos ficam
@@ -128,7 +129,7 @@ rm -f /data/local/tmp/touch-ctl.state /data/local/tmp/createswap*.disable /data/
 # desfaz swap/ZRAM se ainda estiverem ativos
 createswap --clear all
 
-# remove o hook de boot do Magisk (se tiver sido instalado)
+# remove o hook de boot (Magisk ou KernelSU), se tiver sido instalado
 createswap --uninstall-boot
 
 # por fim, apaga o clone

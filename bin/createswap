@@ -10,7 +10,7 @@ O que faz:
   * Reconfigura o ZRAM (tamanho e algoritmo) com prioridade 100.
   * Cria/ativa um swapfile em /data com prioridade 10 (idempotente).
   * Remove swapfile / desativa ZRAM com checagem de memória antes do swapoff.
-  * Instala um hook do Magisk (service.d) que restaura tudo no boot, sem risco
+  * Instala um hook de boot (service.d, Magisk ou KernelSU) que restaura tudo no boot, sem risco
     de bootloop (sleep 20, log e exit 0 sempre).
 
 Princípios de segurança:
@@ -92,7 +92,8 @@ SWAP_MIN_MB, SWAP_MAX_MB = 128, 4096
 ZRAM_MIN_MB, ZRAM_MAX_FRAC = 128, 2.0   # até 200% da RAM (aviso acima de 100%)
 SWAP_DEFAULT = "1G"
 
-BOOT_HOOK = "/data/adb/service.d/99-createswap.sh"
+BOOT_HOOK = "/data/adb/service.d/99-createswap.sh"   # Magisk e KernelSU rodam esta pasta
+STRAY_HOOK = "/data/adb/ksu/service.d/99-createswap.sh"   # local antigo, o KernelSU nao executa
 BOOT_LOG = "/data/local/tmp/createswap-boot.log"
 BOOT_KILL = "/data/local/tmp/createswap.disable"
 
@@ -237,6 +238,10 @@ class Snapshot:
     psi_cpu: Optional[float] = None
     kernel: str = ""
     boot_hook: Optional[bool] = None
+    stray_hook: bool = False
+    hook_args: str = ""               # o que o hook repete a cada boot
+    boot_state: Optional[str] = None  # ok | error | missed | waiting | pending
+    boot_when: str = ""
 
     @property
     def mem_total_kb(self):
@@ -379,6 +384,45 @@ def cpu_busy_sample(interval=0.3):
     return 100.0 * (1 - (b[1] - a[1]) / (b[0] - a[0]))
 
 
+def read_hook_args():
+    """Flags que o hook instalado repete (linha com --boot)."""
+    for line in (read_text(BOOT_HOOK) or "").splitlines():
+        if " --boot " in line:
+            tail = line.split(" --boot ", 1)[1].split()
+            return " ".join(a for a in tail if a not in ("--yes", "-y"))
+    return ""
+
+
+def read_boot_state(uptime=None, now=None):
+    """(estado, horario) da ultima execucao do hook, comparada com o boot atual."""
+    if uptime is None:
+        try:
+            uptime = float((read_text(f"{PROC}/uptime") or "").split()[0])
+        except (ValueError, IndexError):
+            return None, ""
+    boot_at = (now or time.time()) - uptime
+    stamp, when, failed, done = 0.0, "", False, False
+    for line in (read_text(BOOT_LOG) or "").splitlines():
+        m = re.match(r"^=== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) createswap boot ===", line)
+        if m:
+            when = m.group(1)
+            stamp = time.mktime(time.strptime(when, "%Y-%m-%d %H:%M:%S"))
+            failed = done = False
+        elif line.startswith(("ERRO:", "ERROR:")):
+            failed = True
+        elif line.startswith(("createswap terminou", "createswap finished")):
+            done = True
+            failed = failed or not line.rstrip().endswith(" 0)")
+    if stamp >= boot_at - 120:
+        return ("error" if failed else "ok" if done else "waiting"), when
+    try:
+        if os.path.getmtime(BOOT_HOOK) > boot_at + 120:   # instalado depois de ligar
+            return "pending", when
+    except OSError:
+        pass
+    return ("waiting" if uptime < 900 else "missed"), when
+
+
 def snapshot(swap_path=SWAP_PATH_DEFAULT, deep=False):
     """Lê o estado atual. `deep=True` inclui CPU/PSI (mais lento, só no dashboard)."""
     s = Snapshot()
@@ -399,6 +443,10 @@ def snapshot(swap_path=SWAP_PATH_DEFAULT, deep=False):
     s.cores = os.cpu_count() or 1
     s.kernel = os.uname().release
     s.boot_hook = os.path.exists(BOOT_HOOK) if os.access(os.path.dirname(BOOT_HOOK), os.R_OK) else None
+    s.stray_hook = os.path.exists(STRAY_HOOK)
+    if s.boot_hook:
+        s.hook_args = read_hook_args()
+        s.boot_state, s.boot_when = read_boot_state()
     if deep:
         s.cpu_busy = cpu_busy_sample()
         # os.getloadavg() não existe no Python do Termux/Android: lê /proc/loadavg.
@@ -933,7 +981,7 @@ def plan_clear(s, args):
 
 
 # --------------------------------------------------------------------------- #
-# Ações: hook de boot (Magisk service.d)
+# Ações: hook de boot (service.d)
 # --------------------------------------------------------------------------- #
 
 _HOOK_TEMPLATE = r'''#!/system/bin/sh
@@ -955,6 +1003,11 @@ LOG=@@LOG@@
       [ "$BOOT" = "1" ] && break
       sleep 2
       i=$((i + 1))
+    done
+    j=0
+    while [ "$j" -lt 150 ] && { [ ! -x @@PY@@ ] || [ ! -f @@SCRIPT@@ ]; }; do
+      sleep 4
+      j=$((j + 1))
     done
     if [ "$BOOT" = "1" ] && [ -x @@PY@@ ] && [ -f @@SCRIPT@@ ]; then
       export PREFIX=@@PREFIX@@ HOME=@@HOME@@ TERM=dumb
@@ -1040,13 +1093,13 @@ def plan_install_boot(s, args):
                           "E.g.: createswap --setup-zram 50% --setup-swap 1G --install-boot"))
         return p
     if not os.path.isdir(os.path.dirname(os.path.dirname(BOOT_HOOK))):
-        p.errors.append(t("/data/adb não encontrado: o Magisk não parece estar instalado.",
-                          "/data/adb not found: Magisk does not seem to be installed."))
+        p.errors.append(t("/data/adb não encontrado: preciso de Magisk ou KernelSU.",
+                          "/data/adb not found: Magisk or KernelSU is required."))
         return p
     content = render_hook(boot_args)
     p.add(t("Instalar hook de boot", "Install boot hook"),
           t(f"{BOOT_HOOK}\nrepete: {' '.join(boot_args)}", f"{BOOT_HOOK}\nrepeats: {' '.join(boot_args)}"),
-          lambda: install_hook(content))
+          lambda: (install_hook(content), remove_quiet(STRAY_HOOK)))
     p.notes.append(t(f"Log do boot: {BOOT_LOG}  •  desativar sem remover: touch {BOOT_KILL}",
                      f"Boot log: {BOOT_LOG}  •  disable without removing: touch {BOOT_KILL}"))
     return p
@@ -1054,8 +1107,9 @@ def plan_install_boot(s, args):
 
 def plan_uninstall_boot():
     p = Plan()
-    if os.path.exists(BOOT_HOOK):
-        p.add(t("Remover hook de boot", "Remove boot hook"), BOOT_HOOK, lambda: remove_quiet(BOOT_HOOK))
+    if os.path.exists(BOOT_HOOK) or os.path.exists(STRAY_HOOK):
+        p.add(t("Remover hook de boot", "Remove boot hook"), BOOT_HOOK,
+              lambda: remove_quiet(BOOT_HOOK, STRAY_HOOK))
     else:
         p.notes.append(t("Hook de boot não está instalado.", "Boot hook is not installed."))
     return p
@@ -1104,6 +1158,14 @@ def build_alerts(s):
     if z.active and sf and sf.active and sf.swap.prio >= z.swap.prio:
         alerts.append(t("💡 O swapfile tem prioridade igual ou maior que o ZRAM: o flash será usado antes da RAM comprimida.",
                         "💡 The swapfile has equal or higher priority than ZRAM: flash will be used before compressed RAM."))
+    if s.boot_state == "missed":
+        alerts.append(t("🚨 O hook de boot não rodou desde que o aparelho ligou. Reinstale com --install-boot.",
+                        "🚨 The boot hook has not run since the device started. Reinstall with --install-boot."))
+    elif s.boot_state == "error":
+        alerts.append(t(f"🚨 O último boot falhou. Veja {BOOT_LOG}.", f"🚨 The last boot run failed. See {BOOT_LOG}."))
+    if s.stray_hook:
+        alerts.append(t("💡 Há um hook antigo em ksu/service.d, que não roda. --install-boot o remove.",
+                        "💡 There is an old hook in ksu/service.d that never runs. --install-boot removes it."))
     if s.swappiness is not None and s.swappiness > 80:
         alerts.append(t(f"💡 swappiness {s.swappiness} está agressivo; o recomendado é {SWAPPINESS_DEFAULT}.",
                         f"💡 swappiness {s.swappiness} is aggressive; the recommended value is {SWAPPINESS_DEFAULT}."))
@@ -1205,19 +1267,53 @@ def build_dashboard(s, root):
         sy.add_row("CPU", val(" • ".join(bits), "bold red" if stressed else "green"))
     if s.psi_mem is not None:
         sy.add_row(t("Pressão memória", "Memory pressure"), val(f"{s.psi_mem:.1f}% (avg10)", "green" if s.psi_mem < 10 else "bold red"))
-    sy.add_row("Boot hook", na() if s.boot_hook is None
-               else val(t("✅ instalado", "✅ installed"), "green") if s.boot_hook
-               else val(t("não instalado", "not installed"), "dim"))
     sy.add_row("Kernel", val(s.kernel, "dim"))
 
-    parts = [ram, zt, st, sy]
+    # --- Boot ---
+    bt = mk(t("🚀 Restauração no boot", "🚀 Restore at boot"), "blue")
+    if s.boot_hook is None:
+        bt.add_row(t("Hook", "Hook"), na())
+    elif not s.boot_hook:
+        bt.add_row(t("Hook", "Hook"), val(t("não instalado", "not installed"), "dim"))
+    else:
+        bt.add_row("Hook", val(t("✅ instalado", "✅ installed")))
+        if s.hook_args:
+            bt.add_row(t("Restaura", "Restores"), val(s.hook_args.replace("--zram-algo ", "").replace("--setup-", "").replace("--", "")))
+        label, style = {
+            "ok": (t("✅ aplicado neste boot", "✅ applied on this boot"), "green"),
+            "error": (t("❌ falhou", "❌ failed"), "bold red"),
+            "missed": (t("❌ não rodou neste boot", "❌ did not run on this boot"), "bold red"),
+            "waiting": (t("⏳ aguardando", "⏳ waiting"), "yellow"),
+            "pending": (t("⏳ vale no próximo boot", "⏳ applies on next boot"), "yellow"),
+        }.get(s.boot_state, (None, None))
+        if label:
+            bt.add_row(t("Este boot", "This boot"), val(label, style))
+        if s.boot_when:
+            bt.add_row(t("Última execução", "Last run"), val(s.boot_when, "dim"))
+
+    alerts = build_alerts(s)
+    head = Text()
+    bad = [a for a in alerts if a.startswith("🚨")]
+    if bad:
+        head.append(t(f"🚨 {len(bad)} problema(s)", f"🚨 {len(bad)} problem(s)"), style="bold red")
+    elif alerts:
+        head.append(t(f"💡 {len(alerts)} sugestão(ões)", f"💡 {len(alerts)} suggestion(s)"), style="bold yellow")
+    else:
+        head.append(t("✅ Tudo certo", "✅ All good"), style="bold green")
+    if s.swap_total_kb:
+        head.append(t("   swap total ", "   total swap "), style="dim")
+        head.append(f"{fmt_kb(s.swap_used_kb)} / {fmt_kb(s.swap_total_kb)} ")
+        head.append_text(make_bar(s.swap_used_kb * 100 / s.swap_total_kb, max(6, min(16, width - 50))))
+    parts = [head, ram, zt, st, bt, sy]
     if not root:
         parts.append(Text(t("sem root: alguns dados podem estar incompletos", "no root: some data may be incomplete"),
                           style="yellow"))
-    alerts = build_alerts(s)
     if alerts:
-        parts.append(Panel(Text("\n".join(alerts), style="bold red"), title=t("Alertas", "Alerts"),
-                           border_style="red", expand=False))
+        body = Text()
+        for i, a in enumerate(alerts):
+            body.append(("\n" if i else "") + a, style="bold red" if a.startswith("🚨") else "yellow")
+        parts.append(Panel(body, title=t("Alertas", "Alerts"),
+                           border_style="red" if bad else "yellow", expand=False))
     parts.append(Text(f"{time.strftime('%H:%M:%S')}", style="dim"))
     return Group(*parts)
 
@@ -1399,12 +1495,15 @@ def build_parser():
                           "Desativar o ZRAM faz o Android fechar apps mais cedo até o próximo boot",
                           "disables and removes. TARGET: swap (default), zram or all. "
                           "Disabling ZRAM makes Android close apps sooner until the next boot"))
-    g = p.add_argument_group("boot (Magisk)")
+    g = p.add_argument_group("boot (Magisk / KernelSU)")
     g.add_argument("--install-boot", action="store_true",
                    help=t("aplica o --setup-zram/--setup-swap pedido AGORA e instala um hook em "
                           "/data/adb/service.d que o repete a cada boot",
                           "applies the requested --setup-zram/--setup-swap NOW and installs a hook in "
                           "/data/adb/service.d that repeats it on every boot"))
+    g.add_argument("--no-apply", action="store_true",
+                   help=t("com --install-boot: nao mexe no swap agora, so instala o hook (vale no proximo boot)",
+                          "with --install-boot: do not touch swap now, only install the hook (applies on next boot)"))
     g.add_argument("--uninstall-boot", action="store_true", help=t("remove o hook de boot", "removes the boot hook"))
     g = p.add_argument_group(t("segurança e utilidades", "safety and utilities"))
     g.add_argument("-n", "--dry-run", action="store_true",
@@ -1448,6 +1547,25 @@ def build_plan(args, root):
         plan.errors.append(t("--recreate precisa de --setup-swap.", "--recreate needs --setup-swap."))
         return plan
 
+    if args.no_apply:
+        if not args.install_boot or args.clear or args.uninstall_boot:
+            plan.errors.append(t("--no-apply so funciona junto com --install-boot.",
+                                 "--no-apply only works together with --install-boot."))
+            return plan
+        # valida os valores agora: um hook com argumento invalido so falharia no boot
+        check = Plan()
+        if args.setup_zram is not None:
+            check.merge(plan_zram(s, args))
+        if args.setup_swap is not None:
+            check.merge(plan_swapfile(s, args))
+        plan.errors.extend(e for e in check.errors if "swapoff" not in e)
+        if plan.errors:
+            return plan
+        plan.merge(plan_install_boot(s, args))
+        plan.notes.append(t("Nada muda agora: reinicie o aparelho para aplicar.",
+                            "Nothing changes now: reboot the device to apply."))
+        return plan
+
     if args.clear:
         plan.merge(plan_clear(s, args))
     if args.setup_zram is not None:
@@ -1462,6 +1580,11 @@ def build_plan(args, root):
         plan.merge(plan_install_boot(s, args))
     if args.uninstall_boot:
         plan.merge(plan_uninstall_boot())
+    if args.install_boot and any("swapoff" in e for e in plan.errors):
+        plan.errors.append(t("Alternativa segura: repita o mesmo comando com --no-apply e reinicie; "
+                             "no boot o ZRAM esta quase vazio.",
+                             "Safe alternative: run the same command with --no-apply and reboot; "
+                             "at boot ZRAM is nearly empty."))
     return plan
 
 
@@ -1540,7 +1663,12 @@ def menu(parser, base_args, root):
         elif choice == "8":
             a.uninstall_boot = True
         console.print()
-        execute(a, root, show=False)
+        code = execute(a, root, show=False)
+        if choice == "7" and code and Prompt.ask(t("Instalar só o hook, valendo no próximo boot? [s/N]",
+                                                  "Install only the hook, for the next boot? [y/N]"),
+                                                default="n", show_default=False).lower() in ("s", "sim", "y", "yes"):
+            a.no_apply = True
+            execute(a, root, show=False)
         Prompt.ask(t("\nEnter para voltar ao menu", "\nPress Enter to return to the menu"), default="", show_default=False)
 
 

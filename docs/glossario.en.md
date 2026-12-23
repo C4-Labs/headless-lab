@@ -96,6 +96,15 @@ relevant to Headless Lab:
 - runs scripts in `/data/adb/service.d/` (after boot completes);
 - has modules for system mods.
 
+## KernelSU
+
+Kernel-based root solution: the root code runs inside the kernel (built into a custom kernel
+or loaded as a module), and the **KernelSU Manager** app grants root app by app, in its
+Superuser tab. For Headless Lab it is equivalent to Magisk: the tools only need `su`, and
+`hl-env` recognizes KernelSU. Common boot scripts live in `/data/adb/service.d/`, the same
+folder Magisk uses. Confirmed on a Redmi Note 12 running MIUI 14; see
+[Devices](dispositivos.md).
+
 ## mknod
 
 Unix command that creates a "device node" — a special file in `/dev` that the
@@ -140,7 +149,7 @@ RAM this user is consuming". Unit: KB.
 
 ## su -c
 
-`su` (Magisk) syntax to run a command as root:
+`su` (Magisk, KernelSU) syntax to run a command as root:
 
 ```bash
 su -c 'id -u'   # prints 0

@@ -16,8 +16,8 @@ body:
   - type: input
     id: android
     attributes:
-      label: Versão do Android e do Magisk
-      placeholder: Android 13 Go, Magisk 27
+      label: Versão do Android e do root (Magisk, KernelSU...)
+      placeholder: Android 13 Go, Magisk 27 ou MIUI 14, KernelSU
     validations:
       required: true
   - type: dropdown

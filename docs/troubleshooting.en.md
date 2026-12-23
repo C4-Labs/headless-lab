@@ -24,7 +24,7 @@ and how to fix — with copy-paste commands.
 
 ## No root
 
-**Symptom:** every tool says "no root" or asks you to open Magisk.
+**Symptom:** every tool says "no root" or asks you to open your root app (Magisk, KernelSU...).
 
 **Confirm:**
 
@@ -33,15 +33,21 @@ su -c id
 # if it asks for permission on screen and you denied, it fails
 ```
 
-**Most likely cause:** Magisk hasn't granted access to Termux.
+**Most likely cause:** your root app (Magisk or KernelSU) hasn't granted access to Termux.
 
-**Fix:**
+**Fix on Magisk:**
 
 1. Open the Magisk app → **Superuser** tab.
 2. Find **Termux** in the list.
 3. Tap the key icon and set to **Allow**.
 4. (optional) Tap the settings next to Termux and set **request timeout: 10 minutes** or **forever** — so `cron` doesn't hang.
 5. Test again: `su -c id` should print `uid=0(root)`.
+
+**Fix on KernelSU:**
+
+1. Open **KernelSU Manager** → **Superuser** tab.
+2. Enable **Termux** in the list.
+3. Test again: `su -c id` should print `uid=0(root)`.
 
 **If Magisk doesn't show up in the app:**
 
@@ -123,7 +129,7 @@ cat /sys/block/zram0/disksize   # 0 = not configured
 | Cause | Symptom | Fix |
 |---|---|---|
 | ZRAM not supported by kernel | `cat /proc/crypto` doesn't list lz4 | See supported algorithms: `cat /sys/block/zram0/comp_algorithm` |
-| `mkswap` failed | `createswap` log | Run with `--verbose` if available, or switch algorithm (`--algo lzo`) |
+| `mkswap` failed | `createswap` log | Run with `--verbose` if available, or switch algorithm (`--zram-algo lzo`) |
 | `swapon` denied (root) | "Operation not permitted" | Confirm you're root: `id -u` should be 0 |
 | Another swap device already active | `/proc/swaps` shows another entry | `createswap --clear all` first |
 | Not enough free RAM for `swapoff` | `createswap --clear` aborts | Free up RAM (close apps), try again |
@@ -142,8 +148,10 @@ cat /sys/block/zram0/disksize   # 0 = not configured
 cat /data/local/tmp/createswap-boot.log
 
 # force a manual re-execution of the hook
-su -c 'sh /data/adb/post-fs-data.d/createswap.sh'
+su -c 'sh /data/adb/service.d/99-createswap.sh'
 ```
+
+If the log says the system is not ready or files are missing, Termux was still locked when the hook ran: with Android's encryption, Termux's data only opens after the first unlock. The current hook waits up to 10 minutes for that; unlock the device and check `cat /proc/swaps` again a few minutes later. If your hook comes from an old version, update the repository and run `createswap --install-boot` again.
 
 ---
 
@@ -161,7 +169,7 @@ adb shell
 # disable the createswap hook
 touch /data/local/tmp/createswap.disable
 # OR remove the hook file
-rm /data/adb/post-fs-data.d/createswap.sh
+rm /data/adb/service.d/99-createswap.sh
 ```
 
 Reboot. If the bootloop was caused by the hook, it should boot normally.
@@ -173,6 +181,8 @@ Reboot. If the bootloop was caused by the hook, it should boot normally.
 3. Try reboot. If it persists:
 4. "Reboot to bootloader" → fastboot → reflash stock `boot.img` (without Magisk).
 5. Reinstall Magisk via patch of the boot.img.
+
+On **KernelSU** the path is the same: reflash the original `boot.img` (or kernel), without KernelSU, and install it again afterwards.
 
 **If the bootloop started after `appctl --profile minimo`:**
 

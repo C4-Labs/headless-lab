@@ -96,6 +96,15 @@ daemon. Características relevantes para o Headless Lab:
 - roda scripts em `/data/adb/service.d/` (depois do boot completo);
 - tem módulos para mods do sistema.
 
+## KernelSU
+
+Solução de root baseada no **kernel**: o código de root roda dentro do kernel (embutido em
+um kernel customizado ou carregado como módulo), e o app **KernelSU Manager** concede root
+app a app, na aba Superusuário. Para o Headless Lab é equivalente ao Magisk: as ferramentas
+só precisam de `su`, e o `hl-env` reconhece o KernelSU. Os scripts de boot comuns ficam em
+`/data/adb/service.d/`, a mesma pasta do Magisk. Confirmado num Redmi Note 12 com MIUI 14;
+veja [Aparelhos](dispositivos.md).
+
 ## mknod
 
 Comando Unix que cria um "nó de dispositivo" (device node) — um arquivo
@@ -140,7 +149,7 @@ para mostrar "quanto da RAM este usuário está consumindo". Unidade: KB.
 
 ## su -c
 
-Sintaxe de `su` (Magisk) para rodar um comando como root:
+Sintaxe de `su` (Magisk, KernelSU) para rodar um comando como root:
 
 ```bash
 su -c 'id -u'   # imprime 0

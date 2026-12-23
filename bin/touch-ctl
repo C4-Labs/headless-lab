@@ -580,10 +580,17 @@ def daemon_main(path, mode, until, ready_fd):
         if flt is None: return []
         return [(*pct(x, y), b) for x, y, b in flt.contacts() if x is not None and y is not None]
     while not stop["v"]:
-        r, _, _ = select.select([fd] + keys, [], [], 0.25)
+        r, _, _ = select.select([fd] + keys, [], [], 1.0)
         for f in r:
             try: data = os.read(f, EVSZ * 64)
-            except (BlockingIOError, OSError): continue
+            except BlockingIOError: continue
+            except OSError:
+                if f in keys:
+                    keys.remove(f)   # teclado/dispositivo sumiu (ex.: uinput destruído): sem isto o select() volta na hora e gasta CPU
+                    try: os.close(f)
+                    except OSError: pass
+                    continue
+                print(t("touch real sumiu -> saindo", "real touch device gone -> exiting"), flush=True); stop["v"] = True; break
             if f in keys:
                 for i in range(0, len(data) - EVSZ + 1, EVSZ):
                     _, _, tc, c, v = struct.unpack(EVFMT, data[i:i + EVSZ])
@@ -603,7 +610,7 @@ def daemon_main(path, mode, until, ready_fd):
         if os.path.exists(KILL_FILE): print(t("kill-switch presente -> saindo", "kill-switch present -> exiting"), flush=True); break
         if until and tc >= until: print(t("tempo do teste acabou -> religando", "test time is up -> turning back on"), flush=True); break
         fresh = os.path.exists(LIVE_FLAG) and tc - os.path.getmtime(LIVE_FLAG) < 3
-        if tc - lastw >= (0.2 if fresh else 2.0):
+        if tc - lastw >= (0.2 if fresh else 5.0):
             st["contacts"] = raw_contacts(); st["last"] = tc
             try: jsave(STATS_FILE, st)
             except OSError: pass

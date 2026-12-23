@@ -20,10 +20,10 @@ If you don't have root, Headless Lab won't help you.
 
 ## Does it work on any Android?
 
-**Probably**, if it's Android 10+ with Magisk root. But:
+**Probably**, if it's Android 10+ with Magisk or KernelSU root. It has been validated on a Galaxy A03 Core (Android 13 Go, Magisk) and on a Redmi Note 12 (MIUI 14, Android 13, KernelSU); see [Devices](dispositivos.md). But:
 
 - the **`appctl` app catalog** is specific to Samsung/Google Go — on other
-  brands, most listed packages won't exist;
+  brands (Xiaomi's MIUI is not cataloged yet), most listed packages won't exist;
 - the **touchscreen name** (`touchpanel`) may differ — use `--name` or
   `TOUCH_NAME`;
 - **Android 14+** may have changes to `pm disable-user` for some critical
@@ -67,7 +67,7 @@ Even so: **back up** your data before testing.
 ```bash
 cd ~/headless-lab && ./install.sh --uninstall     # remove symlinks
 createswap --clear all                             # remove swap/ZRAM
-createswap --uninstall-boot                        # remove Magisk hook
+createswap --uninstall-boot                        # remove the boot hook
 rm -rf ~/.appctl                                    # remove snapshots
 rm -f /data/local/tmp/touch-ctl.state
 rm -f /data/local/tmp/createswap*.disable /data/local/tmp/createswap-boot.log
@@ -101,24 +101,36 @@ compressed pages and CPU compressing/decompressing.
 Test with both:
 
 ```bash
-createswap --setup-zram 1G --algo lz4
+createswap --setup-zram 1G --zram-algo lz4
 createswap --status
 # then
 createswap --clear zram
-createswap --setup-zram 1G --algo zstd
+createswap --setup-zram 1G --zram-algo zstd
 createswap --status
 # compare "Data → compressed" and "RAM consumed"
 ```
 
-## Can Magisk deny root to the tools?
+## Does it work with KernelSU? And on Xiaomi (MIUI)?
 
-**Yes** — the first time each one calls `su`, Magisk asks for permission on
+**Yes.** The tools only need `su`, and KernelSU provides it. It was confirmed on a **Redmi Note 12 running MIUI 14 (Android 13) with KernelSU**: the test suite passed 140/140 on the device and the tools ran on it. Grant Termux in **KernelSU Manager → Superuser** and test with `su -c id`.
+
+The `createswap` boot hook was confirmed on a real reboot. Caveat: the `appctl` catalog does not know MIUI apps yet. Details in [Devices](dispositivos.md).
+
+## Swap did not come back after a reboot. Now what?
+
+Read the hook log: `su -c 'tail -20 /data/local/tmp/createswap-boot.log'`. If it says the system is not ready or files are missing, Termux was still locked when the hook ran: with Android's encryption, Termux's data only opens after the first unlock. The current hook waits up to 10 minutes for that. Update the repository, run `createswap --install-boot` again and check with `cat /proc/swaps`.
+
+## Can the root app (Magisk or KernelSU) deny root to the tools?
+
+**Yes.** On **Magisk**, the first time each tool calls `su`, it asks for permission on
 screen. If you're not looking (or if cron runs and the screen is off), it can
 hang.
 
-Solution: in **Magisk → Superuser → Termux → config**, set the timeout to
+Solution on Magisk: in **Magisk → Superuser → Termux → config**, set the timeout to
 **10 minutes** or **forever**, and mark **Allow** (not Ask). From then on, all
 tools work without prompts.
+
+On **KernelSU**, grant Termux beforehand in **KernelSU Manager → Superuser**; without that, `su -c id` fails and the tools say "no root".
 
 ## Is `appctl --profile minimo` safe?
 
@@ -145,7 +157,7 @@ Issues and PRs are welcome. Before opening a PR:
 For new devices: a report "works on X model, Android Y, root Z" with the
 packages from `appctl --list` (anonymized) is already a valuable contribution.
 
-## Is the project affiliated with Samsung/Google/Magisk/Termux?
+## Is the project affiliated with Samsung/Xiaomi/Google/Magisk/KernelSU/Termux?
 
 **No.** Headless Lab is independent. Trademarks belong to their owners. The
 author is not affiliated with any of them.

@@ -27,12 +27,12 @@ patterns.
 All tools try, in this order:
 
 1. run directly if already root (`id -u == 0`);
-2. `su -c` (Magisk);
+2. `su -c` (Magisk, KernelSU or APatch);
 3. `sudo`.
 
 You **do not** need to type `sudo`. If all fail, the tool prints the exact
 reason of each attempt (e.g. `su: denied; sudo: not found`) and what to do
-(`Open Magisk > Superuser and grant access to Termux`).
+(for example, `Open KernelSU Manager > Superuser and grant Termux`; the hint changes with the detected root).
 
 ### `--dry-run` / `-n`
 

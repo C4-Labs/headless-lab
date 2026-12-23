@@ -1,7 +1,7 @@
 # createswap
 
 Gerenciador de **ZRAM** + **swapfile** com painel de status, simulação
-(`--dry-run`), rollback automático e hook de boot seguro (Magisk).
+(`--dry-run`), rollback automático e hook de boot seguro (Magisk e KernelSU).
 
 !!! info "Requer root"
     Lê `/proc/swaps`, `/sys/block/zram*`, grava em `/data/swapfile` e configura
@@ -32,7 +32,7 @@ createswap --setup-zram 1G --setup-swap 2G --install-boot   # aplica e repete no
 createswap --clear              # remove o swapfile
 createswap --clear zram         # remove só o ZRAM
 createswap --clear all          # remove tudo
-createswap --uninstall-boot     # remove o hook de boot do Magisk
+createswap --uninstall-boot     # remove o hook de boot
 ```
 
 ## O painel (`--status`)
@@ -85,7 +85,7 @@ createswap --uninstall-boot     # remove o hook de boot do Magisk
 | **swappiness** | Quanto o kernel prefere swap vs. descartar cache (padrão 60) |
 | **Swapfile máx.** | Limite de tamanho do swapfile — **40% do espaço livre em `/data`** |
 | **Pressão memória** | `psi mem avg10` — quão estressada está a memória nos últimos 10 s |
-| **Boot hook** | Se o serviço Magisk que reaplica o swap no boot está instalado |
+| **Boot hook** | Se o hook de boot (`service.d`, Magisk ou KernelSU) que reaplica o swap está instalado |
 
 ## Flags detalhadas
 
@@ -97,7 +97,7 @@ Cria e ativa o dispositivo ZRAM. `<tamanho>` aceita `%` (porcentagem da RAM),
 ```bash
 createswap --setup-zram 50%       # metade da RAM (recomendado para 2 GB)
 createswap --setup-zram 1G        # 1 GB fixo
-createswap --setup-zram 1G --algo zstd   # usa zstd em vez de lz4
+createswap --setup-zram 1G --zram-algo zstd   # usa zstd em vez de lz4
 ```
 
 Sempre usa **prioridade 100** — primeiro na fila de swap.
@@ -114,11 +114,20 @@ createswap --setup-swap 2G -n     # simula
 
 Sempre usa **prioridade 10** — só entra em ação quando o ZRAM enche.
 
+### `--swappiness <N>`
+
+Ajusta o `vm.swappiness` (0 a 100; o recomendado é 60). Acima de 80, o `createswap` avisa
+que o valor é agressivo.
+
+```bash
+createswap --swappiness 60 -n     # simula
+```
+
 ### `--install-boot`
 
-Instala um hook de boot Magisk (`/data/adb/post-fs-data.d/createswap.sh`) que
-reaplica ZRAM + swapfile a cada boot. **Idempotente** — se já está instalado,
-apenas atualiza a config.
+Instala o hook de boot (`/data/adb/service.d/99-createswap.sh`, pasta de scripts do Magisk
+e do KernelSU) que reaplica ZRAM + swapfile (e o swappiness, se você o passou) a cada boot.
+**Idempotente** — se já está instalado, apenas atualiza a config.
 
 ### `--clear [alvo]`
 
@@ -129,15 +138,33 @@ Antes de qualquer `swapoff`, o `createswap` confere se há RAM livre suficiente
 para receber as páginas que estavam no swap. Se não houver, **aborta com aviso**
 em vez de OOM-kill o aparelho.
 
-## Hook de boot (Magisk)
+### `--no-apply`
+
+Junto com `--install-boot`, instala só o hook, sem mexer no swap agora: os ajustes valem no
+próximo boot. Útil quando a trava anti-OOM bloqueia o `swapoff` do ZRAM em uso.
+
+```bash
+createswap --setup-zram 100% --zram-algo lz4 --setup-swap 4G --install-boot --no-apply
+```
+
+## Hook de boot (Magisk e KernelSU)
 
 Comportamento **anti-bootloop**:
 
-1. espera o sistema subir (`while ! getprop sys.boot_completed`);
-2. lê a config salva em `/data/local/tmp/createswap.cfg`;
-3. aplica ZRAM + swapfile na ordem correta;
-4. registra erros em `/data/local/tmp/createswap-boot.log`;
-5. **sempre termina com `exit 0`** — nunca derruba o boot.
+1. roda em segundo plano e espera 20 s; se `/data/local/tmp/createswap.disable` existir, sai sem fazer nada;
+2. espera o sistema subir (`sys.boot_completed=1`, até 2 min);
+3. espera o Python e o script do Termux ficarem acessíveis (até 10 min), porque os dados do
+   Termux só abrem depois do primeiro desbloqueio do aparelho;
+4. aplica ZRAM + swapfile na ordem correta, com as flags que você passou no `--install-boot`;
+5. registra tudo em `/data/local/tmp/createswap-boot.log`;
+6. **sempre termina com `exit 0`** — nunca derruba o boot.
+
+!!! info "KernelSU (Redmi Note 12, MIUI 14)"
+    O hook fica na mesma pasta do Magisk (`/data/adb/service.d/`), que o KernelSU também
+    executa no boot. No primeiro teste ele rodou, mas o Termux ainda estava bloqueado e o log
+    registrou "sistema não pronto ou arquivos ausentes"; o passo 3 foi acrescentado por isso.
+    Falta confirmar num reinício real. Para conferir:
+    `su -c 'tail -20 /data/local/tmp/createswap-boot.log'` e `cat /proc/swaps`.
 
 ### Como desligar
 
@@ -146,7 +173,7 @@ Três caminhos, do mais elegante ao mais bruto:
 ```bash
 createswap --uninstall-boot                              # remove o hook
 touch /data/local/tmp/createswap.disable                 # flag: hook pula
-rm /data/adb/post-fs-data.d/createswap.sh                # remoção manual
+rm /data/adb/service.d/99-createswap.sh                      # remoção manual
 ```
 
 A flag `createswap.disable` é útil para diagnosticar: o hook continua instalado
