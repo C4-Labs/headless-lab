@@ -81,12 +81,13 @@ O `appctl` recusa desativar:
 | `com.android.settings` | Sem Configurações você não consegue reativar nada pela GUI |
 | `com.topjohnwu.magisk` | Sem Magisk você perde root e as ferramentas param de funcionar |
 | `com.termux` | Sem Termux você perde acesso shell |
-| provedores de teclado (`com.android.inputmethod.*`) | Sem teclado, qualquer GUI fica inacessível |
-| launcher ativo | Sem launcher, sem tela inicial |
-| Contact/Phone/Dialer (em modo não-headless) | Função básica de telefone |
+| `android`, telefonia, Bluetooth, instalador, permissões, WebView, pilha de rede | Partes básicas do sistema |
+| Google Play Services e Services Framework | Apps e notificações dependem deles |
+| `com.android.providers.*`, sobreposições e Knox | Dados e configuração do sistema |
 
-Mesmo um perfil que tente mexer nesses é **abortado antes de aplicar**, com a
-lista do que foi bloqueado.
+Um plano que tente desativar um deles é recusado, assim como o que deixaria o
+aparelho sem nenhum teclado ativo. Launcher e SystemUI podem ser desativados,
+mas pedem confirmação extra.
 
 ## Root: como é concedido
 

@@ -81,12 +81,13 @@ device stays on your device.
 | `com.android.settings` | Without Settings you can't re-enable anything via GUI |
 | `com.topjohnwu.magisk` | Without Magisk you lose root and the tools stop working |
 | `com.termux` | Without Termux you lose shell access |
-| keyboard providers (`com.android.inputmethod.*`) | Without keyboard, any GUI is unreachable |
-| active launcher | Without launcher, no home screen |
-| Contact/Phone/Dialer (in non-headless mode) | Basic phone function |
+| `android`, telephony, Bluetooth, installer, permissions, WebView, network stack | Core parts of the system |
+| Google Play Services and Services Framework | Apps and notifications depend on them |
+| `com.android.providers.*`, overlays and Knox | System data and configuration |
 
-Even a profile that tries to touch these is **aborted before applying**, with
-the list of what was blocked.
+A plan that tries to disable one of them is refused, and so is one that would
+leave the device without any active keyboard. Launcher and SystemUI can be
+disabled, but ask for extra confirmation.
 
 ## Root: how it's granted
 

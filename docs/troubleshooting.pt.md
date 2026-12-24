@@ -192,7 +192,7 @@ está esperando SSH porque não tem mais interface. Conecte por SSH/ADB e rode:
 ```bash
 appctl --profile ui    # reativa SystemUI, launcher, teclado
 # ou
-appctl --repair --all
+appctl --repair
 ```
 
 ---
@@ -214,7 +214,7 @@ appctl --repair
 **Corrigir:**
 
 ```bash
-appctl --repair --all
+appctl --repair
 # ou, se só SystemUI:
 pm enable com.android.systemui
 am force-stop com.android.systemui

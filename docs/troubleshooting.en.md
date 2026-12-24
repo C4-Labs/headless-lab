@@ -193,7 +193,7 @@ SSH/ADB and run:
 ```bash
 appctl --profile ui    # re-enables SystemUI, launcher, keyboard
 # or
-appctl --repair --all
+appctl --repair
 ```
 
 ---
@@ -215,7 +215,7 @@ appctl --repair
 **Fix:**
 
 ```bash
-appctl --repair --all
+appctl --repair
 # or, just SystemUI:
 pm enable com.android.systemui
 am force-stop com.android.systemui

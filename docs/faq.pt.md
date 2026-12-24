@@ -136,7 +136,7 @@ No **KernelSU**, libere o Termux de antemão em **KernelSU Manager → Superusu�
 **É reversível**, mas vai deixar o aparelho sem interface visual. Só use se:
 
 - você tem **SSH funcionando** (ou ADB);
-- você sabe que vai rodar `appctl --profile ui` ou `appctl --repair --all`
+- você sabe que vai rodar `appctl --profile ui` ou `appctl --repair`
   para voltar.
 
 Sem SSH/ADB, depois de `minimo` você fica sem como acessar o aparelho pela

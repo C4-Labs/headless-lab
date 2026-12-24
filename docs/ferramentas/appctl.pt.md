@@ -35,7 +35,7 @@ A interface tem **5 abas**, trocadas com `TAB`:
 
 | Aba | O quê |
 |---|---|
-| **1 Apps** | Lista de apps por categoria (Facebook, Google, Samsung, Unisoc, sistema), marcados com `→` e aplicados com `-` |
+| **1 Apps** | Lista de apps por categoria (Facebook, Google, Samsung, terceiros, interface, teclado, sistema e as do catálogo ampliado), marcados com `→` e aplicados com `-` |
 | **2 Perfis** | Aplica um perfil de uma vez (`servidor`, `servidor-seguro`, `minimo`, etc.) |
 | **3 Reparar** | Diagnóstico e correção de SystemUI, launcher, teclado, barra de navegação, wallpaper |
 | **4 Backups** | Lista de snapshots em `~/.appctl/snapshots` e botão de restaurar |
@@ -62,10 +62,10 @@ A interface tem **5 abas**, trocadas com `TAB`:
 
 | Perfil | O quê faz | Quando usar |
 |---|---|---|
-| `servidor` | Debloat leve, mantém SystemUI | Servidor com acesso ocasional pela tela |
+| `servidor` | **Perigoso:** todas as categorias de apps, **inclusive launcher e teclado** (menos a SystemUI). É o antigo *ultra-debloat* | Só se você sabe o que faz. Sem outro teclado ativo, o plano é recusado |
 | `servidor-seguro` | :material-star:{ .mdx-heart } **recomendado** — debloat + perfil conservador | Uso geral como servidor SSH |
 | `minimo` | Headless puro: debloat + **SystemUI desligada** | Aparelho 100% remoto, acesso só por SSH |
-| `leve` | Só desativa apps pesados (Chrome, Maps, YouTube...) | Dia a dia com interface |
+| `leve` | Só a lista do antigo `desativar-apps` (Facebook e alguns apps Samsung) | Dia a dia com interface |
 | `restaurar-leve` | Desfaz o `leve` | Voltar ao normal |
 | `restaurar-interface` | Volta SystemUI, launcher, wallpaper, teclado | Recuperar de um `minimo` |
 | `restaurar-tudo` | Reativa tudo que foi desativado por perfis | Reset completo |
@@ -81,18 +81,17 @@ appctl --profile ui                   # atalho para restaurar-interface
 
 ### Pacotes bloqueados
 
-O `appctl` **recusa** desativar pacotes críticos:
+O `appctl` **nunca desativa** pacotes críticos, entre eles:
 
-- `com.android.settings` (Configurações)
-- `com.topjohnwu.magisk` (Magisk)
-- `com.termux` (Termux)
-- provedores de teclado (`com.android.inputmethod.*`)
-- provedores de launcher ativos
-- Contact/Phone/Dialer em modo não-headless
+- o framework (`android`), Configurações, shell, telefonia e Bluetooth;
+- Termux (`com.termux*`) e Magisk;
+- instalador de pacotes, controle de permissões, WebView e pilha de rede;
+- Google Play Services e Services Framework;
+- provedores de dados (`com.android.providers.*`), sobreposições e Knox.
 
-Se um perfil tentar mexer nesses, a operação é abortada com a lista do que foi
-bloqueado. Você também não consegue aplicar um plano que deixe o aparelho **sem
-teclado** — proteção para que AnyDesk/ADB continuem funcionando.
+Um plano que tente desativar um deles é recusado. Também é recusado o plano que
+deixaria o aparelho **sem nenhum teclado ativo**. Launcher e SystemUI **podem**
+ser desativados, mas são marcados como **perigo** e pedem confirmação extra.
 
 !!! note "Acesso root e erros"
     O `appctl` testa o root uma vez (`id -u`) e roda cada ação **uma só vez**. Se o
@@ -117,22 +116,23 @@ Cada item recebe um dos estados: `✔ ok`, `⚠ corrigível`, `✖ quebrado`. O
 
 ```bash
 appctl --repair           # diagnóstico + correção interativa
-appctl --repair --all     # corrige tudo que estiver marcado
+appctl --repair -y        # corrige sem perguntar
 ```
 
 ## Backups e restauração
 
-Antes de cada lote de mudanças (perfis, `--disable`, `--repair`), o `appctl`
-grava um snapshot em `~/.appctl/snapshots/<timestamp>.json` com:
+Antes de cada lote de mudanças (perfis, `--disable`, `--enable`, `--repair`), o
+`appctl` grava um backup em `~/.appctl/snapshots/<data-hora>.json` com:
 
-- lista de pacotes e estado anterior (`enabled` / `disabled`);
-- versão do `pm` e do Android;
-- comando que gerou o snapshot.
+- a lista dos pacotes que estavam desativados;
+- o rótulo do lote e as mudanças que ele fez.
+
+São mantidos os 40 mais recentes.
 
 ```bash
+appctl --backups             # lista os backups
 appctl --restore last        # desfaz o último lote
-appctl --restore list        # lista snapshots disponíveis
-appctl --restore <id>        # restaura um snapshot específico
+appctl --restore <id>        # volta ao estado de um backup específico
 ```
 
 ## `--disable` por nome
@@ -143,7 +143,7 @@ appctl --disable maps -n            # mostra o que mudaria (não aplica)
 appctl --disable "google.android"   # múltiplos matches: aborta e lista
 ```
 
-Se o trecho combiver com mais de um pacote, o `appctl` lista as opções e pede
+Se o trecho combinar com mais de um pacote, o `appctl` lista as opções e pede
 para refinar. Pacotes bloqueados são recusados mesmo com match exato.
 
 ## Catálogo ampliado
@@ -172,34 +172,30 @@ appctl --list --all --json > ~/apps.json     # catálogo + estado, para anexar a
 
 ## Estado dos apps (`--list`)
 
-Imprime o catálogo completo em formato tabela:
+Mostra o catálogo em tabela, com o estado de cada pacote instalado:
 
-```text
-[+] Facebook  0/2 desativados
-[-] Google  3/8 desativados  2 marcados
-  ● com.android.chrome                              seguro
-  ○ →OFF com.android.vending                       cuidado
-  ● com.google.android.apps.docs                    seguro
-  ○ →OFF com.google.android.apps.maps               seguro
+```bash
+appctl --list                      # só o que está no catálogo
+appctl --list --all                # inclui pacotes fora do catálogo
+appctl --list --filter google      # filtra por nome ou descrição
+appctl --list --json               # saída para scripts
 ```
 
-Símbolos: `●` ativo, `○` desativado, `→OFF` marcado para desativar, `-` risco
-marcado como cuidado, `+` risco seguro.
+Símbolos: `●` ativo, `○` desativado. A coluna de risco diz `seguro`, `cuidado`,
+`PERIGO` ou `bloqueado`.
 
 ## Arquivos e diretórios
 
 | Caminho | O quê |
 |---|---|
-| `~/.appctl/snapshots/*.json` | Backups automáticos |
-| `~/.appctl/catalog.json` | Catálogo de apps reconhecidos (Samsung/Google Go) |
-| `~/.appctl/state.json` | Estado atual (cache) |
+| `~/.appctl/snapshots/*.json` | Backups automáticos (a pasta muda com `APPCTL_HOME`) |
 
 ## Segurança
 
 - **Nunca desinstala** — só `pm disable-user` (reversível com `pm enable`).
 - **Mostra o plano antes de aplicar** e pede confirmação; confirmação extra para
-  itens marcados como "cuidado" (Play Store, Play Services, etc.).
-- **Recusa planos perigosos** — sem teclado, sem launcher, com pacotes bloqueados.
+  itens marcados como "perigo" (launcher, SystemUI, teclado).
+- **Recusa** planos que deixariam o aparelho sem teclado ou que desativariam pacotes bloqueados.
 - **Backups sempre** antes de aplicar.
 
 ## Veja também

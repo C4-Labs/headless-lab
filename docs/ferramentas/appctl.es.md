@@ -35,7 +35,7 @@ La interfaz tiene **5 pestañas**, que se cambian con `TAB`:
 
 | Pestaña | Qué contiene |
 |---|---|
-| **1 Apps** | Lista de apps por categoría (Facebook, Google, Samsung, Unisoc, sistema), marcadas con `→` y aplicadas con `-` |
+| **1 Apps** | Lista de apps por categoría (Facebook, Google, Samsung, terceros, interfaz, teclado, sistema y las del catálogo ampliado), marcadas con `→` y aplicadas con `-` |
 | **2 Perfiles** | Aplica un perfil completo de una vez (`servidor`, `servidor-seguro`, `minimo`, etc.) |
 | **3 Reparar** | Diagnostica y corrige SystemUI, launcher, teclado, barra de navegación, fondo de pantalla |
 | **4 Copias** | Lista las instantáneas en `~/.appctl/snapshots` y el botón de restaurar |
@@ -62,10 +62,10 @@ La interfaz tiene **5 pestañas**, que se cambian con `TAB`:
 
 | Perfil | Qué hace | Cuándo usarlo |
 |---|---|---|
-| `servidor` | Limpieza ligera, mantiene SystemUI | Servidor con acceso ocasional a la pantalla |
+| `servidor` | **Peligroso:** todas las categorías de apps, **incluidos el launcher y el teclado** (excepto SystemUI). Es el antiguo *ultra-debloat* | Solo si sabes lo que haces. Sin otro teclado activo, el plan se rechaza |
 | `servidor-seguro` | :material-star:{ .mdx-heart } **recomendado** — limpieza + perfil conservador | Uso general como servidor SSH |
 | `minimo` | Headless puro: limpieza + **SystemUI desactivado** | Dispositivo 100% remoto, solo SSH |
-| `leve` | Solo apps pesadas (Chrome, Maps, YouTube...) | Uso diario con interfaz |
+| `leve` | Solo la lista antigua `desativar-apps` (Facebook y algunas apps Samsung) | Uso diario con interfaz |
 | `restaurar-leve` | Deshace `leve` | Volver a la normalidad |
 | `restaurar-interface` | Restaura SystemUI, launcher, fondo de pantalla, teclado | Recuperarse de `minimo` |
 | `restaurar-tudo` | Vuelve a activar todo lo desactivado por los perfiles | Reinicio completo |
@@ -81,24 +81,24 @@ appctl --profile ui                   # atajo para restaurar-interface
 
 ### Paquetes bloqueados
 
-`appctl` **se niega** a desactivar paquetes críticos:
+`appctl` **nunca desactiva** paquetes críticos, entre ellos:
 
-- `com.android.settings` (Ajustes)
-- `com.topjohnwu.magisk` (Magisk)
-- `com.termux` (Termux)
-- proveedores de teclado (`com.android.inputmethod.*`)
-- proveedores del launcher activo
-- Contactos/Teléfono/Marcador en modo no headless
+- el framework (`android`), Ajustes, shell, telefonía y Bluetooth;
+- Termux (`com.termux*`) y Magisk;
+- el instalador de paquetes, el control de permisos, WebView y la pila de red;
+- Google Play Services y Services Framework;
+- proveedores de datos (`com.android.providers.*`), superposiciones y Knox.
 
-Si un perfil intenta tocar estos paquetes, la operación se cancela y se muestra la lista
-de lo bloqueado. Tampoco puedes aplicar un plan que deje el dispositivo **sin
-teclado**: es una protección para que AnyDesk/ADB sigan funcionando.
+Un plan que intente desactivar alguno se rechaza. También se rechaza el plan que
+dejaría el equipo **sin ningún teclado activo**. El launcher y SystemUI **sí** se
+pueden desactivar, pero están marcados como **peligro** y piden confirmación
+extra.
 
 !!! note "Acceso root y errores"
-    `appctl` comprueba root una vez (`id -u`) y ejecuta cada acción **solo una vez**. Si el
-    script falla o se interrumpe, el mensaje dice "Failed as root" (no "No root").
-    Reiniciar SystemUI usa `pidof`/`kill`, nunca `pkill -f`, que antes terminaba su
-    propio comando (`su: code -15`).
+    `appctl` comprueba el root una vez (`id -u`) y ejecuta cada acción **una sola
+    vez**. Si el script falla o es terminado, el mensaje dice que falló como root
+    (y no que no hay root). Para reiniciar SystemUI usa `pidof`/`kill`, nunca
+    `pkill -f`, que mataba su propio comando (`su: código -15`).
 
 ## Reparar (`--repair`)
 
@@ -117,22 +117,23 @@ sin reiniciar el equipo).
 
 ```bash
 appctl --repair           # diagnóstico interactivo + corrección
-appctl --repair --all     # corrige todo lo marcado
+appctl --repair -y        # corrige sin preguntar
 ```
 
 ## Copias de seguridad y restauración
 
-Antes de cada lote de cambios (perfiles, `--disable`, `--repair`), `appctl`
-guarda una instantánea en `~/.appctl/snapshots/<timestamp>.json` que contiene:
+Antes de cada lote de cambios (perfiles, `--disable`, `--enable`, `--repair`),
+`appctl` guarda una copia en `~/.appctl/snapshots/<fecha-hora>.json` con:
 
-- lista de paquetes y estado anterior (`enabled` / `disabled`);
-- versión de `pm` y de Android;
-- comando que generó la instantánea.
+- la lista de paquetes que estaban desactivados;
+- la etiqueta del lote y los cambios que hizo.
+
+Se conservan las 40 más recientes.
 
 ```bash
+appctl --backups             # lista las copias
 appctl --restore last        # deshace el último lote
-appctl --restore list        # lista las instantáneas disponibles
-appctl --restore <id>        # restaura una instantánea concreta
+appctl --restore <id>        # vuelve al estado de una copia concreta
 ```
 
 ## `--disable` por nombre
@@ -172,27 +173,24 @@ appctl --list --all --json > ~/apps.json     # catálogo + estado, para adjuntar
 
 ## Estado de las apps (`--list`)
 
-Imprime el catálogo completo en formato de tabla:
+Muestra el catálogo en tabla, con el estado de cada paquete instalado:
 
-```text
-[+] Facebook  0/2 disabled
-[-] Google  3/8 disabled  2 marked
-  ● com.android.chrome                              safe
-  ○ →OFF com.android.vending                       caution
-  ● com.google.android.apps.docs                    safe
-  ○ →OFF com.google.android.apps.maps               safe
+```bash
+appctl --list                      # solo lo que está en el catálogo
+appctl --list --all                # incluye paquetes fuera del catálogo
+appctl --list --filter google      # filtra por nombre o descripción
+appctl --list --json               # salida para scripts
 ```
 
-Símbolos: `●` activado, `○` desactivado, `→OFF` marcado para desactivar, `-` marcado
-como caution, `+` seguro.
+Símbolos: `●` activo, `○` desactivado. La columna de riesgo dice `seguro`,
+`cuidado`, `PERIGO` o `bloqueado` (`safe`, `caution`, `DANGER`, `blocked` con
+`--lang en`).
 
 ## Archivos y directorios
 
-| Ruta | Qué es |
+| Ruta | Qué |
 |---|---|
-| `~/.appctl/snapshots/*.json` | Copias de seguridad automáticas |
-| `~/.appctl/catalog.json` | Catálogo de apps reconocidas (Samsung/Google Go) |
-| `~/.appctl/state.json` | Estado actual (caché) |
+| `~/.appctl/snapshots/*.json` | Copias automáticas (`APPCTL_HOME` cambia la carpeta) |
 
 ## Seguridad
 

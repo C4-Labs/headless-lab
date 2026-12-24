@@ -146,7 +146,7 @@ En **KernelSU**, concede antes el permiso a Termux en **KernelSU Manager → Sup
 **Es reversible**, pero dejará el dispositivo sin interfaz visual. Úsalo solo si:
 
 - tienes **SSH funcionando** (o ADB);
-- sabes que vas a ejecutar `appctl --profile ui` o `appctl --repair --all` para revertirlo.
+- sabes que vas a ejecutar `appctl --profile ui` o `appctl --repair` para revertirlo.
 
 Sin SSH/ADB, después de `minimo` no tienes forma de acceder al dispositivo desde la pantalla
 (solo por OTG/Bluetooth con teclado físico o reiniciando en recovery).

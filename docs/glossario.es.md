@@ -198,7 +198,7 @@ Componente de Android que dibuja la barra de estado, las notificaciones, la barr
 (gestual o de 3 botones), los ajustes rápidos y el fondo de pantalla. Paquete:
 `com.android.systemui`. Si lo desactivas (con `appctl --profile minimo`), pierdes todo eso: el
 dispositivo queda solo con el fondo de pantalla y las apps. Es útil para un modo headless puro.
-Para reactivarlo usa `appctl --profile ui` o `appctl --repair --all`.
+Para reactivarlo usa `appctl --profile ui` o `appctl --repair`.
 
 ## Termux
 

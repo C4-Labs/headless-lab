@@ -35,7 +35,7 @@ The interface has **5 tabs**, switched with `TAB`:
 
 | Tab | What |
 |---|---|
-| **1 Apps** | App list by category (Facebook, Google, Samsung, Unisoc, system), marked with `→` and applied with `-` |
+| **1 Apps** | App list by category (Facebook, Google, Samsung, third-party, interface, keyboard, system and the extended catalog ones), marked with `→` and applied with `-` |
 | **2 Profiles** | Apply a whole profile at once (`servidor`, `servidor-seguro`, `minimo`, etc.) |
 | **3 Repair** | Diagnose and fix SystemUI, launcher, keyboard, navigation bar, wallpaper |
 | **4 Backups** | List snapshots in `~/.appctl/snapshots` and restore button |
@@ -62,10 +62,10 @@ The interface has **5 tabs**, switched with `TAB`:
 
 | Profile | What it does | When to use |
 |---|---|---|
-| `servidor` | Light debloat, keeps SystemUI | Server with occasional screen access |
+| `servidor` | **Dangerous:** every app category, **including launcher and keyboard** (except SystemUI). The old *ultra-debloat* | Only if you know what you are doing. Without another active keyboard the plan is refused |
 | `servidor-seguro` | :material-star:{ .mdx-heart } **recommended** — debloat + conservative profile | General SSH server use |
 | `minimo` | Pure headless: debloat + **SystemUI disabled** | 100% remote device, SSH only |
-| `leve` | Only heavy apps (Chrome, Maps, YouTube...) | Day-to-day with UI |
+| `leve` | Only the old `desativar-apps` list (Facebook and a few Samsung apps) | Day-to-day with UI |
 | `restaurar-leve` | Undo `leve` | Back to normal |
 | `restaurar-interface` | Restore SystemUI, launcher, wallpaper, keyboard | Recover from `minimo` |
 | `restaurar-tudo` | Re-enable everything disabled by profiles | Full reset |
@@ -81,18 +81,17 @@ appctl --profile ui                   # shortcut for restaurar-interface
 
 ### Blocked packages
 
-`appctl` **refuses** to disable critical packages:
+`appctl` **never disables** critical packages, among them:
 
-- `com.android.settings` (Settings)
-- `com.topjohnwu.magisk` (Magisk)
-- `com.termux` (Termux)
-- keyboard providers (`com.android.inputmethod.*`)
-- active launcher providers
-- Contact/Phone/Dialer in non-headless mode
+- the framework (`android`), Settings, shell, telephony and Bluetooth;
+- Termux (`com.termux*`) and Magisk;
+- the package installer, permission controller, WebView and network stack;
+- Google Play Services and Services Framework;
+- data providers (`com.android.providers.*`), overlays and Knox.
 
-If a profile tries to touch these, the operation is aborted with the list of
-what was blocked. You also can't apply a plan that leaves the device **without
-a keyboard** — protection so AnyDesk/ADB keep working.
+A plan that tries to disable one of them is refused. So is a plan that would
+leave the device **without any active keyboard**. Launcher and SystemUI **can**
+be disabled, but they are marked **danger** and ask for extra confirmation.
 
 !!! note "Root access and errors"
     `appctl` checks root once (`id -u`) and runs each action **only once**. If the
@@ -117,22 +116,23 @@ without rebooting).
 
 ```bash
 appctl --repair           # interactive diagnosis + fix
-appctl --repair --all     # fix everything flagged
+appctl --repair -y        # fixes without asking
 ```
 
 ## Backups and restore
 
-Before each batch of changes (profiles, `--disable`, `--repair`), `appctl`
-saves a snapshot to `~/.appctl/snapshots/<timestamp>.json` containing:
+Before each batch of changes (profiles, `--disable`, `--enable`, `--repair`),
+`appctl` writes a backup to `~/.appctl/snapshots/<date-time>.json` with:
 
-- list of packages and previous state (`enabled` / `disabled`);
-- `pm` and Android version;
-- command that generated the snapshot.
+- the list of packages that were disabled;
+- the batch label and the changes it made.
+
+The 40 most recent ones are kept.
 
 ```bash
-appctl --restore last        # undo the last batch
-appctl --restore list        # list available snapshots
-appctl --restore <id>        # restore a specific snapshot
+appctl --backups             # lists the backups
+appctl --restore last        # undoes the last batch
+appctl --restore <id>        # goes back to the state of one backup
 ```
 
 ## `--disable` by name
@@ -172,27 +172,23 @@ appctl --list --all --json > ~/apps.json     # catalog + state, to attach to a r
 
 ## App state (`--list`)
 
-Prints the full catalog in table format:
+Shows the catalog as a table, with the state of every installed package:
 
-```text
-[+] Facebook  0/2 disabled
-[-] Google  3/8 disabled  2 marked
-  ● com.android.chrome                              safe
-  ○ →OFF com.android.vending                       caution
-  ● com.google.android.apps.docs                    safe
-  ○ →OFF com.google.android.apps.maps               safe
+```bash
+appctl --list                      # only what is in the catalog
+appctl --list --all                # includes packages outside the catalog
+appctl --list --filter google      # filters by name or description
+appctl --list --json               # output for scripts
 ```
 
-Symbols: `●` enabled, `○` disabled, `→OFF` marked for disabling, `-` flagged
-as caution, `+` safe.
+Symbols: `●` active, `○` disabled. The risk column says `safe`, `caution`,
+`DANGER` or `blocked` (with `--lang en`).
 
 ## Files and directories
 
 | Path | What |
 |---|---|
-| `~/.appctl/snapshots/*.json` | Automatic backups |
-| `~/.appctl/catalog.json` | Recognized app catalog (Samsung/Google Go) |
-| `~/.appctl/state.json` | Current state (cache) |
+| `~/.appctl/snapshots/*.json` | Automatic backups (`APPCTL_HOME` changes the folder) |
 
 ## Security
 

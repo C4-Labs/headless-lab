@@ -199,7 +199,7 @@ Componente do Android que renderiza barra de status, notificações, barra de
 navegação (gestural ou 3-botão), quick settings e wallpaper. Pacote:
 `com.android.systemui`. Se você a desativar (via `appctl --profile minimo`),
 perde tudo isso — o aparelho fica só com o wallpaper e os apps. Útil para modo
-headless puro. Reativa com `appctl --profile ui` ou `appctl --repair --all`.
+headless puro. Reativa com `appctl --profile ui` ou `appctl --repair`.
 
 ## Termux
 

@@ -199,7 +199,7 @@ Android component that renders the status bar, notifications, navigation bar
 `com.android.systemui`. If you disable it (via `appctl --profile minimo`), you
 lose all of that — the device is left with just the wallpaper and apps. Useful
 for pure headless mode. Re-enable with `appctl --profile ui` or
-`appctl --repair --all`.
+`appctl --repair`.
 
 ## Termux
 

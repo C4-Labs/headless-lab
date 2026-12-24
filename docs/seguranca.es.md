@@ -80,12 +80,13 @@ dispositivo se queda en tu dispositivo.
 | `com.android.settings` | Sin Ajustes no puedes reactivar nada desde la interfaz gráfica |
 | `com.topjohnwu.magisk` | Sin Magisk pierdes root y las herramientas dejan de funcionar |
 | `com.termux` | Sin Termux pierdes el acceso a la shell |
-| proveedores de teclado (`com.android.inputmethod.*`) | Sin teclado, ninguna interfaz gráfica es accesible |
-| launcher activo | Sin launcher, no hay pantalla de inicio |
-| Contactos/Teléfono/Marcador (en modo no headless) | Función básica de teléfono |
+| `android`, telefonía, Bluetooth, instalador, permisos, WebView, pila de red | Partes básicas del sistema |
+| Google Play Services y Services Framework | Las apps y notificaciones dependen de ellos |
+| `com.android.providers.*`, superposiciones y Knox | Datos y configuración del sistema |
 
-Incluso un perfil que intente tocar estos paquetes se **aborta antes de aplicar**, con la lista
-de lo que quedó bloqueado.
+Un plan que intente desactivar alguno se rechaza, igual que el que dejaría el
+equipo sin ningún teclado activo. El launcher y SystemUI se pueden desactivar,
+pero piden confirmación extra.
 
 ## Root: cómo se concede
 

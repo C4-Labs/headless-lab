@@ -138,7 +138,7 @@ On **KernelSU**, grant Termux beforehand in **KernelSU Manager → Superuser**; 
 Only use it if:
 
 - you have **SSH working** (or ADB);
-- you know you'll run `appctl --profile ui` or `appctl --repair --all` to
+- you know you'll run `appctl --profile ui` or `appctl --repair` to
   revert.
 
 Without SSH/ADB, after `minimo` you have no way to access the device via the
