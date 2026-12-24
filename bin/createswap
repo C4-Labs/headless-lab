@@ -96,6 +96,7 @@ BOOT_HOOK = "/data/adb/service.d/99-createswap.sh"   # Magisk e KernelSU rodam e
 STRAY_HOOK = "/data/adb/ksu/service.d/99-createswap.sh"   # local antigo, o KernelSU nao executa
 BOOT_LOG = "/data/local/tmp/createswap-boot.log"
 BOOT_KILL = "/data/local/tmp/createswap.disable"
+BOOT_PENDING = "/data/adb/createswap.boot-pending"  # existe enquanto o hook roda
 
 ELEV_GUARD = "CREATESWAP_ELEVATED"
 ENV_PASS = ("PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "PREFIX", "HOME", "TMPDIR",
@@ -202,6 +203,7 @@ class Zram:
     compr: int = 0                    # bytes comprimidos
     mem_used: int = 0                 # bytes de RAM realmente usados
     swap: Optional[SwapDev] = None
+    writeback: bool = False           # zram com writeback: reset pode derrubar o kernel
 
     @property
     def active(self):
@@ -299,6 +301,22 @@ def find_swap(swaps, path):
     return None
 
 
+def has_kthread(name):
+    try:
+        pids = [p for p in os.listdir(PROC) if p.isdigit()]
+    except OSError:
+        return False
+    return any((read_text(f"{PROC}/{p}/comm") or "").strip() == name for p in pids)
+
+
+def zram_writeback(base):
+    """Writeback em uso (Samsung, "extensão de memória"...): resetar o zram0 pode travar o kernel."""
+    backing = read_text(f"{base}/backing_dev")
+    if backing is None:
+        return False
+    return backing.strip() not in ("", "none") or has_kthread("zram0_wbd")
+
+
 def read_zram(swaps):
     z = Zram()
     base = f"{SYS}/block/zram0"
@@ -327,6 +345,7 @@ def read_zram(swaps):
     except ValueError:
         pass
     z.swap = next((d for d in swaps if os.path.basename(d.name) == "zram0"), None)
+    z.writeback = zram_writeback(base)
     return z
 
 
@@ -673,8 +692,10 @@ def plan_swappiness(s, value):
         p.warnings.append(t(f"swappiness {value} é agressivo e sobrecarrega o Unisoc; recomendado: {SWAPPINESS_DEFAULT}",
                             f"swappiness {value} is aggressive and overloads the Unisoc; recommended: {SWAPPINESS_DEFAULT}"))
     if s.swappiness != value:
-        p.add(t("Ajustar vm.swappiness", "Set vm.swappiness"), f"{s.swappiness} → {value}",
-              lambda: write_text(f"{PROC}/sys/vm/swappiness", value))
+        prev = s.swappiness
+        p.add(t("Ajustar vm.swappiness", "Set vm.swappiness"), f"{prev} → {value}",
+              lambda: write_text(f"{PROC}/sys/vm/swappiness", value),
+              undo=None if prev is None else lambda: write_text(f"{PROC}/sys/vm/swappiness", prev))
     return p
 
 
@@ -700,6 +721,16 @@ def restore_zram(z_prev):
     mkswap(z_prev.dev)
     if z_prev.active:
         swapon(z_prev.dev, ZRAM_PRIO)
+
+
+def writeback_refusal(z):
+    keep = (t(f" Para manter o tamanho e só ajustar a prioridade: --setup-zram {z.disksize // MIB} (sem --zram-algo).",
+              f" To keep the size and only fix the priority: --setup-zram {z.disksize // MIB} (without --zram-algo).")
+            if z.disksize else "")
+    return t("este kernel usa ZRAM com writeback: resetar para mudar tamanho ou algoritmo pode travar e "
+             "reiniciar o aparelho, então o ZRAM fica como está." + keep,
+             "this kernel uses ZRAM with writeback: resetting it to change size or algorithm can crash and "
+             "reboot the device, so ZRAM is left as it is." + keep)
 
 
 def plan_zram(s, args):
@@ -739,6 +770,20 @@ def plan_zram(s, args):
     dev = z.dev
     need_reset = z.disksize != target or (algo is not None and algo != z.algo)
     pct = target * 100 / (s.mem_total_kb * 1024)
+    protected = z.writeback and not args.force_zram_reset
+    if protected:
+        # o kernel pode arredondar o disksize; menos de 1 MiB de diferença é o mesmo tamanho
+        resize = not z.disksize or abs(z.disksize - target) >= MIB or (algo is not None and algo != z.algo)
+        if resize:
+            msg = writeback_refusal(z)
+            if not (args.boot and z.disksize):
+                p.errors.append(msg)
+                return p
+            p.warnings.append(msg)
+        need_reset = False
+    elif z.writeback and need_reset:
+        p.warnings.append(t("--force-zram-reset: neste kernel o reset do ZRAM pode travar e reiniciar o aparelho.",
+                            "--force-zram-reset: on this kernel a ZRAM reset can crash and reboot the device."))
 
     if need_reset:
         if z.active and not check_swapoff_now(s, z.swap, p, "ZRAM"):
@@ -760,7 +805,8 @@ def plan_zram(s, args):
         p.add(t("Formatar como swap", "Format as swap"), f"mkswap {dev}", lambda: mkswap(dev))
         p.add(t("Ativar ZRAM", "Enable ZRAM"), f"swapon -p {ZRAM_PRIO} {dev}", lambda: swapon(dev, ZRAM_PRIO))
     elif not z.active:
-        p.add(t("Formatar como swap", "Format as swap"), f"mkswap {dev}", lambda: mkswap(dev))
+        if not protected:
+            p.add(t("Formatar como swap", "Format as swap"), f"mkswap {dev}", lambda: mkswap(dev))
         p.add(t("Ativar ZRAM", "Enable ZRAM"), f"swapon -p {ZRAM_PRIO} {dev}", lambda: swapon(dev, ZRAM_PRIO))
     elif z.swap.prio != ZRAM_PRIO:
         if not check_swapoff_now(s, z.swap, p, "ZRAM"):
@@ -770,8 +816,8 @@ def plan_zram(s, args):
               lambda: (swapoff_step(dev)(), swapon(dev, ZRAM_PRIO)),
               undo=lambda: (swapon(dev, ZRAM_PRIO) if not find_swap(read_swaps(), dev) else None))
     else:
-        p.notes.append(t(f"ZRAM já está com {fmt_bytes(target)}, algoritmo {z.algo}, prioridade {ZRAM_PRIO}.",
-                         f"ZRAM is already at {fmt_bytes(target)}, algorithm {z.algo}, priority {ZRAM_PRIO}."))
+        p.notes.append(t(f"ZRAM já está com {fmt_bytes(z.disksize)}, algoritmo {z.algo}, prioridade {ZRAM_PRIO}.",
+                         f"ZRAM is already at {fmt_bytes(z.disksize)}, algorithm {z.algo}, priority {ZRAM_PRIO}."))
     return p
 
 
@@ -968,7 +1014,15 @@ def plan_clear(s, args):
             p.add(t("Desativar ZRAM", "Disable ZRAM"),
                   t(f"swapoff {z.dev} (em uso: {fmt_kb(z.swap.used_kb)})", f"swapoff {z.dev} (in use: {fmt_kb(z.swap.used_kb)})"),
                   swapoff_step(z.dev))
-        if z.disksize:
+        if z.writeback and not args.force_zram_reset:
+            if z.active:
+                p.notes.append(t("Kernel com ZRAM writeback: só o swapoff, sem reset (o reset pode travar o aparelho).",
+                                 "Kernel with ZRAM writeback: swapoff only, no reset (a reset can crash the device)."))
+                p.warnings.append(t("Sem ZRAM o Android fecha apps mais cedo até o próximo boot.",
+                                    "Without ZRAM Android closes apps sooner until the next boot."))
+            else:
+                p.notes.append(t("ZRAM já está desativado.", "ZRAM is already disabled."))
+        elif z.disksize:
             p.add(t("Liberar memória do ZRAM", "Free ZRAM memory"), f"echo 1 > {SYS}/block/zram0/reset",
                   lambda: write_text(f"{SYS}/block/zram0/reset", 1))
             p.warnings.append(t("Sem ZRAM o Android fecha apps mais cedo. Ele volta sozinho no próximo boot "
@@ -994,6 +1048,13 @@ LOG=@@LOG@@
     exit 0
   fi
   if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 102400 ]; then : > "$LOG"; fi
+  if [ -e @@PENDING@@ ]; then
+    {
+      echo "=== $(date '+%F %T') createswap boot ==="
+      echo "@@M_PENDING@@"
+    } >> "$LOG"
+    exit 0
+  fi
   {
     echo "=== $(date '+%F %T') createswap boot ==="
     i=0
@@ -1013,8 +1074,14 @@ LOG=@@LOG@@
       export PREFIX=@@PREFIX@@ HOME=@@HOME@@ TERM=dumb
       export PATH=@@PREFIX@@/bin:/system/bin:/system/xbin
       export LD_LIBRARY_PATH=@@PREFIX@@/lib
+      : > @@PENDING@@
+      sync
       @@CMD@@
       echo "@@M_END@@ $?)"
+      # só libera depois de um tempo ligado: um pânico logo em seguida também conta
+      sleep 60
+      rm -f @@PENDING@@
+      sync
     else
       echo "@@M_ERR@@ (boot_completed='$BOOT')"
     fi
@@ -1032,6 +1099,8 @@ def boot_args_from(args):
         out += ["--setup-zram", args.setup_zram or "50%"]
         if args.zram_algo:
             out += ["--zram-algo", args.zram_algo]
+        if args.force_zram_reset:
+            out += ["--force-zram-reset"]
     if args.setup_swap is not None:
         out += ["--setup-swap", args.setup_swap or SWAP_DEFAULT]
         if args.swap_path != SWAP_PATH_DEFAULT:
@@ -1051,20 +1120,29 @@ def render_hook(boot_args):
 # Desativar sem remover:  touch @@KILL@@
 # Remover:                createswap --uninstall-boot   (ou apague este arquivo)
 # Seguro contra bootloop: roda em segundo plano, espera o boot terminar,
-# registra tudo em @@LOG@@ e SEMPRE sai com código 0.""",
+# registra tudo em @@LOG@@ e SEMPRE sai com código 0.
+# Se o aparelho reiniciar no meio da execução, o hook se desliga sozinho
+# até um novo --install-boot.""",
              """# createswap - swap/ZRAM restore at boot (generated by: createswap --install-boot)
 # Disable without removing:  touch @@KILL@@
 # Remove:                    createswap --uninstall-boot   (or delete this file)
 # Bootloop-safe: runs in the background, waits for boot to finish,
-# logs everything to @@LOG@@ and ALWAYS exits with code 0.""")
+# logs everything to @@LOG@@ and ALWAYS exits with code 0.
+# If the device reboots while it is running, the hook turns itself off
+# until the next --install-boot.""")
     text = text.replace("@@HEAD@@", head)
     text = text.replace("@@M_OFF@@", t("desativado por", "disabled by"))
     text = text.replace("@@M_END@@", t("createswap terminou (código", "createswap finished (code"))
     text = text.replace("@@M_ERR@@", t("ERRO: sistema não pronto ou arquivos ausentes",
                                        "ERROR: system not ready or files missing"))
+    text = text.replace("@@M_PENDING@@", t(
+        "ERRO: a execução anterior não terminou (o aparelho reiniciou no meio?). Nada foi feito; "
+        "rode --install-boot de novo para reativar.",
+        "ERROR: the previous run did not finish (did the device reboot midway?). Nothing was done; "
+        "run --install-boot again to re-enable."))
     for key, val in {"KILL": shlex.quote(BOOT_KILL), "LOG": shlex.quote(BOOT_LOG), "PY": shlex.quote(py),
                      "SCRIPT": shlex.quote(script), "PREFIX": shlex.quote(prefix),
-                     "HOME": shlex.quote(home), "CMD": cmd}.items():
+                     "HOME": shlex.quote(home), "PENDING": shlex.quote(BOOT_PENDING), "CMD": cmd}.items():
         text = text.replace(f"@@{key}@@", val)
     return text
 
@@ -1099,7 +1177,7 @@ def plan_install_boot(s, args):
     content = render_hook(boot_args)
     p.add(t("Instalar hook de boot", "Install boot hook"),
           t(f"{BOOT_HOOK}\nrepete: {' '.join(boot_args)}", f"{BOOT_HOOK}\nrepeats: {' '.join(boot_args)}"),
-          lambda: (install_hook(content), remove_quiet(STRAY_HOOK)))
+          lambda: (install_hook(content), remove_quiet(STRAY_HOOK, BOOT_PENDING)))
     p.notes.append(t(f"Log do boot: {BOOT_LOG}  •  desativar sem remover: touch {BOOT_KILL}",
                      f"Boot log: {BOOT_LOG}  •  disable without removing: touch {BOOT_KILL}"))
     return p
@@ -1109,7 +1187,7 @@ def plan_uninstall_boot():
     p = Plan()
     if os.path.exists(BOOT_HOOK) or os.path.exists(STRAY_HOOK):
         p.add(t("Remover hook de boot", "Remove boot hook"), BOOT_HOOK,
-              lambda: remove_quiet(BOOT_HOOK, STRAY_HOOK))
+              lambda: remove_quiet(BOOT_HOOK, STRAY_HOOK, BOOT_PENDING))
     else:
         p.notes.append(t("Hook de boot não está instalado.", "Boot hook is not installed."))
     return p
@@ -1155,7 +1233,9 @@ def build_alerts(s):
         alerts.append(t("💡 Este kernel não tem ZRAM; use só o swapfile (--setup-swap).",
                         "💡 This kernel has no ZRAM; use a swapfile only (--setup-swap)."))
     elif not z.active:
-        alerts.append(t("💡 ZRAM inativo: rode --setup-zram 50% para ativar.", "💡 ZRAM inactive: run --setup-zram 50% to enable it."))
+        size = str(z.disksize // MIB) if z.writeback and z.disksize else "50%"
+        alerts.append(t(f"💡 ZRAM inativo: rode --setup-zram {size} para ativar.",
+                        f"💡 ZRAM inactive: run --setup-zram {size} to enable it."))
     if z.active and sf and sf.active and sf.swap.prio >= z.swap.prio:
         alerts.append(t("💡 O swapfile tem prioridade igual ou maior que o ZRAM: o flash será usado antes da RAM comprimida.",
                         "💡 The swapfile has equal or higher priority than ZRAM: flash will be used before compressed RAM."))
@@ -1228,6 +1308,9 @@ def build_dashboard(s, root):
             zt.add_row(t("Dados → comprim.", "Data → compr."), val(f"{fmt_bytes(z.orig)} → {fmt_bytes(z.compr)} ({z.orig / z.compr:.1f}x)"))
         if z.mem_used:
             zt.add_row(t("RAM consumida", "RAM used"), val(fmt_bytes(z.mem_used)))
+        if z.writeback:
+            zt.add_row("Writeback", val(t("em uso: tamanho e algoritmo travados", "in use: size and algorithm locked"),
+                                        "yellow"))
 
     # --- Swapfile ---
     sf = s.swapfile
@@ -1401,6 +1484,7 @@ TRAVAS DE SEGURANÇA
   • Nenhum swapoff com menos de 15% de RAM disponível (nem se sobrar < 10% depois).
   • Swapfile limitado a 40% do espaço livre em /data (teto de 4GB, mínimo 128MB).
   • Se a reconfiguração do ZRAM falhar no meio, ele é restaurado.
+  • Kernel com ZRAM writeback: nunca reseta o ZRAM (só prioridade e swapfile).
   • Boot: hook com sleep 20, espera o boot terminar, log em /data/local/tmp/createswap-boot.log
     e SEMPRE exit 0. Para desativar sem remover: touch /data/local/tmp/createswap.disable
 
@@ -1432,6 +1516,7 @@ SAFETY LOCKS
   • No swapoff with less than 15% of RAM available (nor if less than 10% would remain after).
   • Swapfile capped at 40% of the free space in /data (4GB ceiling, 128MB minimum).
   • If the ZRAM reconfiguration fails midway, it is restored.
+  • Kernel with ZRAM writeback: never resets ZRAM (only priority and swapfile).
   • Boot: hook with sleep 20, waits for boot to finish, log in /data/local/tmp/createswap-boot.log
     and ALWAYS exit 0. To disable without removing: touch /data/local/tmp/createswap.disable
 
@@ -1475,6 +1560,9 @@ def build_parser():
                           "use junto com --setup-zram",
                           "compression algorithm (lz4, lzo, lzo-rle, zstd...) if the kernel supports it; "
                           "use together with --setup-zram")).completer = algo_completer
+    g.add_argument("--force-zram-reset", action="store_true",
+                   help=t("permite resetar o ZRAM mesmo com writeback. Pode travar e reiniciar o aparelho",
+                          "allows resetting ZRAM even with writeback. It can crash and reboot the device"))
     g = p.add_argument_group("swapfile")
     g.add_argument("--setup-swap", nargs="?", const="", metavar=t("TAMANHO", "SIZE"),
                    help=t("cria/ativa o swapfile com prioridade 10. TAMANHO: 2 (GB), 512M, 1.5G. "

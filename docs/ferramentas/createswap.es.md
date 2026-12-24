@@ -132,7 +132,7 @@ arranque. **Idempotente**: si ya está instalado, solo actualiza la configuraci�
 ### `--clear [target]`
 
 Elimina lo que se configuró. Sin argumento: solo el swapfile. Con `zram`: solo
-ZRAM. Con `all`: todo, y además elimina el hook de arranque.
+ZRAM. Con `all`: los dos. El hook de arranque solo se elimina con `--uninstall-boot`.
 
 Antes de cualquier `swapoff`, `createswap` comprueba si hay RAM libre suficiente para recibir
 las páginas que estaban en swap. Si no la hay, **cancela con un aviso** en lugar de
@@ -147,6 +147,23 @@ se aplica en el próximo arranque. Útil cuando el bloqueo anti-OOM impide el `s
 createswap --setup-zram 100% --zram-algo lz4 --setup-swap 4G --install-boot --no-apply
 ```
 
+## Kernels con ZRAM writeback
+
+Algunos dispositivos usan ZRAM con *writeback* (parte de los datos va al almacenamiento):
+kernels de Samsung como el del Galaxy A03 Core y las "extensiones de memoria" de algunos
+fabricantes. En el A03 Core, reiniciar la ZRAM en este modo para cambiar su tamaño **colgó el
+kernel y reinició el dispositivo**.
+
+Cuando detecta writeback, `createswap`:
+
+- nunca hace reset de la ZRAM ni cambia su tamaño o algoritmo (rechaza la petición);
+- sigue ajustando la prioridad (`swapoff`/`swapon`, sin `mkswap`), el swapfile y swappiness;
+- con `--clear zram`, solo ejecuta `swapoff`.
+
+Para ajustar solo la prioridad, repite el tamaño actual, que aparece en el mensaje de rechazo
+(p. ej. `createswap --setup-zram 3072`). `--force-zram-reset` omite la protección, bajo tu
+propio riesgo.
+
 ## Hook de arranque (Magisk y KernelSU)
 
 Comportamiento **anti-bootloop**:
@@ -158,6 +175,11 @@ Comportamiento **anti-bootloop**:
 4. aplica ZRAM + swapfile en el orden correcto, con las opciones que pasaste a `--install-boot`;
 5. registra todo en `/data/local/tmp/createswap-boot.log`;
 6. **siempre termina con `exit 0`**: nunca interrumpe el arranque.
+
+Si el dispositivo se reinicia mientras el hook se ejecuta (o en el minuto siguiente), el hook
+**se desactiva solo** en el siguiente arranque y registra el error. Una vez resuelta la causa,
+ejecuta `--install-boot` otra vez. Un hook instalado por una versión anterior solo obtiene esta
+protección al reinstalarlo.
 
 !!! info "KernelSU (Redmi Note 12, MIUI 14)"
     El hook está en la misma carpeta que la de Magisk (`/data/adb/service.d/`), que KernelSU
@@ -184,9 +206,9 @@ instalado pero no hace nada. Elimina el archivo para volver a activarlo.
 Si algún paso de `--setup-zram` / `--setup-swap` falla a mitad de camino, `createswap`
 deshace lo que ya había hecho:
 
-- ¿creó el swapfile pero `mkswap` falló? — elimina el archivo.
-- ¿activó el swapfile pero `swapon` de ZRAM falló? — primero hace `swapoff` del swapfile.
-- ¿todo falló después de cambiar `swappiness`? — restaura el valor anterior.
+- ¿creó el swapfile pero `mkswap` o `swapon` falló? — elimina el archivo.
+- ¿falló a mitad de la reconfiguración de la ZRAM? — vuelve al tamaño y algoritmo anteriores.
+- ¿falló después de cambiar `swappiness`? — restaura el valor anterior.
 
 ## Autocompletado
 

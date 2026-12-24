@@ -22,6 +22,9 @@ Já está no `master`, ainda sem tag nem release.
 - O hook do local antigo do KernelSU, que nunca rodava, é removido.
 
 ### Correções
+- **`createswap`**: em kernels com ZRAM writeback (Samsung e "extensões de memória"), não reseta mais o ZRAM. No A03 Core o reset travava o kernel. Só prioridade, swapfile e swappiness são ajustados; `--force-zram-reset` ignora a proteção.
+- **`createswap`**: o hook de boot se desliga sozinho se o aparelho reiniciar enquanto ele roda (reinstale o hook para ter a proteção).
+- `createswap`: o swappiness volta ao valor anterior se um passo seguinte falhar.
 - `createswap --install-boot --no-apply` valida tamanhos e algoritmo antes de gravar o hook.
 - `touch-ctl`: o daemon não gira mais a ~90% de CPU quando um teclado monitorado some, e acorda menos.
 - `hl-env`: Havoc OS em aparelho Samsung deixa de aparecer como One UI.

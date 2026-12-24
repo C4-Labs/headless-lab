@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -22,10 +23,11 @@ class Base(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         adb = os.path.join(self.dir, "adb")
         os.makedirs(os.path.join(adb, "service.d"))
-        self.saved = {n: getattr(cs, n) for n in ("BOOT_HOOK", "STRAY_HOOK", "BOOT_LOG", "snapshot")}
+        self.saved = {n: getattr(cs, n) for n in ("BOOT_HOOK", "STRAY_HOOK", "BOOT_LOG", "BOOT_PENDING", "snapshot", "SYS", "PROC")}
         cs.BOOT_HOOK = os.path.join(adb, "service.d", "99-createswap.sh")
         cs.STRAY_HOOK = os.path.join(adb, "stray.sh")
         cs.BOOT_LOG = os.path.join(self.dir, "boot.log")
+        cs.BOOT_PENDING = os.path.join(adb, "createswap.boot-pending")
 
     def tearDown(self):
         for name, value in self.saved.items():
@@ -119,6 +121,121 @@ class NoApply(Base):
             p = self.plan("--install-boot", "--no-apply", *argv)
             self.assertTrue(p.errors, argv)
             self.assertEqual(p.steps, [], argv)
+
+
+class HookGuard(Base):
+    def run_hook(self, cmd):
+        fake = os.path.join(self.dir, "fakebin")
+        os.makedirs(fake, exist_ok=True)
+        self.write(os.path.join(fake, "getprop"), "#!/bin/sh\necho 1\n")
+        os.chmod(os.path.join(fake, "getprop"), 0o755)
+        lines = cs.render_hook(["--setup-zram", "50%"]).splitlines()
+        lines = ["      " + cmd if " --boot " in line else line for line in lines]
+        text = "\n".join(lines).replace("sleep 20", "sleep 0").replace("sleep 60", "sleep 0")
+        text = text.replace("export PATH=", "export PATH=$PATH:")
+        self.write(cs.BOOT_HOOK, text + "\n")
+        env = dict(os.environ, PATH=fake + os.pathsep + os.environ["PATH"])
+        subprocess.run(["sh", cs.BOOT_HOOK], env=env, capture_output=True, timeout=30, check=True)
+        with open(cs.BOOT_LOG) as f:
+            return f.read()
+
+    def test_marker_exists_only_while_running(self):
+        log = self.run_hook('[ -e %s ] && echo MARCADO' % shlex.quote(cs.BOOT_PENDING))
+        self.assertIn("MARCADO", log)
+        self.assertIn("(código 0)", log)
+        self.assertFalse(os.path.exists(cs.BOOT_PENDING))
+
+    def test_unfinished_run_turns_hook_off(self):
+        self.write(cs.BOOT_PENDING, "")
+        log = self.run_hook("echo RODOU")
+        self.assertNotIn("RODOU", log)
+        self.assertIn("ERRO:", log)
+        self.assertTrue(os.path.exists(cs.BOOT_PENDING))
+        os.utime(cs.BOOT_HOOK, (time.time() - 86400,) * 2)
+        self.assertEqual(cs.read_boot_state(uptime=3600)[0], "error")
+
+
+class Writeback(Base):
+    disksize = 3 * 1024 * 1024 * 1024
+
+    def detect(self, backing, thread=None):
+        base = os.path.join(self.dir, "zram0")
+        os.makedirs(base, exist_ok=True)
+        cs.PROC = os.path.join(self.dir, "proc")
+        os.makedirs(os.path.join(cs.PROC, "42"), exist_ok=True)
+        self.write(os.path.join(cs.PROC, "42", "comm"), (thread or "sh") + "\n")
+        if backing is not None:
+            self.write(os.path.join(base, "backing_dev"), backing + "\n")
+        return cs.zram_writeback(base)
+
+    def test_detection(self):
+        self.assertFalse(self.detect(None, "zram0_wbd"))
+        self.assertFalse(self.detect("none"))
+        self.assertTrue(self.detect("/dev/block/loop33"))
+        self.assertTrue(self.detect("none", "zram0_wbd"))
+
+    def plan(self, *argv, active=True, prio=-2, disksize=None):
+        s = cs.Snapshot()
+        s.mem = {"MemTotal": 2 * 1024 * 1024, "MemAvailable": 1024 * 1024}
+        s.swappiness = 60
+        z = s.zram
+        z.present, z.writeback, z.dev = True, True, "/dev/block/zram0"
+        z.disksize = self.disksize if disksize is None else disksize
+        z.algo, z.algos = "lzo-rle", ["lzo-rle", "lz4"]
+        if active:
+            z.swap = cs.SwapDev(z.dev, z.disksize // 1024, 0, prio)
+        cs.snapshot = lambda *a, **k: s
+        return cs.build_plan(cs.build_parser().parse_args(list(argv)), True)
+
+    def details(self, plan):
+        return " | ".join(s.detail for s in plan.steps)
+
+    def assert_no_reset(self, plan):
+        text = self.details(plan)
+        self.assertNotIn("reset", text)
+        self.assertNotIn("mkswap", text)
+
+    def test_resize_and_algo_are_refused(self):
+        for argv in (["--setup-zram", "50%"], ["--setup-zram", "3G", "--zram-algo", "lz4"]):
+            p = self.plan(*argv)
+            self.assertTrue(p.errors, argv)
+            self.assertIn("--setup-zram 3072", p.errors[0])
+            self.assertEqual(p.steps, [], argv)
+
+    def test_priority_only(self):
+        for size in (self.disksize, self.disksize + 4096):
+            p = self.plan("--setup-zram", "3G", disksize=size)
+            self.assertEqual(p.errors, [])
+            self.assertIn("-2 → 100", self.details(p))
+            self.assert_no_reset(p)
+
+    def test_inactive_is_only_swapped_on(self):
+        p = self.plan("--setup-zram", "3G", active=False)
+        self.assertEqual(p.errors, [])
+        self.assertIn("swapon -p 100", self.details(p))
+        self.assert_no_reset(p)
+
+    def test_never_configured_is_refused(self):
+        self.assertTrue(self.plan("--setup-zram", "3G", active=False, disksize=0).errors)
+
+    def test_boot_keeps_going(self):
+        p = self.plan("--setup-zram", "50%", "--boot")
+        self.assertEqual(p.errors, [])
+        self.assertTrue(p.warnings)
+        self.assertIn("-2 → 100", self.details(p))
+        self.assert_no_reset(p)
+
+    def test_clear_does_not_reset(self):
+        p = self.plan("--clear", "zram")
+        self.assertIn("swapoff", self.details(p))
+        self.assert_no_reset(p)
+
+    def test_force(self):
+        p = self.plan("--setup-zram", "1G", "--force-zram-reset")
+        self.assertIn("reset", self.details(p))
+        self.assertTrue(p.warnings)
+        args = cs.build_parser().parse_args(["--setup-zram", "1G", "--force-zram-reset"])
+        self.assertIn("--force-zram-reset", cs.boot_args_from(args))
 
 
 if __name__ == "__main__":
