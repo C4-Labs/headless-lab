@@ -110,6 +110,22 @@ class Catalogs(Base):
         self.assertFalse(any("tela inicial" in w for w in warns))
 
 
+class Review(Base):
+    def test_blocked_can_still_be_re_enabled(self):
+        name = "com.google.android.sdksandbox"
+        pk = self.pkgs(name, disabled=(name,))
+        for key in ("restaurar-extras", "restaurar-tudo"):
+            self.assertTrue(self.a.changes_for_profile(pk, "on", self.a.PROFILES[key][2]), key)
+        snap = {"disabled": [], "packages": [name]}
+        self.assertEqual([x for _, x in self.a.changes_for_snapshot(pk, snap)], ["on"])
+        self.assertEqual(self.a.changes_for_snapshot(self.pkgs(name), {"disabled": [name], "packages": [name]}), [])
+
+    def test_empty_translation_does_not_crash(self):
+        self.catalog({"packages": {"org.a": {"desc": {"pt": ""}}}}, installed=True)
+        self.a.load_catalogs()
+        self.assertEqual(self.a.CATALOG_ERRORS, [])
+
+
 class Snapshots(Base):
     def test_order_bad_files_and_new_packages(self):
         pk = self.pkgs("org.a", "org.b", disabled=("org.a",))
@@ -192,6 +208,12 @@ class Cli(Base):
         self.assertEqual(self.off(), ["org.ex.app"])
         self.assertEqual(self.run_cli("--catalog-remove", "meu")[0], 0)
         self.assertEqual(self.run_cli("--catalog-remove", "../meu")[0], 64)
+
+    def test_add_refuses_what_would_fail_to_load(self):
+        for data in ({"packages": {"org.a": {"category": "nada"}}}, {"profiles": {"leve": {"action": "off"}}},
+                     {"profiles": {"p": {"action": "off", "profiles": ["nope"]}}}):
+            self.assertEqual(self.run_cli("--catalog-add", self.catalog(data))[0], 1, data)
+            self.assertFalse(os.path.exists(os.path.join(self.a.CATALOG_DIR, "meu.json")))
 
     def test_scan_lists_only_uncataloged(self):
         code, out = self.run_cli("--catalog-scan")

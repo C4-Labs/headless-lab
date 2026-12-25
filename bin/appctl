@@ -917,11 +917,11 @@ PROFILES = {
                          "Safe extras: only what the extended catalog marks 'safe' (AOSP, telephony, Samsung/Google system, ROM)"), "off",
                        [p for p, c, _, r in CATALOG if c in CATS_EXTRAS_PROFILE and r == "safe"]),
     "restaurar-extras": (t("Reativar os extras", "Re-enable the extras"), "on",
-                         [p for p, c, _, r in CATALOG if c in CATS_EXTRAS_PROFILE and r != "blocked"]),
+                         _cat(*CATS_EXTRAS_PROFILE)),
     "xiaomi-seguro": (t("Xiaomi: anúncios, telemetria e apps dispensáveis da MIUI (beta)", "Xiaomi: MIUI ads, analytics and disposable apps (beta)"), "off",
                       [p for p, c, _, r in CATALOG if c == "Xiaomi" and r == "safe"]),
     "restaurar-xiaomi": (t("Reativar os apps Xiaomi do catálogo", "Re-enable the catalog's Xiaomi apps"), "on",
-                         [p for p, c, _, r in CATALOG if c == "Xiaomi" and r != "blocked"]),
+                         _cat("Xiaomi")),
     "restaurar-tudo": (t("Reativar TUDO do catálogo", "Re-enable EVERYTHING in the catalog"), "on", [p for p, *_ in CATALOG]),
 }
 ALIASES = {"ativar-apps": "restaurar-leve", "desativar-apps": "leve",  # i18n-ok
@@ -980,7 +980,7 @@ def _text(value, where):
         return clean_text(value)
     if (isinstance(value, dict) and value and set(value) <= {"pt", "en"}
             and all(isinstance(v, str) for v in value.values())):
-        return clean_text(value.get(LANG_) or value.get("pt") or value.get("en"))
+        return clean_text(value.get(LANG_) or value.get("pt") or value.get("en") or "")
     raise CatalogError(t(f'{where}: use um texto ou {{"pt": ..., "en": ...}}',
                          f'{where}: use a string or {{"pt": ..., "en": ...}}'))
 
@@ -1334,7 +1334,7 @@ def changes_for_profile(pkgs, action, names):
     out = []
     for n in names:
         p = pkgs.get(n)
-        if not p or is_blocked(n):
+        if not p or (action == "off" and is_blocked(n)):   # reativar é sempre permitido
             continue
         if action == "off" and not p.disabled:
             out.append((p, "off"))
@@ -1472,9 +1472,9 @@ def changes_for_snapshot(pkgs, snap):
     existed = set(snap.get("packages") or pkgs)   # backups antigos não guardam a lista
     out = []
     for p in pkgs.values():
-        if is_blocked(p.name) or p.name not in existed:
+        if p.name not in existed:
             continue
-        if p.name in target and not p.disabled:
+        if p.name in target and not p.disabled and not is_blocked(p.name):
             out.append((p, "off"))
         elif p.name not in target and p.disabled:
             out.append((p, "on"))
@@ -2762,16 +2762,18 @@ def cmd_catalog_files(args):
             os.remove(path)
             console.print(Text(t(f"removido: {path}", f"removed: {path}"), style="green"))
             return EXIT_OK
+        source = args.catalog_add or args.catalog_check
+        load_catalogs([source], replace=True)   # valida referências, categorias e nomes de perfil
+        own = os.path.basename(source) + ":"
+        errors = [e for e in CATALOG_ERRORS if e.startswith(own)]   # erros de outros não impedem
+        if errors:
+            for e in errors:
+                console.print(Text("✖ " + e, style="red"))
+            return EXIT_FAIL
+        cat = CATALOGS[-1]
         if args.catalog_add:
-            cat, dest = catalog_add(args.catalog_add)
+            dest = catalog_add(source)[1]
             console.print(Text(t(f"✔ instalado em {dest}", f"✔ installed at {dest}"), style="green"))
-        else:
-            load_catalogs([args.catalog_check], replace=True)   # valida referências e categorias
-            if CATALOG_ERRORS:
-                for e in CATALOG_ERRORS:
-                    console.print(Text("✖ " + e, style="red"))
-                return EXIT_FAIL
-            cat = CATALOGS[-1]
         console.print(Text(t(f"✔ {cat['name']}: {len(cat['packages'])} pacotes, {len(cat['profiles'])} perfis",
                              f"✔ {cat['name']}: {len(cat['packages'])} packages, {len(cat['profiles'])} profiles"),
                            style="green"))
