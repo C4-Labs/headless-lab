@@ -4,6 +4,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Beta] - em teste (próxima versão)
 
+### `appctl`: catálogos próprios
+- Catálogos JSON em `~/.appctl/catalogs/` acrescentam pacotes, categorias e perfis; `risk: "blocked"` protege um app. Novas opções: `--catalogs`, `--catalog`, `--catalog-check/add/remove/scan` e `--info`.
+- Dependências entre apps (`needs`) e desativar o último launcher geram aviso antes de aplicar.
+- Catálogo e perfis Xiaomi (beta, ainda não aplicados num aparelho real); riscos revistos e bibliotecas que causam bootloop bloqueadas.
+- Correções: ordem dos backups no mesmo segundo, tempo limite em lotes grandes, gravação atômica, lista de pacotes do usuário 0 e ações conflitantes na linha de comando.
+
 ### Idiomas
 
 - Espanhol no README, na documentação e no site (o CLI segue em português e inglês).

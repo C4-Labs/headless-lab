@@ -449,9 +449,9 @@ Ninguna herramienta lee, guarda ni envía contraseñas, tokens, IMEI, número de
 | **Redmi Note 12 4G** (23021RAAEG, Snapdragon 685, ≈5.5 GB RAM) | **Android 13, MIUI 14** (ROM oficial de Xiaomi) | **KernelSU** | Termux + Python 3 + `rich` | ✅ **Validado**: suite de pruebas 140/140 y herramientas en el propio dispositivo |
 | **Galaxy J7 Prime** (SM-G610M) | Android 8.1, Havoc OS | Magisk · suite 140/140 y pruebas manuales; sin ZRAM en el kernel |
 
-**Redmi Note 12 (MIUI 14, KernelSU).** La suite de pruebas (`tests/run.sh`, 140 comprobaciones) pasó completa en el propio dispositivo, y `battery`, `screen-state`, `user-list`, `touch-ctl status` y `createswap` se verificaron con el hardware real (la pantalla táctil se detectó sola y `createswap` creó y activó un swapfile de 4 GB). El **hook de arranque de `createswap` se confirmó en un reinicio real con KernelSU**: ZRAM, swapfile y swappiness se volvieron a aplicar por sí solos. Queda un punto abierto: **el catálogo de `appctl` todavía no conoce las apps de MIUI**, solo las de Google y Samsung.
+**Redmi Note 12 (MIUI 14, KernelSU).** La suite de pruebas (`tests/run.sh`, 140 comprobaciones) pasó completa en el propio dispositivo, y `battery`, `screen-state`, `user-list`, `touch-ctl status` y `createswap` se verificaron con el hardware real (la pantalla táctil se detectó sola y `createswap` creó y activó un swapfile de 4 GB). El **hook de arranque de `createswap` se confirmó en un reinicio real con KernelSU**: ZRAM, swapfile y swappiness se volvieron a aplicar por sí solos. Queda un punto abierto: **el catálogo MIUI de `appctl` está en beta**: aún no se ha aplicado en un dispositivo real.
 
-¿Funciona en otros dispositivos? Probablemente, pero **el catálogo de apps de `appctl` está enfocado en Samsung/Google Go** (MIUI aún no está catalogado) y el nombre de la pantalla táctil que usa `touch-ctl` puede ser distinto (`--name`). **¿Lo probaste en otro teléfono?** Ejecuta [`hl-diag`](docs/ferramentas/hl-diag.es.md) y abre un [issue de informe de dispositivo](https://github.com/C4-Labs/headless-lab/issues/new/choose) sin número de serie, IMEI, MAC, IP ni nombre de red.
+¿Funciona en otros dispositivos? Probablemente, pero **el catálogo de apps de `appctl` está enfocado en Samsung/Google Go** (el catálogo MIUI sigue en beta) y el nombre de la pantalla táctil que usa `touch-ctl` puede ser distinto (`--name`). **¿Lo probaste en otro teléfono?** Ejecuta [`hl-diag`](docs/ferramentas/hl-diag.es.md) y abre un [issue de informe de dispositivo](https://github.com/C4-Labs/headless-lab/issues/new/choose) sin número de serie, IMEI, MAC, IP ni nombre de red.
 
 
 ## ❓ FAQ y solución de problemas
@@ -480,7 +480,7 @@ Concede permiso a Termux en tu app de root: en **Magisk**, en *Superuser*; en **
 <details>
 <summary><b>¿Funciona con KernelSU? ¿Y en Xiaomi (MIUI)?</b></summary>
 
-Sí. Las herramientas solo necesitan `su`, y KernelSU lo proporciona. El soporte se confirmó en un **Redmi Note 12 con MIUI 14 (Android 13) y KernelSU**: la suite de pruebas pasó 140/140 en el dispositivo y las herramientas funcionaron en él. Concede permiso a Termux en *KernelSU Manager → Superuser* y prueba con `su -c id`. Una advertencia: el catálogo de `appctl` todavía no conoce las apps de MIUI (ver [Probado en](#-probado-en)).
+Sí. Las herramientas solo necesitan `su`, y KernelSU lo proporciona. El soporte se confirmó en un **Redmi Note 12 con MIUI 14 (Android 13) y KernelSU**: la suite de pruebas pasó 140/140 en el dispositivo y las herramientas funcionaron en él. Concede permiso a Termux en *KernelSU Manager → Superuser* y prueba con `su -c id`. Una advertencia: el catálogo MIUI de `appctl` sigue en beta (ver [Probado en](#-probado-en)).
 
 </details>
 

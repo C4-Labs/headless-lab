@@ -170,6 +170,58 @@ appctl --list --all --filter "" | grep ' ?'
 appctl --list --all --json > ~/apps.json     # catalog + state, to attach to a report
 ```
 
+## Your own catalogs
+
+Besides the built-in catalog, `appctl` reads JSON files from `~/.appctl/catalogs/` (or from
+`--catalog FILE`, for that run only). They add packages, categories and profiles. Your profiles
+show up with ★ in the **Profiles** tab.
+
+```bash
+appctl --catalog-scan > meu.json    # template with uncataloged apps
+appctl --catalog-check meu.json     # validate
+appctl --catalog-add meu.json       # install
+appctl --catalogs                   # list
+appctl --info org.videolan.vlc      # what is known about an app
+appctl --profile my-server -n     # dry-run your profile
+appctl --catalog-remove meu         # remove
+```
+
+```json
+{
+  "schema": 1,
+  "name": "My server",
+  "categories": { "Midia": { "pt": "Mídia", "en": "Media" } },
+  "packages": {
+    "com.anydesk.anydeskandroid": { "risk": "blocked" },
+    "org.videolan.vlc": { "category": "Midia", "risk": "safe", "desc": "VLC" }
+  },
+  "profiles": {
+    "my-server": {
+      "title": "My server",
+      "action": "off",
+      "profiles": ["servidor-seguro"],
+      "categories": ["Midia"],
+      "exclude": ["com.google.android.gm"]
+    }
+  }
+}
+```
+
+| Field | Values |
+|---|---|
+| `risk` (package) | `safe`, `caution`, `danger`, `blocked` (protects it: `appctl` will not disable it) |
+| `needs` | packages the app depends on; the plan warns before disabling them |
+| `action` (profile) | `off` or `on` |
+| `profiles`, `categories`, `packages`, `exclude` | what goes in and out of the profile |
+| `risk` (profile) | risks accepted when picking by category (default: `safe` for `off`) |
+
+Safety locks:
+
+- a catalog can only **raise** a risk; nothing blocked gets unblocked;
+- if any catalog has an error, nothing is disabled until you fix it (its protections could be
+  missing). Re-enabling still works;
+- disabling the last home screen (launcher) is now treated as dangerous.
+
 ## App state (`--list`)
 
 Shows the catalog as a table, with the state of every installed package:

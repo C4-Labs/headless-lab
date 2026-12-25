@@ -170,6 +170,58 @@ appctl --list --all --filter "" | grep ' ?'
 appctl --list --all --json > ~/apps.json     # catálogo + estado, para anexar a um relato
 ```
 
+## Catálogos próprios
+
+Além do catálogo embutido, o `appctl` lê arquivos JSON de `~/.appctl/catalogs/` (ou de
+`--catalog ARQ`, só naquela execução). Eles acrescentam pacotes, categorias e perfis. Perfis
+seus aparecem com ★ na aba **Perfis**.
+
+```bash
+appctl --catalog-scan > meu.json    # modelo com os apps sem catálogo
+appctl --catalog-check meu.json     # valida
+appctl --catalog-add meu.json       # instala
+appctl --catalogs                   # lista
+appctl --info org.videolan.vlc      # o que se sabe de um app
+appctl --profile meu-servidor -n     # simula o seu perfil
+appctl --catalog-remove meu         # remove
+```
+
+```json
+{
+  "schema": 1,
+  "name": "Meu servidor",
+  "categories": { "Midia": { "pt": "Mídia", "en": "Media" } },
+  "packages": {
+    "com.anydesk.anydeskandroid": { "risk": "blocked" },
+    "org.videolan.vlc": { "category": "Midia", "risk": "safe", "desc": "VLC" }
+  },
+  "profiles": {
+    "meu-servidor": {
+      "title": "Meu servidor",
+      "action": "off",
+      "profiles": ["servidor-seguro"],
+      "categories": ["Midia"],
+      "exclude": ["com.google.android.gm"]
+    }
+  }
+}
+```
+
+| Campo | Valores |
+|---|---|
+| `risk` (pacote) | `safe`, `caution`, `danger`, `blocked` (protege: o `appctl` não desativa) |
+| `needs` | pacotes de que o app precisa; o plano avisa antes de desativá-los |
+| `action` (perfil) | `off` ou `on` |
+| `profiles`, `categories`, `packages`, `exclude` | o que entra e sai do perfil |
+| `risk` (perfil) | riscos aceitos ao escolher por categoria (padrão: `safe` em `off`) |
+
+Travas:
+
+- um catálogo só **aumenta** o risco; nada bloqueado é desbloqueado;
+- se algum catálogo tiver erro, nada é desativado até você corrigir (as proteções dele poderiam
+  estar faltando). Reativar continua funcionando;
+- desativar a última tela inicial (launcher) passa a ser tratado como perigoso.
+
 ## Estado dos apps (`--list`)
 
 Mostra o catálogo em tabela, com o estado de cada pacote instalado:

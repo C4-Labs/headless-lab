@@ -171,6 +171,58 @@ appctl --list --all --filter "" | grep ' ?'
 appctl --list --all --json > ~/apps.json     # catálogo + estado, para adjuntar a un informe
 ```
 
+## Catálogos propios
+
+Además del catálogo integrado, `appctl` lee archivos JSON de `~/.appctl/catalogs/` (o de
+`--catalog ARCHIVO`, solo en esa ejecución). Añaden paquetes, categorías y perfiles. Tus perfiles
+aparecen con ★ en la pestaña de perfiles.
+
+```bash
+appctl --catalog-scan > meu.json    # plantilla con las apps sin catalogar
+appctl --catalog-check meu.json     # valida
+appctl --catalog-add meu.json       # instala
+appctl --catalogs                   # lista
+appctl --info org.videolan.vlc      # lo que se sabe de una app
+appctl --profile mi-servidor -n     # simula tu perfil
+appctl --catalog-remove meu         # elimina
+```
+
+```json
+{
+  "schema": 1,
+  "name": "Mi servidor",
+  "categories": { "Midia": { "pt": "Mídia", "en": "Media" } },
+  "packages": {
+    "com.anydesk.anydeskandroid": { "risk": "blocked" },
+    "org.videolan.vlc": { "category": "Midia", "risk": "safe", "desc": "VLC" }
+  },
+  "profiles": {
+    "mi-servidor": {
+      "title": "Mi servidor",
+      "action": "off",
+      "profiles": ["servidor-seguro"],
+      "categories": ["Midia"],
+      "exclude": ["com.google.android.gm"]
+    }
+  }
+}
+```
+
+| Campo | Valores |
+|---|---|
+| `risk` (paquete) | `safe`, `caution`, `danger`, `blocked` (lo protege: `appctl` no lo desactiva) |
+| `needs` | paquetes que la app necesita; el plan avisa antes de desactivarlos |
+| `action` (perfil) | `off` u `on` |
+| `profiles`, `categories`, `packages`, `exclude` | lo que entra y sale del perfil |
+| `risk` (perfil) | riesgos aceptados al elegir por categoría (por defecto: `safe` en `off`) |
+
+Protecciones:
+
+- un catálogo solo **sube** el riesgo; nada bloqueado se desbloquea;
+- si algún catálogo tiene un error, no se desactiva nada hasta corregirlo (podrían faltar sus
+  protecciones). Reactivar sigue funcionando;
+- desactivar la última pantalla de inicio (launcher) ahora se trata como peligroso.
+
 ## Estado de las apps (`--list`)
 
 Muestra el catálogo en tabla, con el estado de cada paquete instalado:

@@ -132,7 +132,10 @@ if python3 -c "import rich" 2>/dev/null; then
   run python3 "$(dirname "$0")/test_createswap.py" "$(dirname "$TG")/createswap"
   rc_is 0 "createswap: boot hook, boot state and --no-apply"
   [ "$RC" = 0 ] || printf '%s\n' "$OUT" | tail -30
-else echo "  skip  createswap unit tests (rich not installed)"; fi
+  run python3 "$(dirname "$0")/test_appctl.py" "$(dirname "$TG")/appctl"
+  rc_is 0 "appctl: catalogs, plan locks and backups"
+  [ "$RC" = 0 ] || printf '%s\n' "$OUT" | tail -30
+else echo "  skip  createswap/appctl unit tests (rich not installed)"; fi
 
 echo
 echo "passed: $PASS   failed: $FAIL"

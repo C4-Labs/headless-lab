@@ -866,6 +866,8 @@ BLOCKED_PREFIX = (
 
 
 def is_blocked(pkg):
+    if CAT_INDEX.get(pkg, ("", "", ""))[2] == "blocked":
+        return True
     return pkg in BLOCKED_EXACT or pkg.startswith(BLOCKED_PREFIX) or "overlay" in pkg.lower() or ".auto_generated_" in pkg
 
 
@@ -925,6 +927,228 @@ PROFILES = {
 ALIASES = {"ativar-apps": "restaurar-leve", "desativar-apps": "leve",  # i18n-ok
            "ultra-debloat.sh": "servidor-seguro", "ultra-debloat": "servidor-seguro",   # o original matava launcher+teclado
            "ui": "restaurar-interface", "headless": "minimo"}
+
+
+# --------------------------------------------------------------------------- #
+# Catálogos externos (JSON em ~/.appctl/catalogs, ou --catalog ARQ)
+#
+# Acrescentam pacotes, categorias e perfis. Nunca afrouxam o embutido: o risco
+# só sobe e nada bloqueado é desbloqueado. "risk": "blocked" protege um pacote.
+# --------------------------------------------------------------------------- #
+
+CATALOG_DIR = os.path.join(HOME_DIR, "catalogs")
+CATALOG_MAX_BYTES = 1 << 20
+RISKS = ["safe", "caution", "danger", "blocked"]
+_PKG_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*\Z")
+_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
+
+# pacote -> pacotes de que ele precisa para funcionar
+NEEDS = {
+    "app.revanced.android.youtube": ["app.revanced.android.gms"],
+    "app.revanced.android.apps.youtube.music": ["app.revanced.android.gms"],
+    "vegabobo.dsusideloader": ["com.android.dynsystem"],
+    "com.anydesk.adcontrol.ad1": ["com.anydesk.anydeskandroid"],
+}
+PKG_SOURCE = {}       # pacote -> catálogo externo que o definiu
+PROFILE_SOURCE = {}   # perfil -> catálogo externo
+CATALOGS = []         # catálogos carregados (dicts de parse_catalog)
+CATALOG_ERRORS = []   # mensagens; enquanto houver, nada é desativado
+
+
+class CatalogError(Exception):
+    pass
+
+
+def clean_text(value, limit=200):
+    """Texto de terceiros: sem caracteres de controle (escapes de terminal) nem marcação do rich."""
+    value = "".join(c if c.isprintable() else " " for c in value)
+    return value.replace("[", "(").replace("]", ")").strip()[:limit]
+
+
+def _obj(value, allowed, where):
+    if not isinstance(value, dict):
+        raise CatalogError(t(f"{where}: esperava um objeto", f"{where}: expected an object"))
+    extra = sorted(set(value) - set(allowed)) if allowed else []
+    if extra:
+        raise CatalogError(t(f"{where}: campo desconhecido '{clean_text(extra[0], 40)}'",
+                             f"{where}: unknown field '{clean_text(extra[0], 40)}'"))
+    return value
+
+
+def _text(value, where):
+    if isinstance(value, str):
+        return clean_text(value)
+    if (isinstance(value, dict) and value and set(value) <= {"pt", "en"}
+            and all(isinstance(v, str) for v in value.values())):
+        return clean_text(value.get(LANG_) or value.get("pt") or value.get("en"))
+    raise CatalogError(t(f'{where}: use um texto ou {{"pt": ..., "en": ...}}',
+                         f'{where}: use a string or {{"pt": ..., "en": ...}}'))
+
+
+def _strings(value, where, regex=None):
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise CatalogError(t(f"{where}: esperava uma lista de textos", f"{where}: expected a list of strings"))
+    for v in value:
+        if regex and not regex.match(v):
+            raise CatalogError(t(f"{where}: nome inválido '{clean_text(v, 60)}'", f"{where}: invalid name '{clean_text(v, 60)}'"))
+    return value
+
+
+def parse_catalog(path):
+    """Lê e valida um catálogo. Levanta CatalogError."""
+    try:
+        if os.path.getsize(path) > CATALOG_MAX_BYTES:
+            raise CatalogError(t("arquivo maior que 1 MB", "file larger than 1 MB"))
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError as exc:
+        raise CatalogError(exc.strerror or str(exc))
+    except (ValueError, RecursionError) as exc:
+        raise CatalogError(t(f"JSON inválido: {exc}", f"invalid JSON: {exc}"))
+    _obj(data, ["schema", "name", "description", "categories", "packages", "profiles"], "catalog")
+    if data.get("schema") != 1:
+        raise CatalogError(t('falta "schema": 1', 'missing "schema": 1'))
+    stem = os.path.splitext(os.path.basename(path))[0]
+    cat = {"path": path, "name": _text(data.get("name", stem), "name") or clean_text(stem),
+           "description": _text(data.get("description", ""), "description"),
+           "categories": {}, "packages": {}, "profiles": {}}
+    for key, label in _obj(data.get("categories", {}), None, "categories").items():
+        if not key or key != clean_text(key, 40):
+            raise CatalogError(t(f"categoria inválida '{clean_text(key, 40)}'", f"invalid category '{clean_text(key, 40)}'"))
+        cat["categories"][key] = _text(label, f"categories.{key}")
+    for pkg, e in _obj(data.get("packages", {}), None, "packages").items():
+        _strings([pkg], "packages", _PKG_RE)
+        _obj(e, ["category", "risk", "desc", "needs"], pkg)
+        if e.get("risk") is not None and e["risk"] not in RISKS:
+            raise CatalogError(f"{pkg}.risk: {' | '.join(RISKS)}")
+        if e.get("category") is not None and not isinstance(e["category"], str):
+            raise CatalogError(f"{pkg}.category: {t('esperava um texto', 'expected a string')}")
+        cat["packages"][pkg] = {"category": e.get("category"), "risk": e.get("risk"),
+                                "desc": _text(e.get("desc", ""), f"{pkg}.desc"),
+                                "needs": _strings(e.get("needs", []), f"{pkg}.needs", _PKG_RE)}
+    for key, e in _obj(data.get("profiles", {}), None, "profiles").items():
+        _strings([key], "profiles", _NAME_RE)
+        _obj(e, ["title", "action", "profiles", "categories", "risk", "packages", "exclude"], f"profiles.{key}")
+        if e.get("action") not in ("off", "on"):
+            raise CatalogError(f'profiles.{key}.action: "off" | "on"')
+        risk = e.get("risk", ["safe"] if e["action"] == "off" else RISKS[:3])
+        if any(r not in RISKS[:3] for r in _strings(risk, f"profiles.{key}.risk")):
+            raise CatalogError(f"profiles.{key}.risk: {' | '.join(RISKS[:3])}")
+        cat["profiles"][key] = {
+            "title": _text(e.get("title", key), f"profiles.{key}.title") or key, "action": e["action"], "risk": risk,
+            "profiles": _strings(e.get("profiles", []), f"profiles.{key}.profiles"),
+            "categories": _strings(e.get("categories", []), f"profiles.{key}.categories"),
+            "packages": _strings(e.get("packages", []), f"profiles.{key}.packages", _PKG_RE),
+            "exclude": _strings(e.get("exclude", []), f"profiles.{key}.exclude", _PKG_RE)}
+    return cat
+
+
+def _merge_packages(cat):
+    known = set(ALL_CATS) | {"Outros"} | set(cat["categories"])
+    bad = [e["category"] for e in cat["packages"].values() if e["category"] and e["category"] not in known]
+    if bad:
+        raise CatalogError(t(f"categoria não declarada: {clean_text(bad[0], 40)}", f"undeclared category: {clean_text(bad[0], 40)}"))
+    for key, label in cat["categories"].items():
+        if key not in ALL_CATS and key != "Outros":
+            ALL_CATS.append(key)
+            CAT_LABEL[key] = label
+    for pkg, e in cat["packages"].items():
+        base_cat, base_desc, base_risk = CAT_INDEX.get(pkg, ("Outros", "", None))
+        risk = e["risk"] or base_risk or "caution"
+        if base_risk:
+            risk = max(risk, base_risk, key=RISKS.index)   # o risco só sobe
+        CAT_INDEX[pkg] = (e["category"] or base_cat, e["desc"] or base_desc, risk)
+        PKG_SOURCE[pkg] = cat["name"]
+        if e["needs"]:
+            NEEDS[pkg] = sorted(set(NEEDS.get(pkg, [])) | set(e["needs"]))
+
+
+def _merge_profiles(specs):
+    """Resolve perfis externos (podem herdar embutidos ou de outros catálogos)."""
+    done = {}
+
+    def resolve(key, stack):
+        if key in done:
+            return done[key]
+        name, spec = specs[key]
+        if key in stack:
+            raise CatalogError(t(f"{name}: perfis em círculo ({key})", f"{name}: circular profiles ({key})"))
+        names = []
+        for ref in spec["profiles"]:
+            ref = ALIASES.get(ref, ref)
+            if ref in specs:
+                names += resolve(ref, stack | {key})
+            elif ref in PROFILES and ref not in PROFILE_SOURCE:
+                names += PROFILES[ref][2]
+            else:
+                raise CatalogError(t(f"{name}: perfil desconhecido '{clean_text(ref, 40)}' em {key}",
+                                     f"{name}: unknown profile '{clean_text(ref, 40)}' in {key}"))
+        unknown = [c for c in spec["categories"] if c not in ALL_CATS and c != "Outros"]
+        if unknown:
+            raise CatalogError(t(f"{name}: categoria desconhecida '{clean_text(unknown[0], 40)}' em {key}",
+                                 f"{name}: unknown category '{clean_text(unknown[0], 40)}' in {key}"))
+        names += [p for p, (c, _, r) in CAT_INDEX.items() if c in spec["categories"] and r in spec["risk"]]
+        names += spec["packages"]
+        skip = set(spec["exclude"])
+        done[key] = [p for p in dict.fromkeys(names) if p not in skip and not is_blocked(p)]
+        return done[key]
+
+    for key, (name, spec) in specs.items():
+        try:
+            names = resolve(key, frozenset())
+        except CatalogError as exc:
+            CATALOG_ERRORS.append(str(exc))
+            continue
+        PROFILES[key] = (spec["title"], spec["action"], names)
+        PROFILE_SOURCE[key] = name
+
+
+def load_catalogs(extra=()):
+    """Carrega ~/.appctl/catalogs/*.json e os de --catalog. Erros vão para CATALOG_ERRORS."""
+    try:
+        paths = [os.path.join(CATALOG_DIR, f) for f in sorted(os.listdir(CATALOG_DIR)) if f.endswith(".json")]
+    except FileNotFoundError:
+        paths = []
+    except OSError as exc:
+        CATALOG_ERRORS.append(f"{CATALOG_DIR}: {exc.strerror}")
+        paths = []
+    specs = {}
+    for path in paths + list(extra):
+        try:
+            cat = parse_catalog(path)
+            _merge_packages(cat)
+        except CatalogError as exc:
+            CATALOG_ERRORS.append(f"{os.path.basename(path)}: {exc}")
+            continue
+        CATALOGS.append(cat)
+        for key, spec in cat["profiles"].items():
+            if key in PROFILES or key in ALIASES or key in specs:
+                CATALOG_ERRORS.append(t(f"{os.path.basename(path)}: o perfil '{key}' já existe",
+                                        f"{os.path.basename(path)}: profile '{key}' already exists"))
+            else:
+                specs[key] = (os.path.basename(path), spec)
+    _merge_profiles(specs)
+
+
+def catalog_add(path):
+    cat = parse_catalog(path)   # valida antes de copiar
+    stem = os.path.splitext(os.path.basename(path))[0].lower()
+    if not _NAME_RE.match(stem):
+        raise CatalogError(t("o nome do arquivo deve ter só letras minúsculas, números, - e _",
+                             "the file name must use only lowercase letters, digits, - and _"))
+    os.makedirs(CATALOG_DIR, exist_ok=True)
+    dest = os.path.join(CATALOG_DIR, stem + ".json")
+    tmp = dest + ".tmp"
+    shutil.copyfile(path, tmp)
+    os.replace(tmp, dest)
+    return cat, dest
+
+
+def scan_skeleton(pkgs):
+    """Modelo de catálogo com os apps instalados que ninguém catalogou ainda."""
+    found = {p.name: {"risk": "danger" if p.system else "caution", "desc": ""}
+             for p in sorted(pkgs.values(), key=lambda x: x.name) if p.name not in CAT_INDEX and not is_blocked(p.name)}
+    return {"schema": 1, "name": t("Meu catálogo", "My catalog"), "packages": found, "profiles": {}}
 
 
 # --------------------------------------------------------------------------- #
@@ -1054,17 +1278,19 @@ class Pkg:
 
 
 COLLECT = (
-    "pm list packages -U 2>/dev/null || pm list packages; echo '@@SYS'; pm list packages -s; echo '@@DIS'; pm list packages -d; "
-    "echo '@@IME'; ime list -s 2>/dev/null"
+    "pm list packages --user 0 -U 2>/dev/null || pm list packages --user 0; echo '@@SYS'; pm list packages --user 0 -s; "
+    "echo '@@DIS'; pm list packages --user 0 -d; echo '@@IME'; ime list -s 2>/dev/null; echo '@@HOME'; "
+    "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null"
 )
+HOMES = set()   # pacotes que podem ser a tela inicial (preenchido por collect)
 
 
 def collect():
     """Lê pacotes e estado atual. Retorna (pkgs dict, imes list)."""
     out = run_root(COLLECT)
-    sec, cur = {"pkg": [], "sys": [], "dis": [], "ime": []}, "pkg"
+    sec, cur = {"pkg": [], "sys": [], "dis": [], "ime": [], "home": []}, "pkg"
     for line in out.splitlines():
-        mk = {"@@SYS": "sys", "@@DIS": "dis", "@@IME": "ime"}.get(line.strip())
+        mk = {"@@SYS": "sys", "@@DIS": "dis", "@@IME": "ime", "@@HOME": "home"}.get(line.strip())
         if mk:
             cur = mk
         else:
@@ -1084,6 +1310,12 @@ def collect():
             desc = blocked_desc(name)
         pkgs[name] = Pkg(name, int(m.group(2) or 0), name in system, name in disabled, cat, desc, risk)
     imes = [l.split("/")[0] for l in sec["ime"] if "/" in l]
+    if not pkgs:
+        raise RootError([t("'pm list packages' não devolveu nada (o Android terminou de ligar?)",
+                           "'pm list packages' returned nothing (has Android finished booting?)")], "script")
+    HOMES.clear()
+    HOMES.update(m.group(1) for m in (re.match(r"([\w.]+)/[\w.$]+\Z", l) for l in sec["home"]) if m)
+    HOMES.discard("com.android.settings")   # FallbackHome, só existe durante o boot
     return pkgs, imes
 
 
@@ -1122,12 +1354,34 @@ def check_plan(pkgs, imes, changes):
     if any(p.name == "com.android.systemui" and a == "off" for p, a in changes):
         warns.append(t("sem SystemUI não há barras, notificações nem wallpaper (AnyDesk mostra tela preta). Volta com: appctl --profile ui",
                        "without SystemUI there are no bars, notifications or wallpaper (AnyDesk shows a black screen). Restore with: appctl --profile ui"))
+    off = {p.name for p, a in changes if a == "off"}
+    on = {p.name for p, a in changes if a == "on"}
+    if off and CATALOG_ERRORS:
+        errors.append(t("há um catálogo com erro (veja appctl --catalogs); as proteções dele podem estar faltando, "
+                        "então nada é desativado até corrigir",
+                        "a catalog has errors (see appctl --catalogs); its protections may be missing, "
+                        "so nothing is disabled until it is fixed"))
+    for name, p in pkgs.items():
+        if name in off or (p.disabled and name not in on):
+            continue
+        for dep in NEEDS.get(name, []):
+            if dep in off or (name in on and dep in pkgs and pkgs[dep].disabled and dep not in on):
+                warns.append(t(f"{name} precisa de {dep}, que vai ficar desativado",
+                               f"{name} needs {dep}, which will stay disabled"))
+    homes = {h for h in (HOMES or LAUNCHERS) if h in pkgs and not pkgs[h].disabled}
+    if homes and homes <= off and not on & set(HOMES or LAUNCHERS):
+        warns.append(t("nenhuma tela inicial (launcher) vai sobrar: a tela pode ficar preta",
+                       "no home screen (launcher) will be left: the screen may stay black"))
+        danger.extend(h for h in sorted(homes) if h not in danger)
     if imes:
-        off = {p.name for p, a in changes if a == "off"}
         if all(i in off for i in imes):
             errors.append(t("isso deixaria o aparelho SEM TECLADO (todos os IMEs ativos seriam desativados)",
                             "this would leave the device WITHOUT A KEYBOARD (all active IMEs would be disabled)"))
     return errors, warns, danger
+
+
+def apply_timeout(changes):
+    return max(240, 60 + 3 * len(changes))   # "restaurar-tudo" num aparelho lento passa de 4 min
 
 
 def build_apply_script(changes):
@@ -1168,11 +1422,15 @@ def save_snapshot(pkgs, label, changes=()):
         n += 1
     data = {"id": sid, "label": label, "time": time.strftime("%F %T"),
             "disabled": sorted(p.name for p in pkgs.values() if p.disabled),
-            "installed": len(pkgs),
+            "installed": len(pkgs), "packages": sorted(pkgs),
             "changes": [{"pkg": p.name, "action": a} for p, a in changes]}
-    with open(os.path.join(SNAP_DIR, f"{sid}.json"), "w") as fh:
+    path = os.path.join(SNAP_DIR, f"{sid}.json")
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=1)
-    files = sorted(f for f in os.listdir(SNAP_DIR) if f.endswith(".json"))
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(path + ".tmp", path)
+    files = sorted((f for f in os.listdir(SNAP_DIR) if f.endswith(".json")), key=snapshot_order)
     for old in files[:-KEEP_SNAPSHOTS]:
         try:
             os.remove(os.path.join(SNAP_DIR, old))
@@ -1181,15 +1439,26 @@ def save_snapshot(pkgs, label, changes=()):
     return sid
 
 
+def snapshot_order(filename):
+    """Ordem de criação: '...-120000.json' vem antes de '...-120000-1.json'."""
+    parts = filename[:-5].split("-")
+    n = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+    return parts[:2], n
+
+
 def list_snapshots():
+    """Backups do mais novo para o mais antigo; arquivos estragados são ignorados."""
     out = []
     if os.path.isdir(SNAP_DIR):
-        for f in sorted(os.listdir(SNAP_DIR), reverse=True):
+        for f in sorted(os.listdir(SNAP_DIR), key=snapshot_order, reverse=True):
             if f.endswith(".json"):
                 try:
-                    with open(os.path.join(SNAP_DIR, f)) as fh:
-                        out.append(json.load(fh))
-                except (OSError, ValueError):
+                    with open(os.path.join(SNAP_DIR, f), encoding="utf-8") as fh:
+                        s = json.load(fh)
+                    if (all(isinstance(s[k], str) for k in ("id", "label", "time"))
+                            and isinstance(s["disabled"], list) and isinstance(s["changes"], list)):
+                        out.append(s)
+                except (OSError, ValueError, KeyError, TypeError):
                     pass
     return out
 
@@ -1197,9 +1466,10 @@ def list_snapshots():
 def changes_for_snapshot(pkgs, snap):
     """Leva o estado atual de volta ao do snapshot (só pacotes instalados e não bloqueados)."""
     target = set(snap["disabled"])
+    existed = set(snap.get("packages") or pkgs)   # backups antigos não guardam a lista
     out = []
     for p in pkgs.values():
-        if is_blocked(p.name):
+        if is_blocked(p.name) or p.name not in existed:
             continue
         if p.name in target and not p.disabled:
             out.append((p, "off"))
@@ -1302,6 +1572,15 @@ RISK_TAG = {"safe": (t("seguro", "safe"), "green"), "caution": (t("cuidado", "ca
             "blocked": (t("bloqueado", "blocked"), "dim"), "unknown": ("?", "cyan")}
 
 
+def catalog_notes(pkg):
+    bits = []
+    if pkg in NEEDS:
+        bits.append(t("precisa de: ", "needs: ") + ", ".join(NEEDS[pkg]))
+    if pkg in PKG_SOURCE:
+        bits.append(t("catálogo: ", "catalog: ") + PKG_SOURCE[pkg])
+    return [Text(" • ".join(bits), style="magenta")] if bits else []
+
+
 @dataclass
 class Row:
     text: Text
@@ -1395,13 +1674,13 @@ class App:
         return [head,
                 Text(t(f"{cat_label(p.cat)} • risco {tag} • {'sistema' if p.system else 'seu'}",
                        f"{cat_label(p.cat)} • risk {tag} • {'system' if p.system else 'yours'}")),
-                Text(p.desc or t("(fora do catálogo)", "(not in the catalog)"), style="dim")]
+                Text(p.desc or t("(fora do catálogo)", "(not in the catalog)"), style="dim")] + catalog_notes(p.name)
 
     def rows_perfis(self):
         rows = []
         for key, (title, act, names) in PROFILES.items():
             n = len(changes_for_profile(self.pkgs, act, names))
-            tx = Text("  " + title)
+            tx = Text("  " + ("★ " if key in PROFILE_SOURCE else "") + title)
             r = Text(t(f" {n} a alterar", f" {n} to change") if n else t(" em dia", " up to date"),
                      style="yellow" if n else "green")
             rows.append(Row(fit(tx, r, console.width - 1), key,
@@ -1565,8 +1844,8 @@ class App:
             return
         self.live.update(Panel(Text(t("Gravando backup e aplicando via root...", "Saving backup and applying via root..."), style="cyan"), title=title), refresh=True)
         try:
-            sid = save_snapshot(self.pkgs, label, changes)
-            out = run_root(build_apply_script(changes), timeout=240)
+            sid = save_snapshot(collect()[0], label, changes)
+            out = run_root(build_apply_script(changes), timeout=apply_timeout(changes))
             if any(p.name == "com.android.systemui" and a == "on" for p, a in changes):
                 run_root(RESTART_UI, timeout=30)
         except RootError as e:
@@ -2307,7 +2586,7 @@ def cli_apply(pkgs, imes, changes, label, yes=False, dry=False, force=False):
             console.print(t("Cancelado.", "Cancelled."))
             return EXIT_CANCEL
     sid = save_snapshot(pkgs, label, changes)
-    out = run_root(build_apply_script(changes), timeout=240)
+    out = run_root(build_apply_script(changes), timeout=apply_timeout(changes))
     if any(p.name == "com.android.systemui" and a == "on" for p, a in changes):
         run_root(RESTART_UI, timeout=30)
     res = parse_apply(out)
@@ -2426,6 +2705,79 @@ def cmd_repair(yes, dry):
     return EXIT_FAIL if any(c.status in ("warn", "fail") for c in after if c.key in {x.key for x in todo}) else EXIT_OK
 
 
+def cmd_catalogs():
+    tb = Table(box=box.SIMPLE, header_style="bold")
+    for c in (t("Arquivo", "File"), t("Nome", "Name"), t("Pacotes", "Packages"), t("Perfis", "Profiles")):
+        tb.add_column(c, overflow="fold")
+    builtin = [k for k in PROFILES if k not in PROFILE_SOURCE]
+    tb.add_row(t("(embutido)", "(built-in)"), "headless-lab", str(len(CATALOG)), str(len(builtin)))
+    for c in CATALOGS:
+        tb.add_row(Text(os.path.basename(c["path"])), c["name"], str(len(c["packages"])), str(len(c["profiles"])))
+    console.print(tb)
+    console.print(Text(t(f"Pasta: {CATALOG_DIR}", f"Folder: {CATALOG_DIR}"), style="dim"))
+    for e in CATALOG_ERRORS:
+        console.print(Text("✖ " + e, style="red"))
+    return EXIT_FAIL if CATALOG_ERRORS else EXIT_OK
+
+
+def cmd_info(pkgs, name):
+    if pkgs and name not in pkgs and name not in CAT_INDEX:
+        p, err = resolve_pkg(pkgs, name)
+        if err:
+            console.print(Text("✖ " + err, style="red"))
+            return EXIT_USAGE
+        name = p.name
+    cat, desc, _ = CAT_INDEX.get(name, ("Outros", "", "unknown"))
+    risk = risk_of(name)
+    if not desc and risk == "blocked":
+        desc = blocked_desc(name)
+    state = "?" if pkgs is None else t("não instalado", "not installed") if name not in pkgs else \
+        t("desativado", "disabled") if pkgs[name].disabled else t("ativo", "active")
+    rows = [(t("Pacote", "Package"), name), (t("Estado", "State"), state), (t("Categoria", "Category"), cat_label(cat)),
+            (t("Risco", "Risk"), RISK_TAG[risk][0]), (t("Descrição", "Description"), desc or "-"),
+            (t("Precisa de", "Needs"), ", ".join(NEEDS.get(name, [])) or "-"),
+            (t("Usado por", "Used by"), ", ".join(k for k, v in NEEDS.items() if name in v) or "-"),
+            (t("Catálogo", "Catalog"), PKG_SOURCE.get(name, t("embutido", "built-in") if name in CAT_INDEX else "-")),
+            (t("Perfis", "Profiles"), ", ".join(k for k, v in PROFILES.items() if name in v[2]) or "-")]
+    for label, value in rows:
+        line = Text(f"{label}: ", style="bold")
+        line.append(value, style="")
+        console.print(line)
+    return EXIT_OK
+
+
+def cmd_catalog_files(args):
+    """--catalog-check / --catalog-add / --catalog-remove (não precisam de root)."""
+    try:
+        if args.catalog_remove:
+            name = args.catalog_remove
+            name = name[:-5] if name.endswith(".json") else name
+            path = os.path.join(CATALOG_DIR, name + ".json")
+            if not _NAME_RE.match(name) or not os.path.isfile(path):
+                console.print(Text(t(f"catálogo não encontrado: {name}", f"catalog not found: {name}"), style="red"))
+                return EXIT_USAGE
+            os.remove(path)
+            console.print(Text(t(f"removido: {path}", f"removed: {path}"), style="green"))
+            return EXIT_OK
+        if args.catalog_add:
+            cat, dest = catalog_add(args.catalog_add)
+            console.print(Text(t(f"✔ instalado em {dest}", f"✔ installed at {dest}"), style="green"))
+        else:
+            load_catalogs([args.catalog_check])   # valida também referências e categorias
+            if CATALOG_ERRORS:
+                for e in CATALOG_ERRORS:
+                    console.print(Text("✖ " + e, style="red"))
+                return EXIT_FAIL
+            cat = CATALOGS[-1]
+        console.print(Text(t(f"✔ {cat['name']}: {len(cat['packages'])} pacotes, {len(cat['profiles'])} perfis",
+                             f"✔ {cat['name']}: {len(cat['packages'])} packages, {len(cat['profiles'])} profiles"),
+                           style="green"))
+        return EXIT_OK
+    except (CatalogError, OSError) as exc:
+        console.print(Text(f"✖ {exc}", style="red"))
+        return EXIT_FAIL
+
+
 # --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
@@ -2467,6 +2819,17 @@ language: --lang en|pt (or HL_LANG=en|pt); default pt"""))
     p.add_argument("--restore", metavar="ID", help=t("volta ao estado de um backup ('last' = o último)",
                                                       "goes back to the state of a backup ('last' = the latest)"))
     p.add_argument("--repair", action="store_true", help=t("diagnostica e corrige a interface", "diagnoses and fixes the interface"))
+    g = p.add_argument_group(t("catálogos", "catalogs"))
+    g.add_argument("--info", metavar="PKG", help=t("o que o catálogo sabe sobre um pacote", "what the catalog knows about a package"))
+    g.add_argument("--catalogs", action="store_true", help=t("lista os catálogos carregados", "lists the loaded catalogs"))
+    g.add_argument("--catalog", action="append", default=[], metavar=t("ARQ", "FILE"),
+                   help=t("usa também este catálogo JSON (pode repetir)", "also uses this JSON catalog (repeatable)"))
+    g.add_argument("--catalog-check", metavar=t("ARQ", "FILE"), help=t("valida um catálogo", "validates a catalog"))
+    g.add_argument("--catalog-add", metavar=t("ARQ", "FILE"), help=t("instala um catálogo", "installs a catalog"))
+    g.add_argument("--catalog-remove", metavar=t("NOME", "NAME"), help=t("remove um catálogo instalado", "removes an installed catalog"))
+    g.add_argument("--catalog-scan", action="store_true",
+                   help=t("imprime um modelo de catálogo com os apps ainda não catalogados",
+                          "prints a catalog template with the apps not yet cataloged"))
     p.add_argument("-n", "--dry-run", action="store_true", help=t("só mostra o plano", "only shows the plan"))
     p.add_argument("-y", "--yes", action="store_true", help=t("não pergunta", "does not ask"))
     p.add_argument("--force", action="store_true", help=t("permite itens PERIGOSOS sem digitar SIM",
@@ -2479,14 +2842,36 @@ language: --lang en|pt (or HL_LANG=en|pt); default pt"""))
 def main(argv=None):
     args = build_parser().parse_args(argv)
     prog = os.path.basename(sys.argv[0])
-    acted = any([args.list, args.profiles, args.profile, args.disable, args.enable, args.backups,
-                 args.restore, args.repair])
+    actions = [args.list, args.profiles, args.profile, args.disable or args.enable, args.backups, args.restore,
+               args.repair, args.info, args.catalogs, args.catalog_check, args.catalog_add, args.catalog_remove,
+               args.catalog_scan]
+    acted = any(actions)
+    if sum(map(bool, actions)) > 1:
+        console.print(t("[red]escolha uma ação por vez[/]", "[red]pick one action at a time[/]"))
+        return EXIT_USAGE
+    both = sorted(set(args.disable or []) & set(args.enable or []))
+    if both:
+        console.print(Text(t(f"em --disable e --enable ao mesmo tempo: {', '.join(both)}",
+                             f"in both --disable and --enable: {', '.join(both)}"), style="red"))
+        return EXIT_USAGE
     if prog in ALIASES and not acted:
         args.profile = ALIASES[prog]
         console.print(t(f"[dim]{prog} agora é o perfil '{args.profile}' do appctl.[/]",
                         f"[dim]{prog} is now the appctl profile '{args.profile}'.[/]"))
         acted = True
     try:
+        if args.catalog_check or args.catalog_add or args.catalog_remove:
+            return cmd_catalog_files(args)
+        load_catalogs(args.catalog)
+        if args.catalogs:
+            return cmd_catalogs()
+        for e in CATALOG_ERRORS:
+            print(t("catálogo com erro: ", "broken catalog: ") + e, file=sys.stderr)
+        if args.info:
+            try:
+                return cmd_info(collect()[0], args.info)
+            except RootError:
+                return cmd_info(None, args.info)
         if args.backups:
             return cmd_backups()
         if args.profiles and not args.profile:
@@ -2505,6 +2890,9 @@ def main(argv=None):
             App(pkgs, imes).run()
             return EXIT_OK
         pkgs, imes = collect()
+        if args.catalog_scan:
+            print(json.dumps(scan_skeleton(pkgs), ensure_ascii=False, indent=1))
+            return EXIT_OK
         if args.list:
             return cmd_list(pkgs, args.all, args.json, args.filter)
         if args.profile:
