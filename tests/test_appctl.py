@@ -181,6 +181,7 @@ class Cli(Base):
                              "profiles": {"meu": {"action": "off", "packages": ["org.ex.app"]}}})
         self.assertEqual(self.run_cli("--catalog-check", path)[0], 0)
         self.assertEqual(self.run_cli("--catalog-add", path)[0], 0)
+        self.assertEqual(self.run_cli("--catalog-check", path)[0], 0)
         code, out = self.run_cli("--catalogs")
         self.assertEqual(code, 0)
         self.assertIn("Teste", out)

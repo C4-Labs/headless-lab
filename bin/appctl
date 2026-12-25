@@ -1103,7 +1103,7 @@ def _merge_profiles(specs):
         PROFILE_SOURCE[key] = name
 
 
-def load_catalogs(extra=()):
+def load_catalogs(extra=(), replace=False):
     """Carrega ~/.appctl/catalogs/*.json e os de --catalog. Erros vão para CATALOG_ERRORS."""
     try:
         paths = [os.path.join(CATALOG_DIR, f) for f in sorted(os.listdir(CATALOG_DIR)) if f.endswith(".json")]
@@ -1112,6 +1112,9 @@ def load_catalogs(extra=()):
     except OSError as exc:
         CATALOG_ERRORS.append(f"{CATALOG_DIR}: {exc.strerror}")
         paths = []
+    if replace:   # --catalog-check de um catálogo já instalado não conflita com ele mesmo
+        names = {os.path.basename(e).lower() for e in extra}
+        paths = [x for x in paths if os.path.basename(x) not in names]
     specs = {}
     for path in paths + list(extra):
         try:
@@ -2763,7 +2766,7 @@ def cmd_catalog_files(args):
             cat, dest = catalog_add(args.catalog_add)
             console.print(Text(t(f"✔ instalado em {dest}", f"✔ installed at {dest}"), style="green"))
         else:
-            load_catalogs([args.catalog_check])   # valida também referências e categorias
+            load_catalogs([args.catalog_check], replace=True)   # valida referências e categorias
             if CATALOG_ERRORS:
                 for e in CATALOG_ERRORS:
                     console.print(Text("✖ " + e, style="red"))
